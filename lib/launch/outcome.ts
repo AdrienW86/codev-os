@@ -24,6 +24,11 @@ const phrases: Record<string, Phrase> = {
   stopped: ["espace arrêté (réputation)", "espaces arrêtés (réputation)"],
   written: ["brouillon personnalisé", "brouillons personnalisés"],
   template: ["brouillon resté sur le modèle", "brouillons restés sur le modèle"],
+  newReviews: ["nouvel avis", "nouveaux avis"],
+  negatives: ["avis négatif signalé", "avis négatifs signalés"],
+  drafted: ["réponse rédigée (à valider)", "réponses rédigées (à valider)"],
+  published: ["réponse publiée", "réponses publiées"],
+  requestsSent: ["demande d’avis envoyée", "demandes d’avis envoyées"],
   reports: ["rapport de veille préparé", "rapports de veille préparés"],
   recommendations: ["action proposée (à valider)", "actions proposées (à valider)"],
   failed: ["échec", "échecs"],
@@ -62,6 +67,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "local-geogrid": return q("/analytics?source=local", "#carte-positions");
     case "competitor-watch": return q("/analytics?source=competition");
     case "lighthouse": return "/performance";
+    case "google-reviews": return clientId ? `/avis?client=${clientId}` : "/avis";
     case "site-health": return null;
     case "monitoring": return clientId ? `/clients/${clientId}?tab=health` : null;
     case "seo-analyze": return clientId ? `/recommendations?clientId=${clientId}` : "/recommendations";

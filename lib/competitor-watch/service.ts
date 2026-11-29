@@ -18,6 +18,8 @@ import {readRobots} from '@/lib/site-health/model';
 import {agentsAiConfigured} from '@/lib/ai/models';
 import {structuredResponse,withAiScope} from '@/lib/ai/metered';
 import {withCharter} from '@/lib/harness/charter';
+import {productionCompetitorRanksDeps,runCompetitorRanksTick,type CompetitorRanksDeps,type CompetitorRanksSummary} from '@/lib/competitor-ranks/service';
+import {RANKS_PROVIDER,RANKS_WEEKLY,ranksAsSerp,readRanksReport} from '@/lib/competitor-ranks/model';
 import {
  PLACES_RETENTION_DAYS,WATCH_METRIC,WATCH_PROVIDER,WATCH_SYNTHESIS_INSTRUCTIONS,anonymizeReport,buildWatchReport,pickCompetitionPair,preferredChildSitemaps,
  readOrganicSerp,readSettings,readSitemapEntries,readWatchReport,trackedCompetitors,validateWatchSynthesis,watchDue,watchKeywords,watchSynthesisPayload,watchSynthesisSchema,
@@ -29,14 +31,17 @@ export const WATCH_FAILURE_ACTION='competitor_watch.failed';
 export const WATCH_SETTINGS_TABLE='client_competitor_watch';
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 
-export type CompetitorWatchSummary={disabled?:'agent';reports:number;failed:number;pending:number;recommendations:number;anonymized:number;ai:number};
+export type CompetitorWatchSummary={disabled?:'agent';reports:number;failed:number;pending:number;recommendations:number;anonymized:number;ai:number;ranks?:CompetitorRanksSummary|{error:true}};
 type Page={status:number|null;body:string};
 export type CompetitorWatchDeps={
  db:SupabaseClient;serp:OrganicSearch|null;fetchPage:(url:string,maxBytes?:number)=>Promise<Page>;
  synthesize:(clientId:string,report:WatchReport)=>Promise<{summary:string|null;reason?:string}>;
+ /** Suivi hebdomadaire des positions Google (absent = non lancé). */
+ ranks?:CompetitorRanksDeps|null;
 };
 export function productionCompetitorWatchDeps():CompetitorWatchDeps{
- return {db:getSupabaseServerClient() as unknown as SupabaseClient,serp:organicSerpTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),fetchPage:fetchSitePage,synthesize:synthesizeWatch};
+ const db=getSupabaseServerClient() as unknown as SupabaseClient;
+ return {db,serp:organicSerpTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),fetchPage:fetchSitePage,synthesize:synthesizeWatch,ranks:productionCompetitorRanksDeps(db)};
 }
 
 type ClientRow={id:string;name:string|null;company_name:string|null;activity:string|null;geographic_area:string|null;website:string|null};
@@ -67,7 +72,10 @@ export async function runCompetitorWatchTick(now=new Date(),deps:CompetitorWatch
  for(const row of (history.data??[]) as {client_id:string;fetched_at:string}[])if(!lastAt.has(row.client_id))lastAt.set(row.client_id,row.fetched_at);
  for(const row of (failures.data??[]) as {resource_id:string|null;created_at:string}[])if(row.resource_id&&(!lastFailure.has(row.resource_id)||lastFailure.get(row.resource_id)!<row.created_at))lastFailure.set(row.resource_id,row.created_at);
  const settingsOf=(id:string)=>settings.byClient.get(id)??readSettings(null);
- const due=((clients.data??[]) as ClientRow[]).map(competitionTarget).filter((t):t is LocalTarget=>t!==null&&settingsOf(t.clientId).enabled&&(!options.clientId||t.clientId===options.clientId))
+ const targets=((clients.data??[]) as ClientRow[]).map(competitionTarget).filter((t):t is LocalTarget=>t!==null);
+ // Positions Google de la semaine (dépôt et récupération des relevés DataForSEO) : un échec n'arrête pas la veille du mois.
+ if(deps.ranks)summary.ranks=await runCompetitorRanksTick(now,deps.ranks,{targets,settingsOf,clientId:options.clientId}).catch(()=>({error:true as const}));
+ const due=targets.filter(t=>settingsOf(t.clientId).enabled&&(!options.clientId||t.clientId===options.clientId))
   .filter(t=>Boolean(options.clientId)||watchDue({lastAt:lastAt.get(t.clientId)??null,lastFailureAt:lastFailure.get(t.clientId)??null},now))
   .sort((a,b)=>(lastAt.get(a.clientId)??'').localeCompare(lastAt.get(b.clientId)??''));
  if(!due.length)return summary;
@@ -95,19 +103,22 @@ export async function runCompetitorWatchTick(now=new Date(),deps:CompetitorWatch
 
 async function gather(deps:CompetitorWatchDeps,target:LocalTarget,settings:WatchSettings,now:Date):Promise<WatchReport>{
  const since=(days:number)=>new Date(now.getTime()-days*86_400_000).toISOString();
- const [competition,searchConsole,ads,blog,social]=await Promise.all([
+ const [competition,searchConsole,ads,blog,social,weekly]=await Promise.all([
   deps.db.from('metric_snapshots').select('metric_key,fetched_at,data').eq('client_id',target.clientId).eq('provider',COMPETITION_PROVIDER).gte('fetched_at',since(45)).order('fetched_at',{ascending:false}).limit(20),
   deps.db.from('metric_snapshots').select('data').eq('client_id',target.clientId).eq('provider',SEARCH_CONSOLE_PROVIDER).order('fetched_at',{ascending:false}).limit(1),
   deps.db.from('metric_snapshots').select('id').eq('client_id',target.clientId).eq('provider','google-ads').gte('fetched_at',since(45)).limit(1),
   deps.db.from('blog_articles').select('id').eq('client_id',target.clientId).eq('status','published').gte('published_at',since(30)).limit(200),
   deps.db.from('publication_deliveries').select('id').eq('client_id',target.clientId).eq('status','published').gte('published_at',since(30)).limit(500),
+  deps.db.from('metric_snapshots').select('data').eq('client_id',target.clientId).eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_WEEKLY).gte('fetched_at',since(10)).order('fetched_at',{ascending:false}).limit(1),
  ]);
  if(competition.error)throw Error('competition read');
  const {latest,previous}=pickCompetitionPair((competition.data??[]) as {metric_key:string;fetched_at:string;data:unknown}[],now);
  const queries=(searchConsole.data?.[0] as {data?:{queries?:unknown}}|undefined)?.data?.queries;
  const keywords=watchKeywords(latest?.keyword??competitionKeyword(target),queries,target.company);
- const serp:{keyword:string;result:SerpRead|null}[]=[];
- if(deps.serp)for(const keyword of keywords){
+ // Relevé hebdomadaire des positions de moins de 10 jours : repris tel quel (aucun appel payant de plus).
+ const ranks=weekly?.error?null:readRanksReport((weekly?.data?.[0] as {data?:unknown}|undefined)?.data);
+ const serp:{keyword:string;result:SerpRead|null}[]=ranks?ranksAsSerp(ranks):[];
+ if(!ranks&&deps.serp)for(const keyword of keywords){
   const response=await deps.serp(keyword).catch(()=>null);
   serp.push({keyword,result:response&&response.status===200?readOrganicSerp(response.body):null});
  }
@@ -115,7 +126,7 @@ async function gather(deps:CompetitorWatchDeps,target:LocalTarget,settings:Watch
  const sites:Record<string,{url:string;lastmod:string|null}[]|null>={};
  await Promise.all(domains.map(async domain=>{sites[domain]=await readSite(deps,domain).catch(()=>null);}));
  return buildWatchReport({
-  target,now,settings,latest,previous,serp,serpConfigured:Boolean(deps.serp),sites,
+  target,now,settings,latest,previous,serp,serpConfigured:Boolean(deps.serp)||Boolean(ranks),sites,
   blogPublished:blog.error?null:(blog.data??[]).length,socialPublished:social.error?null:(social.data??[]).length,hasGoogleAds:!ads.error&&Boolean(ads.data?.length),
  });
 }

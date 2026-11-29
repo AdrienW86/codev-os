@@ -11,7 +11,10 @@ import { addressCheckFresh } from "@/lib/emailing/address-check";
 import { checkAddressesWithDns } from "@/lib/emailing/address-check-dns";
 import { evaluateAcquisitionDispatch } from "./connector-gates";
 import { resolveProspectingSender } from "./prospecting-sender";
-import { readProspectingSender, workspaceProtectedDomains } from "./sender-service";
+import { activeTransport, readProspectingSender, workspaceProtectedDomains } from "./sender-service";
+import { sendSmtpEmail } from "@/lib/providers/smtp";
+import { prospectingMessageId, prospectingTransport, smtpSendingStatus } from "./mailbox";
+import { syncProspectingMailbox, type MailboxSyncResult } from "./mailbox-sync";
 import { FOLLOW_UP_BUSINESS_DAYS, composeProspectingText, followUpMessage, unsubscribeLink } from "./outreach-mail";
 import { auditOutreachDraft } from "./outreach";
 import { NO_CONTACT_STAGES, addBusinessDays, dailyCap, inSendWindow, localDayStartIso, reputationVerdict, tickBudget, ticksLeftToday } from "./send-plan";
@@ -30,6 +33,8 @@ const MAX_ATTEMPTS = 3;
 
 type Workspace = { id: string; client_id: string | null; label: string; sending_enabled: boolean; emergency_stop: boolean; daily_send_limit: number; timezone: string };
 const WORKSPACE_COLUMNS = "id,client_id,label,sending_enabled,emergency_stop,daily_send_limit,timezone";
+/** Envoi autorisé côté serveur pour le fournisseur actif (boîte SMTP, sinon Resend). */
+const serverSendingStatus = () => (prospectingTransport() === "smtp" ? smtpSendingStatus() : emailSendingStatus());
 const scopeOf = (workspace: { client_id: string | null }): SuppressionScope => workspace.client_id ? { scope: "client", clientId: workspace.client_id } : { scope: "codev" };
 
 async function readWorkspace(id: string): Promise<Workspace | null> {
@@ -161,8 +166,9 @@ export async function saveSendingSettings(actor: Admin, workspaceId: string, inp
   const dailyLimit = Number.isSafeInteger(input.dailyLimit) ? Math.max(0, Math.min(50, input.dailyLimit)) : 0;
   if (input.enabled) {
     const sender = await readProspectingSender(workspace.id);
-    if (!resolveProspectingSender(sender ?? null, await workspaceProtectedDomains(workspace.id))) return { ok: false, message: "Expéditeur non prêt : configurez et vérifiez le domaine dédié (onglet Expéditeur)." };
-    if (!emailSendingStatus().enabled) return { ok: false, message: "Envoi e-mail désactivé côté serveur (RESEND_API_KEY, EMAIL_FROM, EMAIL_SENDING_ENABLED=true)." };
+    if (!resolveProspectingSender(sender ?? null, await workspaceProtectedDomains(workspace.id), activeTransport())) return { ok: false, message: "Expéditeur non prêt : configurez et vérifiez l'expéditeur (onglet Expéditeur)." };
+    const status = serverSendingStatus();
+    if (!status.enabled) return { ok: false, message: status.reason };
     if (!oauthBaseUrl()) return { ok: false, message: "URL publique manquante (PUBLICATIONS_OAUTH_BASE_URL) : lien de désinscription impossible." };
     if (dailyLimit < 1) return { ok: false, message: "Choisissez un quota quotidien (10 conseillé au départ)." };
   }
@@ -178,7 +184,7 @@ export async function saveSendingSettings(actor: Admin, workspaceId: string, inp
 // ---------------------------------------------------------------------------------------------------------------
 // Planificateur (étape acquisition_send, toutes les 15 min).
 
-/** Réputation des 7 derniers jours : envois, rebonds définitifs et plaintes reçus par le webhook Resend. null si illisible. */
+/** Réputation des 7 derniers jours : envois, rebonds définitifs et plaintes (webhook Resend ou avis de non-remise lus en IMAP). null si illisible. */
 async function reputation(workspaceId: string, now: Date) {
   const since = new Date(now.getTime() - 7 * 86_400_000).toISOString();
   const { data, error } = await db().from("acquisition_messages").select("provider_message_id").eq("workspace_id", workspaceId).eq("state", "sent").gte("sent_at", since).limit(2000);
@@ -196,21 +202,25 @@ async function reputation(workspaceId: string, now: Date) {
   return { sent: (data ?? []).length, hardBounces, complaints };
 }
 
-type TickResult = { workspaces: number; sent: number; failed: number; skipped: number; stopped: number };
+type TickResult = { workspaces: number; sent: number; failed: number; skipped: number; stopped: number; mailbox?: MailboxSyncResult | { error: true } };
 
-export async function runProspectingSendTick(now = new Date()): Promise<TickResult | { disabled: true }> {
-  const result: TickResult = { workspaces: 0, sent: 0, failed: 0, skipped: 0, stopped: 0 };
-  if (!emailSendingStatus().enabled || !oauthBaseUrl()) return { disabled: true };
+export async function runProspectingSendTick(now = new Date()): Promise<TickResult | { disabled: true; mailbox?: MailboxSyncResult | { error: true } }> {
+  // Boîte de prospection lue d'abord (réponses, « STOP », rebonds), même hors créneau ou envois coupés : une demande
+  // d'arrêt est appliquée au plus tard au passage suivant, et un rebond compte avant les envois de ce passage.
+  const mailbox = await syncProspectingMailbox(now).catch(() => { console.error("[acquisition] Lecture de la boîte de prospection impossible."); return { error: true as const }; });
+  const result: TickResult = { workspaces: 0, sent: 0, failed: 0, skipped: 0, stopped: 0, mailbox };
+  if (!serverSendingStatus().enabled || !oauthBaseUrl()) return { disabled: true, mailbox };
   const { data, error } = await db().from("acquisition_workspaces").select(WORKSPACE_COLUMNS).eq("sending_enabled", true).eq("emergency_stop", false).limit(20);
   if (error) throw new Error("acquisition_workspaces_unavailable");
-  // Envoi interrompu (passage coupé) depuis plus de 30 min : remis en file. La clé d'idempotence Resend (24 h) empêche
-  // tout doublon si le message était en réalité parti.
-  await db().from("acquisition_messages").update({ state: "approved", last_error: "interrupted" }).eq("state", "sending").lt("updated_at", new Date(now.getTime() - 30 * 60_000).toISOString());
+  // Envoi interrompu (passage coupé) depuis plus de 30 min. Resend : remis en file, sa clé d'idempotence (24 h) empêche
+  // tout doublon. SMTP : aucune garantie de ce genre, donc jamais renvoyé (échec signalé, relance jamais programmée).
+  const stale = new Date(now.getTime() - 30 * 60_000).toISOString();
+  await db().from("acquisition_messages").update(prospectingTransport() === "smtp" ? { state: "failed", last_error: "interrupted_unknown" } : { state: "approved", last_error: "interrupted" }).eq("state", "sending").lt("updated_at", stale);
   for (const workspace of (data ?? []) as Workspace[]) {
     if (!inSendWindow(now, workspace.timezone)) continue;
     result.workspaces++;
     const sender = await readProspectingSender(workspace.id);
-    const resolved = resolveProspectingSender(sender ?? null, await workspaceProtectedDomains(workspace.id));
+    const resolved = resolveProspectingSender(sender ?? null, await workspaceProtectedDomains(workspace.id), activeTransport());
     if (!sender || !resolved) { result.skipped++; continue; }
     const health = await reputation(workspace.id, now);
     if (!health) { result.skipped++; continue; }
@@ -279,7 +289,10 @@ async function sendOne(
   const claim = await db().from("acquisition_messages").update({ state: "sending", attempt_count: (m.attempt_count ?? 0) + 1, updated_at: now.toISOString() }).eq("id", m.id).eq("state", "approved").select("id");
   if (claim.error || !claim.data?.length) return "skipped";
   try {
-    const sent = await sendEmail({ to: email, subject: m.subject, text: composeProspectingText(m.body_text, sender, link, prospect.contact_email_source), headers, idempotencyKey: m.idempotency_key ?? `acq:${m.id}`, from: sender.from, replyTo: sender.replyTo });
+    const text = composeProspectingText(m.body_text, sender, link, prospect.contact_email_source);
+    const sent = sender.provider === "infomaniak"
+      ? await sendSmtpEmail({ to: email, subject: m.subject, text, headers, from: sender.from, replyTo: sender.replyTo, messageId: prospectingMessageId(m.id, sender.domain) })
+      : await sendEmail({ to: email, subject: m.subject, text, headers, idempotencyKey: m.idempotency_key ?? `acq:${m.id}`, from: sender.from, replyTo: sender.replyTo });
     await db().from("acquisition_messages").update({ state: "sent", sent_at: now.toISOString(), provider_message_id: sent.id, sender_id: senderId, last_error: null }).eq("id", m.id);
     // Relance éventuelle : programmée à J+5 ouvrés (envoyée dans les créneaux suivants, mêmes verrous).
     await db().from("acquisition_messages").update({ scheduled_for: addBusinessDays(now, FOLLOW_UP_BUSINESS_DAYS).toISOString() }).eq("parent_message_id", m.id).eq("state", "approved").is("scheduled_for", null);

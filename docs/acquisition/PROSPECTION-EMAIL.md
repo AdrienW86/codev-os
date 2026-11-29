@@ -120,3 +120,35 @@ famille IA « rédaction »).
 4. Vercel (Production) : `RESEND_ADMIN_API_KEY` (clé « Full access », gestion des domaines et lecture des réponses),
    `EMAIL_SENDING_ENABLED=true`, `PUBLICATIONS_OAUTH_BASE_URL` (déjà utilisé), `RESEND_WEBHOOK_SECRET`.
 5. Transmettre une première liste, relire, approuver (relance incluse), activer les envois avec un quota de 10/jour.
+
+## 7. Envoi depuis une vraie boîte Infomaniak (SMTP + IMAP)
+
+Les règles de Resend interdisent les e-mails non sollicités : la prospection part donc d'une vraie boîte, et Resend reste
+réservé aux rapports. Dès que les variables `ACQUISITION_SMTP_*` sont présentes, le fournisseur actif de la prospection
+devient cette boîte (`lib/acquisition/mailbox.ts`, `lib/providers/smtp.ts`, `lib/acquisition/mailbox-sync.ts`).
+
+- **Expéditeur** (onglet Expéditeur) : l'adresse d'envoi doit être exactement la boîte (`ACQUISITION_SMTP_USERNAME`),
+  sur un domaine dédié (ex. `agence-codev.fr`). « Vérifier la boîte et le DNS » teste la connexion SMTP et IMAP (aucun
+  message envoyé ni lu) et contrôle le SPF (`include:spf.infomaniak.ch`) et le MX ; DKIM (Manager Infomaniak) et DMARC
+  sont affichés comme recommandations. Un expéditeur Resend existant doit être réenregistré (préchauffage remis à zéro).
+- **Envoi** : mêmes verrous, créneaux, préchauffage et quotas qu'avant ; Message-ID `acq.<id>@<domaine>` (sert à relier
+  un rebond). Un envoi interrompu n'est jamais renvoyé (SMTP n'a pas de clé d'idempotence) : il passe en échec.
+- **Lecture de la boîte** (IMAP, lecture seule, à chaque passage de l'Agent Envoi prospection, même hors créneau) :
+  messages des 3 derniers jours, 30 au plus par passage, chacun traité une fois (`email_events`, fournisseur `imap`).
+  Réponse → même traitement que la réception Resend (« STOP » = exclusion définitive, vraie réponse = fin de séquence,
+  absence = consignée). Avis de non-remise 5.x.x → exclusion globale, messages en file annulés et rebond compté dans la
+  réputation (arrêt d'urgence au-delà de 3 %). Un courrier sans lien avec la prospection est ignoré sans conserver
+  l'adresse. Aucun message n'est marqué lu, déplacé ni supprimé.
+- Pas de retour de plainte (« indésirable ») en SMTP : la réputation repose sur les rebonds, les « STOP » et le quota.
+
+Migration : `20261230000000_email_events_imap.sql` (contrainte du fournisseur seulement).
+
+Mise en service :
+1. Infomaniak : créer la boîte `contact@agence-codev.fr` (Service Mail), activer la signature DKIM, vérifier dans la
+   zone DNS le SPF `v=spf1 include:spf.infomaniak.ch -all` et le MX, ajouter `_dmarc` TXT `v=DMARC1; p=none; adkim=s; aspf=s;`.
+2. Vercel (Production) : `ACQUISITION_SMTP_HOST=mail.infomaniak.com`, `ACQUISITION_SMTP_PORT=465`,
+   `ACQUISITION_SMTP_USERNAME` (adresse de la boîte), `ACQUISITION_SMTP_PASSWORD` (mot de passe de la boîte), et les mêmes
+   valeurs pour `ACQUISITION_IMAP_HOST` (`mail.infomaniak.com`), `ACQUISITION_IMAP_PORT` (`993`), `_USERNAME`, `_PASSWORD`.
+   `EMAIL_SENDING_ENABLED=true` et `PUBLICATIONS_OAUTH_BASE_URL` (déjà présents). Redéployer.
+3. Appliquer la migration `20261230000000_email_events_imap`.
+4. Onglet Expéditeur : enregistrer, « Vérifier la boîte et le DNS », puis activer les envois à 10/jour.

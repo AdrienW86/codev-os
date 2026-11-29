@@ -9,7 +9,7 @@ import { AcquisitionCreateForms } from "@/components/acquisition/create-forms";
 import { PrescriberDiscovery } from "@/components/acquisition/prescriber-discovery";
 import { placesConfigured } from "@/lib/acquisition/discovery";
 import { listClients } from "@/lib/clients/data";
-import { listProspectingSenders } from "@/lib/acquisition/sender-service";
+import { activeTransport, listProspectingSenders } from "@/lib/acquisition/sender-service";
 import { getProspectingStats } from "@/lib/acquisition/stats-service";
 
 const NOTICES: Record<string, string> = {
@@ -74,7 +74,7 @@ export default async function AcquisitionPage({ searchParams }: PageProps<"/acqu
     {actionMessage && <p role="status" className={`rounded-xl border border-border bg-surface p-4 text-sm ${params.ok === "1" ? "" : "text-warning"}`}>{actionMessage}</p>}
     {snapshot.schemaReady && <PrescriberDiscovery workspaces={snapshot.workspaces} clients={clients} runs={snapshot.discoveryRuns} prescribersReady={snapshot.prescribersReady} placesReady={placesConfigured()} focusClientId={focusClientId} multisourceReady={snapshot.multisourceReady} />}
     {snapshot.schemaReady && <AcquisitionCreateForms workspaces={snapshot.workspaces} />}
-    <AcquisitionWorkspaceTabs placesReady={placesConfigured()} prescribersReady={snapshot.prescribersReady} workspaces={snapshot.workspaces} prospects={snapshot.prospects} messages={snapshot.messages} senders={snapshot.senders} templates={snapshot.templates} prospectingSenders={prospectingSenders} initialWorkspace={workspaceParam} initialTab={tabParam} sendingReady={Boolean(snapshot.sendingReady)} stats={stats}/>
+    <AcquisitionWorkspaceTabs placesReady={placesConfigured()} prescribersReady={snapshot.prescribersReady} workspaces={snapshot.workspaces} prospects={snapshot.prospects} messages={snapshot.messages} senders={snapshot.senders} templates={snapshot.templates} prospectingSenders={prospectingSenders} transport={activeTransport()} initialWorkspace={workspaceParam} initialTab={tabParam} sendingReady={Boolean(snapshot.sendingReady)} stats={stats}/>
     <div className="grid gap-5 lg:grid-cols-2">
       <Panel>
         <div className="p-5"><h2 className="text-lg font-semibold">Connecteurs — branchements à réaliser</h2>

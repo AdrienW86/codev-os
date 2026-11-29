@@ -1,0 +1,102 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { ImapFlow } from "imapflow";
+import { simpleParser, type ParsedMail } from "mailparser";
+import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { normalizeEmail } from "@/lib/emailing/policy";
+import { recordEmailEvent } from "@/lib/emailing/service";
+import { handleProspectingReply } from "./reply-service";
+import { deliveryFailureFromMail, imapServer, inboundEventId, smtpMailbox } from "./mailbox";
+
+// Lecture de la boîte de prospection en IMAP (à chaque passage de l'Agent Envoi prospection, toutes les 15 min) :
+// réponses (« STOP » → exclusion définitive, vraie réponse → fin de séquence), réponses automatiques (consignées) et
+// avis de non-remise (rebond définitif → exclusion globale + compté dans la réputation qui déclenche l'arrêt d'urgence).
+// Rien n'est modifié dans la boîte : pas de message marqué lu, déplacé ni supprimé. Chaque message n'est traité qu'une
+// fois (journal email_events, fournisseur « imap ») ; un échec de traitement est retenté au passage suivant.
+const db = () => getSupabaseServerClient() as unknown as SupabaseClient;
+const LOOKBACK_DAYS = 3;
+const MAX_PER_RUN = 30;
+const MAX_SIZE = 2_000_000;
+
+export type MailboxSyncResult = { disabled: true } | { checked: number; replies: number; stops: number; bounces: number; ignored: number; errors: number };
+
+const headerText = (parsed: ParsedMail, name: string) => { const value = parsed.headers.get(name); return typeof value === "string" ? value.slice(0, 200) : null; };
+
+async function originalMessageId(recipient: string, fromReport: string | null): Promise<string | null> {
+  if (fromReport) return fromReport;
+  const { data } = await db().from("acquisition_messages").select("provider_message_id").eq("recipient_email", recipient).eq("state", "sent").order("sent_at", { ascending: false }).limit(1);
+  return ((data ?? [])[0] as { provider_message_id?: string | null } | undefined)?.provider_message_id ?? null;
+}
+
+async function handleMessage(parsed: ParsedMail, eventId: string, own: string | null, now: Date): Promise<"reply" | "stop" | "bounce" | "ignored"> {
+  const from = normalizeEmail(parsed.from?.value?.[0]?.address ?? "");
+  const subject = (parsed.subject ?? "").replace(/[\r\n\t]+/g, " ").slice(0, 300);
+  const occurredAt = parsed.date && !Number.isNaN(parsed.date.getTime()) ? parsed.date.toISOString() : now.toISOString();
+  const failure = deliveryFailureFromMail(parsed);
+  if (failure) {
+    const providerMessageId = await originalMessageId(failure.recipient, failure.originalMessageId);
+    if (failure.permanent) {
+      // Plus aucun envoi vers cette adresse : messages en file (relance comprise) annulés.
+      await db().from("acquisition_messages").update({ state: "cancelled", cancelled_reason: "hard_bounce", updated_at: now.toISOString() }).eq("recipient_email", failure.recipient).in("state", ["draft", "approved"]);
+    }
+    await recordEmailEvent("imap", eventId, {
+      type: failure.permanent ? "email.bounced" : "email.delivery_delayed", providerMessageId, emails: [failure.recipient], occurredAt,
+      detail: `${failure.permanent ? "Permanent" : "Transient"} / ${failure.status}`, suppress: failure.permanent ? "hard_bounce" : null,
+    });
+    return "bounce";
+  }
+  if (!from || from === own) { await recordEmailEvent("imap", eventId, { type: "email.received", providerMessageId: null, emails: [], occurredAt, detail: "ignored", suppress: null }); return "ignored"; }
+  const to = (Array.isArray(parsed.to) ? parsed.to : parsed.to ? [parsed.to] : []).flatMap((group) => group.value.map((v) => normalizeEmail(v.address ?? ""))).filter((v): v is string => Boolean(v)).slice(0, 10);
+  const outcome = await handleProspectingReply({ emailId: null, from, to, subject }, now, { text: parsed.text?.slice(0, 50_000) ?? null, autoSubmitted: headerText(parsed, "auto-submitted") });
+  // Une adresse inconnue (courrier sans lien avec la prospection) n'est pas conservée.
+  await recordEmailEvent("imap", eventId, { type: "email.received", providerMessageId: null, emails: outcome.matched ? [from] : [], occurredAt, detail: outcome.matched ? outcome.kind : "unmatched", suppress: null });
+  return outcome.matched ? (outcome.kind === "stop" ? "stop" : outcome.kind === "reply" ? "reply" : "ignored") : "ignored";
+}
+
+/** Lit les messages des 3 derniers jours encore non traités. Sans variables ACQUISITION_IMAP_* : rien. */
+export async function syncProspectingMailbox(now = new Date(), env = process.env): Promise<MailboxSyncResult> {
+  const config = imapServer(env);
+  if (!config) return { disabled: true };
+  const result = { checked: 0, replies: 0, stops: 0, bounces: 0, ignored: 0, errors: 0 };
+  const client = new ImapFlow({ host: config.host, port: config.port, secure: config.secure, auth: { user: config.username, pass: config.password }, logger: false, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000 });
+  client.on("error", () => { /* coupure réseau : le passage suivant reprendra */ });
+  await client.connect();
+  try {
+    const lock = await client.getMailboxLock("INBOX", { readOnly: true });
+    try {
+      const uidValidity = client.mailbox ? client.mailbox.uidValidity : BigInt(0);
+      const found = await client.search({ since: new Date(now.getTime() - LOOKBACK_DAYS * 86_400_000) }, { uid: true });
+      const uids = (found || []).slice(-200);
+      if (!uids.length) return result;
+      const candidates: { uid: number; eventId: string; size: number }[] = [];
+      for await (const msg of client.fetch(uids, { uid: true, envelope: true, size: true }, { uid: true })) candidates.push({ uid: msg.uid, eventId: inboundEventId(msg.envelope?.messageId, uidValidity, msg.uid), size: msg.size ?? 0 });
+      const done = new Set<string>();
+      for (let i = 0; i < candidates.length; i += 100) {
+        const { data, error } = await db().from("email_events").select("provider_event_id").eq("provider", "imap").in("provider_event_id", candidates.slice(i, i + 100).map((c) => c.eventId));
+        if (error) throw new Error("email_events_unavailable");
+        for (const row of (data ?? []) as { provider_event_id: string }[]) done.add(row.provider_event_id);
+      }
+      const own = smtpMailbox(env) ?? normalizeEmail(config.username);
+      for (const candidate of candidates.filter((c) => !done.has(c.eventId) && c.size <= MAX_SIZE).slice(0, MAX_PER_RUN)) {
+        result.checked++;
+        try {
+          const msg = await client.fetchOne(String(candidate.uid), { uid: true, source: true }, { uid: true });
+          if (!msg || !msg.source) { result.errors++; continue; }
+          const kind = await handleMessage(await simpleParser(msg.source, { skipHtmlToText: false, skipTextLinks: true }), candidate.eventId, own, now);
+          if (kind === "reply") result.replies++; else if (kind === "stop") result.stops++; else if (kind === "bounce") result.bounces++; else result.ignored++;
+        } catch { result.errors++; } // retenté au passage suivant (rien n'est enregistré)
+      }
+    } finally { lock.release(); }
+  } finally { await client.logout().catch(() => undefined); }
+  return result;
+}
+
+/** Vérifie la connexion et l'identification IMAP (aucun message lu ni modifié). */
+export async function verifyImap(env = process.env): Promise<{ ok: true } | { ok: false; kind: "not_configured" | "unauthorized" | "unavailable" }> {
+  const config = imapServer(env);
+  if (!config) return { ok: false, kind: "not_configured" };
+  const client = new ImapFlow({ host: config.host, port: config.port, secure: config.secure, auth: { user: config.username, pass: config.password }, logger: false, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 });
+  client.on("error", () => undefined);
+  try { await client.connect(); await client.logout().catch(() => undefined); return { ok: true }; }
+  catch (error) { return { ok: false, kind: (error as { authenticationFailed?: unknown })?.authenticationFailed ? "unauthorized" : "unavailable" }; }
+}

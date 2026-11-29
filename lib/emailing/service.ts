@@ -29,8 +29,13 @@ export async function unsubscribe(email: string, target: SuppressionScope, sourc
 
 /** Consigne un événement du webhook Resend ; rebond définitif ou plainte → exclusion globale. false si déjà reçu. */
 export async function recordResendEvent(eventId: string, effect: ResendEventEffect): Promise<boolean> {
+  return recordEmailEvent("resend", eventId, effect);
+}
+
+/** Enregistre un événement (Resend ou boîte IMAP de prospection) ; false s'il était déjà enregistré. Même effet d'exclusion. */
+export async function recordEmailEvent(provider: "resend" | "imap", eventId: string, effect: ResendEventEffect): Promise<boolean> {
   const { error } = await db().from("email_events").insert({
-    provider: "resend", provider_event_id: eventId, event_type: effect.type, provider_message_id: effect.providerMessageId,
+    provider, provider_event_id: eventId, event_type: effect.type, provider_message_id: effect.providerMessageId,
     email_normalized: effect.emails[0] ?? null, detail: effect.detail, occurred_at: effect.occurredAt,
   });
   if (duplicate(error)) return false;
@@ -38,7 +43,7 @@ export async function recordResendEvent(eventId: string, effect: ResendEventEffe
   if (effect.suppress) {
     const status = effect.suppress === "complaint" ? "complained" : "bounced";
     for (const email of effect.emails) {
-      await addSuppression(email, "global", null, effect.suppress, "resend_webhook");
+      await addSuppression(email, "global", null, effect.suppress, provider === "resend" ? "resend_webhook" : "imap_bounce");
       const { error: update } = await db().from("email_contacts").update({ status, updated_at: new Date().toISOString() }).eq("email_normalized", email);
       if (update) throw new Error("email_contact_update_failed");
     }

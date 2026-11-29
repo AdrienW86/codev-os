@@ -39,7 +39,7 @@ test("expéditeur utilisable seulement vérifié, prêt, complet et toujours hor
   const row = { id: "s1", workspace_id: "w1", provider: "resend", address: "contact@code-v-pro.fr", status: "ready", daily_limit: 0, sending_domain: "code-v-pro.fr", from_name: "Adrien de CODE-V",
     reply_to: "adrien@code-v-pro.fr", legal_name: "CODE-V SAS", legal_address: "1 rue X, 67000 Strasbourg", privacy_url: null, provider_domain_id: "d1", domain_status: "verified", dns_records: [], domain_checked_at: null, warmup_started_at: null };
   const parsed = sender.prospectingSenderFromRow(row);
-  assert.deepEqual(json(sender.resolveProspectingSender(parsed, ["code-v.fr"])), { from: "Adrien de CODE-V <contact@code-v-pro.fr>", replyTo: "adrien@code-v-pro.fr", domain: "code-v-pro.fr", legalName: "CODE-V SAS", legalAddress: "1 rue X, 67000 Strasbourg", privacyUrl: null });
+  assert.deepEqual(json(sender.resolveProspectingSender(parsed, ["code-v.fr"])), { provider: "resend", from: "Adrien de CODE-V <contact@code-v-pro.fr>", replyTo: "adrien@code-v-pro.fr", domain: "code-v-pro.fr", legalName: "CODE-V SAS", legalAddress: "1 rue X, 67000 Strasbourg", privacyUrl: null });
   assert.equal(sender.prospectingSenderFromRow({ ...row, provider: "smtp" }), null);
   for (const change of [{ status: "verification_pending" }, { domain_status: "pending" }, { legal_name: null }, { legal_address: "" }, { address: "contact@code-v.fr" }])
     assert.equal(sender.resolveProspectingSender(sender.prospectingSenderFromRow({ ...row, ...change }), ["code-v.fr"]), null, JSON.stringify(change));
@@ -187,7 +187,7 @@ test("message envoyé : mention complète (identité, origine, finalité, désin
 
 test("envoi : verrous rejoués avant chaque message, confirmation cruciale pour approuver et activer", () => {
   const service = src("lib/acquisition/send-service.ts");
-  for (const needle of ["emailSendingStatus().enabled", "inSendWindow(now", "resolveProspectingSender(", "reputationVerdict(", "dailyCap(", "evaluateAcquisitionDispatch(", "blocked.has(email)", "addressCheckFresh(", "unsubscribeHeaders(", ".eq(\"state\", \"approved\").select(\"id\")", "idempotencyKey"])
+  for (const needle of ["serverSendingStatus().enabled", "inSendWindow(now", "resolveProspectingSender(", "reputationVerdict(", "dailyCap(", "evaluateAcquisitionDispatch(", "blocked.has(email)", "addressCheckFresh(", "unsubscribeHeaders(", ".eq(\"state\", \"approved\").select(\"id\")", "idempotencyKey"])
     assert.ok(service.includes(needle), needle);
   const actions = src("app/(cockpit)/acquisition/actions.ts");
   assert.match(actions, /data\.get\("confirm"\) !== "on" \|\| text\(data, "confirm_count", 4\) !== String\(ids\.length\)/);

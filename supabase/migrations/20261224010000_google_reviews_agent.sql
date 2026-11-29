@@ -91,7 +91,7 @@ alter table public.admin_notifications add constraint admin_notifications_catego
 alter table public.admin_notifications drop constraint if exists admin_notifications_href_check;
 alter table public.admin_notifications add constraint admin_notifications_href_check
   check (href ~ '^/(reports|advertising/analyses|agents|publications|blog)/[0-9a-f-]{36}$' or href='/work?kind=incident' or href='/publications/review'
-    or href ~ '^/clients/[0-9a-f-]{36}\?tab=media$' or href='/settings/whatsapp' or href='/notifications' or href ~ '^/avis\?client=[0-9a-f-]{36}$');
+    or href ~ '^/clients/[0-9a-f-]{36}\?tab=media$' or href='/settings/whatsapp' or href='/notifications' or href='/publications/images' or href ~ '^/avis\?client=[0-9a-f-]{36}$');
 alter table public.admin_notification_preferences drop constraint if exists admin_notification_preferences_categories_check;
 alter table public.admin_notification_preferences drop constraint if exists admin_notification_preferences_push_categories_check;
 alter table public.admin_notification_preferences

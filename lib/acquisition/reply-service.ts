@@ -6,7 +6,7 @@ import type { Actor } from "@/lib/core/actor";
 import { providerJson } from "@/lib/providers/api";
 import { classifyReply, replyExcerpt, type InboundEmail, type ReplyKind } from "./replies";
 
-// Prospection e-mail, PR 4 : traitement des réponses reçues (webhook Resend « email.received »).
+// Prospection e-mail, PR 4 : traitement des réponses reçues (webhook Resend « email.received » ou boîte IMAP).
 // La réponse est rattachée au dernier message de prospection envoyé à cette adresse (120 jours) ; sinon ignorée.
 const db = () => getSupabaseServerClient() as unknown as SupabaseClient;
 const SYSTEM: Actor = { kind: "system", worker: "acquisition-replies" };
@@ -25,7 +25,8 @@ async function receivedContent(emailId: string | null): Promise<{ text: string |
 
 export type ReplyOutcome = { matched: false } | { matched: true; kind: ReplyKind };
 
-export async function handleProspectingReply(inbound: InboundEmail, now = new Date()): Promise<ReplyOutcome> {
+/** Traite une réponse. `provided` : texte déjà lu (boîte IMAP) ; sinon il est lu par l'API Resend. */
+export async function handleProspectingReply(inbound: InboundEmail, now = new Date(), provided?: { text: string | null; autoSubmitted: string | null }): Promise<ReplyOutcome> {
   if (!inbound.from) return { matched: false };
   const since = new Date(now.getTime() - 120 * 86_400_000).toISOString();
   const { data, error } = await db().from("acquisition_messages").select("id,workspace_id,prospect_id,replied_at")
@@ -33,7 +34,7 @@ export async function handleProspectingReply(inbound: InboundEmail, now = new Da
   if (error) throw new Error("acquisition_messages_unavailable");
   const message = (data ?? [])[0] as { id: string; workspace_id: string; prospect_id: string; replied_at: string | null } | undefined;
   if (!message) return { matched: false };
-  const content = await receivedContent(inbound.emailId);
+  const content = provided ?? await receivedContent(inbound.emailId);
   const kind = classifyReply({ subject: inbound.subject, text: content?.text ?? null, autoSubmitted: content?.autoSubmitted ?? null });
   const at = now.toISOString();
   if (kind === "auto_reply") {

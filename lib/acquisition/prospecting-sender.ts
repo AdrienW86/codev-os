@@ -74,8 +74,12 @@ export const prospectingSenderSchema = z.object({
 });
 export type ProspectingSenderInput = z.infer<typeof prospectingSenderSchema>;
 
+/** Fournisseur de l'expéditeur : Resend (historique) ou boîte Infomaniak en SMTP/IMAP (variables ACQUISITION_SMTP_*). */
+export type ProspectingProvider = "resend" | "infomaniak";
+export const PROSPECTING_PROVIDERS: ProspectingProvider[] = ["resend", "infomaniak"];
+
 export type ProspectingSender = {
-  id: string; workspace_id: string; address: string; status: string; daily_limit: number;
+  id: string; workspace_id: string; provider: ProspectingProvider; address: string; status: string; daily_limit: number;
   sending_domain: string | null; from_name: string | null; reply_to: string | null;
   legal_name: string | null; legal_address: string | null; privacy_url: string | null;
   provider_domain_id: string | null; domain_status: DomainStatus; dns_records: DnsRecord[]; domain_checked_at: string | null;
@@ -85,10 +89,10 @@ export type ProspectingSender = {
 export const PROSPECTING_SENDER_COLUMNS = "id,workspace_id,address,provider,status,daily_limit,sending_domain,from_name,reply_to,legal_name,legal_address,privacy_url,provider_domain_id,domain_status,dns_records,domain_checked_at,warmup_started_at";
 
 export function prospectingSenderFromRow(row: Record<string, unknown> | null): ProspectingSender | null {
-  if (!row || row.provider !== "resend" || typeof row.id !== "string" || typeof row.workspace_id !== "string") return null;
+  if (!row || (row.provider !== "resend" && row.provider !== "infomaniak") || typeof row.id !== "string" || typeof row.workspace_id !== "string") return null;
   const text = (value: unknown) => (typeof value === "string" && value ? value : null);
   return {
-    id: row.id, workspace_id: row.workspace_id, address: text(row.address) ?? "", status: text(row.status) ?? "unconfigured",
+    id: row.id, workspace_id: row.workspace_id, provider: row.provider, address: text(row.address) ?? "", status: text(row.status) ?? "unconfigured",
     daily_limit: typeof row.daily_limit === "number" ? row.daily_limit : 0,
     sending_domain: normalizeDomain(row.sending_domain), from_name: text(row.from_name), reply_to: normalizeEmail(row.reply_to),
     legal_name: text(row.legal_name), legal_address: text(row.legal_address), privacy_url: text(row.privacy_url),
@@ -97,20 +101,23 @@ export function prospectingSenderFromRow(row: Record<string, unknown> | null): P
   };
 }
 
-export type ResolvedProspectingSender = { from: string; replyTo: string | null; domain: string; legalName: string; legalAddress: string; privacyUrl: string | null };
+export type ResolvedProspectingSender = { provider: ProspectingProvider; from: string; replyTo: string | null; domain: string; legalName: string; legalAddress: string; privacyUrl: string | null };
 
 /**
- * Expéditeur utilisable pour un envoi : domaine vérifié chez Resend, statut prêt, mention légale complète, et domaine
- * toujours distinct des domaines protégés (contrôle refait à chaque envoi). Sinon null : aucun envoi.
+ * Expéditeur utilisable pour un envoi : domaine vérifié (Resend, ou SPF/MX + connexion de la boîte), statut prêt,
+ * mention légale complète, et domaine toujours distinct des domaines protégés (contrôle refait à chaque envoi).
+ * L'expéditeur doit correspondre au fournisseur actif : boîte SMTP configurée → expéditeur « infomaniak » dont l'adresse
+ * est exactement celle de la boîte ; sinon expéditeur Resend. Sinon null : aucun envoi.
  */
-export function resolveProspectingSender(sender: ProspectingSender | null, protectedList: string[]): ResolvedProspectingSender | null {
-  if (!sender || sender.status !== "ready" || sender.domain_status !== "verified" || !sender.sending_domain || !sender.from_name || !sender.legal_name || !sender.legal_address) return null;
+export function resolveProspectingSender(sender: ProspectingSender | null, protectedList: string[], transport: { kind: "smtp" | "resend"; mailbox: string | null } = { kind: "resend", mailbox: null }): ResolvedProspectingSender | null {
+  if (!sender || sender.provider !== (transport.kind === "smtp" ? "infomaniak" : "resend") || sender.status !== "ready" || sender.domain_status !== "verified" || !sender.sending_domain || !sender.from_name || !sender.legal_name || !sender.legal_address) return null;
   if (!checkProspectingDomain(sender.sending_domain, protectedList).ok) return null;
   const email = normalizeEmail(sender.address);
   if (!email || domainOfAddress(email) !== sender.sending_domain) return null;
+  if (sender.provider === "infomaniak" && email !== transport.mailbox) return null;
   const name = sender.from_name.replace(/[<>"\r\n\x00]/g, "").trim();
   if (!name) return null;
-  return { from: `${name} <${email}>`, replyTo: sender.reply_to, domain: sender.sending_domain, legalName: sender.legal_name, legalAddress: sender.legal_address, privacyUrl: sender.privacy_url };
+  return { provider: sender.provider, from: `${name} <${email}>`, replyTo: sender.reply_to, domain: sender.sending_domain, legalName: sender.legal_name, legalAddress: sender.legal_address, privacyUrl: sender.privacy_url };
 }
 
 /** Enregistrement DMARC conseillé (Resend ne le fournit pas) : surveillance d'abord, durcissement après quelques semaines. */

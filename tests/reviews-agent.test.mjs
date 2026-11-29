@@ -8,6 +8,7 @@ const style = loadTs("lib/copywriter/style.ts");
 const model = loadTs("lib/reviews/model.ts", { "@/lib/copywriter/style": style });
 const j = (v) => JSON.parse(JSON.stringify(v));
 const policy = loadTs("lib/emailing/policy.ts");
+const gbpLocations = loadTs("lib/publications/gbp-client-locations.ts");
 const C = "11111111-1111-4111-8111-111111111111";
 const LOC = "accounts/123/locations/456";
 const NOW = new Date("2026-11-28T10:00:00Z");
@@ -132,6 +133,7 @@ function loadService(fake, { ai, sent, emailEnabled = true }) {
     "@/lib/visual-agent/service": { clientBrandContext: async () => ({ client: { name: "Toitures Martin", activity: "Couvreur", zone: "Perpignan" }, services: [], facts: "Prestation : réfection de toiture", exclusions: [], guidelines: "" }) },
     "@/lib/integrations/publications-oauth/config": { googleOAuthConfig: () => null },
     "@/lib/integrations/publications-oauth/http": { googleTransport: () => null },
+    "@/lib/publications/gbp-client-locations": gbpLocations,
     "@/lib/integrations/gbp-reviews": { gbpReviewsTransport: () => null },
     "@/lib/publications/connections/google-business-profile": { createGoogleBusinessProfileConnectionProvider: () => null },
     "@/lib/publications/oauth/service": { productionOAuthDeps: () => ({ vault: null }) },
@@ -236,4 +238,17 @@ test("harness : charte, étape du planificateur, lancement manuel, boîte « À 
   assert.match(sql, /enable row level security/);
   assert.match(sql, /'negative_review'/);
   assert.match(readFileSync("lib/notifications/schema.ts", "utf8"), /\/\^\\\/avis\\\?client=/);
+});
+
+test("lien de demande d'avis : relu sur la fiche du client à chaque relevé, même si la lecture des avis échoue ; fiche d'une autre entreprise jamais lue", async () => {
+  const fake = world({ detected_review_url: "https://search.google.com/local/writereview?placeid=autre" });
+  fake.tables.publication_accounts.forEach((a) => { a.id = "acc-client"; });
+  fake.tables.publication_accounts.push({ id: "acc-autre", client_id: C, external_account_id: "accounts/123/locations/999", connection_id: "conn-1", display_name: "Autre entreprise", platform: "google_business_profile", status: "active" });
+  fake.tables.publication_project_channels = [{ client_id: C, publication_account_id: "acc-client", enabled: true, platform: "google_business_profile" }];
+  const asked = [];
+  const transport = { request: async (r) => { asked.push(r.location); return r.kind === "metadata" ? { status: 200, body: { metadata: { newReviewUri: "https://search.google.com/local/writereview?placeid=client" } } } : { status: 404, body: {} }; } };
+  const { service } = loadService(fake, { ai: () => ({}), sent: [] });
+  await service.runGoogleReviewsTick(NOW, { db: fake.client, vault, transport, refresh: null }, { deadline: Date.now() + 600_000 });
+  assert.equal(fake.tables.google_review_settings[0].detected_review_url, "https://search.google.com/local/writereview?placeid=client");
+  assert.ok(asked.length > 0 && asked.every((l) => l === LOC), "seule la fiche du client est interrogée");
 });

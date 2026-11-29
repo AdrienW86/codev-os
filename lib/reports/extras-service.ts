@@ -4,6 +4,7 @@ import "server-only";
 // le rapport se génère sans elle, jamais avec un chiffre inventé.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { clientGbpLocations } from "@/lib/publications/gbp-client-locations";
 import { emptyExtras, readPostStats, readReportAnalytics, readReportRanking, type ReportCompetition, type ReportGeogrid, type Period, type ReportArticle, type ReportDelivery, type ReportExtras, type ReportLighthouse, type ReportNewsletter, type ReportLocal, type ReportSiteHealth } from "@/lib/reports/insights";
 
 type Result<T> = { data: T[] | null; error: unknown };
@@ -38,8 +39,10 @@ export async function gatherReportExtras(clientId: string, period: Period): Prom
     .gte("checked_at", `${shift(period.start, -7)}T00:00:00Z`).lt("checked_at", to).order("checked_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT)));
   extras.siteHealth = health?.[0] ?? null;
   // Fiches Google Business Profile (lot 6) : dernier relevé de chaque fiche, clos avant la fin de la période.
+  // Seule la fiche du client (canal Google Business Profile choisi) : jamais les autres fiches du même compte Google.
+  const own = await clientGbpLocations(db, clientId).then((rows) => rows.map((row) => row.external_account_id)).catch(() => [] as string[]);
   const locals = await read<ReportLocal & { location_name: string }>(db.from("local_seo_snapshots").select("location_name,location_title,period_start,period_end,metrics,previous_metrics,keywords,reviews").eq("client_id", clientId)
-    .lte("period_end", period.end).gte("period_end", shift(period.start, -10)).order("period_end", { ascending: false }).limit(10).abortSignal(AbortSignal.timeout(TIMEOUT)));
+    .in("location_name", own.length ? own : ["-"]).lte("period_end", period.end).gte("period_end", shift(period.start, -10)).order("period_end", { ascending: false }).limit(10).abortSignal(AbortSignal.timeout(TIMEOUT)));
   extras.local = locals ? locals.filter((row, index, all) => all.findIndex((other) => other.location_name === row.location_name) === index) : null;
   // Positions Google (lot 7) : dernier instantané Search Console clos pendant la période (requêtes et positions).
   const ranking = await read<{ data: unknown }>(db.from("metric_snapshots").select("data").eq("client_id", clientId).eq("provider", "search-console").eq("metric_key", "performance")

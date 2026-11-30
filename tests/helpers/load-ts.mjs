@@ -28,6 +28,9 @@ export function loadTs(path, mocks = {}, globals = {}) {
       // Agent Bilan client (bilan du mois) et couverture des agents : modules purs.
       if (name === "@/lib/reports/bilan") return loadTs("lib/reports/bilan.ts", { "./documents/model": loadTs("lib/reports/documents/model.ts") });
       if (name === "@/lib/agents/coverage") return loadTs("lib/agents/coverage.ts");
+      // DataForSEO : règles pures du budget ; le journal (base) n'est fourni réel que si un test le demande.
+      if (name === "@/lib/dataforseo/budget") return loadTs("lib/dataforseo/budget.ts", { "@/lib/ai/budget": loadTs("lib/ai/budget.ts", { "@/lib/scheduler/recurrence": loadTs("lib/scheduler/recurrence.ts") }) });
+      if (name === "@/lib/dataforseo/ledger") return { dataForSeoMeter: () => undefined };
       if (["zod", "react", "react/jsx-runtime", "node:crypto"].includes(name)) return require(name);
       throw new Error(`Unexpected import: ${name}`);
     },

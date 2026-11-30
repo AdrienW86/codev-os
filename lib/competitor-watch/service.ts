@@ -13,6 +13,8 @@ import {clientContextDenied,getAgentByType,recordRecommendation} from '@/lib/age
 import {competitionKeyword,competitionTarget,COMPETITION_PROVIDER,type LocalTarget} from '@/lib/local-competition/model';
 import {SEARCH_CONSOLE_PROVIDER} from '@/lib/integrations/search-console/model';
 import {organicSerpTransport,type OrganicSearch} from '@/lib/integrations/competitor-watch';
+import {dataForSeoMeter,type DataForSeoMeter} from '@/lib/dataforseo/ledger';
+import {estimateTaskUsd,responseCostUsd} from '@/lib/dataforseo/budget';
 import {fetchSitePage} from '@/lib/integrations/site-health';
 import {readRobots} from '@/lib/site-health/model';
 import {agentsAiConfigured} from '@/lib/ai/models';
@@ -27,16 +29,21 @@ import {
 const ACTOR:Actor={kind:'system',worker:'competitor-watch-monthly'};
 export const WATCH_FAILURE_ACTION='competitor_watch.failed';
 export const WATCH_SETTINGS_TABLE='client_competitor_watch';
+const ORGANIC_TASK_USD=estimateTaskUsd('live',20);
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 
 export type CompetitorWatchSummary={disabled?:'agent';reports:number;failed:number;pending:number;recommendations:number;anonymized:number;ai:number};
 type Page={status:number|null;body:string};
 export type CompetitorWatchDeps={
- db:SupabaseClient;serp:OrganicSearch|null;fetchPage:(url:string,maxBytes?:number)=>Promise<Page>;
+ db:SupabaseClient;serp:OrganicSearch|null;
+ /** Garde-fou DataForSEO (plafond mensuel + journal des dépenses) ; absent = aucun suivi (tests). */
+ meter?:DataForSeoMeter;
+ fetchPage:(url:string,maxBytes?:number)=>Promise<Page>;
  synthesize:(clientId:string,report:WatchReport)=>Promise<{summary:string|null;reason?:string}>;
 };
 export function productionCompetitorWatchDeps():CompetitorWatchDeps{
- return {db:getSupabaseServerClient() as unknown as SupabaseClient,serp:organicSerpTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),fetchPage:fetchSitePage,synthesize:synthesizeWatch};
+ const db=getSupabaseServerClient() as unknown as SupabaseClient;
+ return {db,serp:organicSerpTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),meter:dataForSeoMeter(db),fetchPage:fetchSitePage,synthesize:synthesizeWatch};
 }
 
 type ClientRow={id:string;name:string|null;company_name:string|null;activity:string|null;geographic_area:string|null;website:string|null};
@@ -107,15 +114,20 @@ async function gather(deps:CompetitorWatchDeps,target:LocalTarget,settings:Watch
  const queries=(searchConsole.data?.[0] as {data?:{queries?:unknown}}|undefined)?.data?.queries;
  const keywords=watchKeywords(latest?.keyword??competitionKeyword(target),queries,target.company);
  const serp:{keyword:string;result:SerpRead|null}[]=[];
- if(deps.serp)for(const keyword of keywords){
+ // Plafond DataForSEO : les recherches du mois doivent tenir dans le budget restant, sinon elles sont sautées (et dites).
+ const serpCapped=Boolean(deps.serp&&keywords.length&&deps.meter&&!(await deps.meter.reserve({agent:'competitor-watch',step:'competitor_watch',clientId:target.clientId,estimateUsd:ORGANIC_TASK_USD*keywords.length})));
+ const spend={tasks:0,usd:0,estimated:false};
+ if(deps.serp&&!serpCapped)for(const keyword of keywords){
   const response=await deps.serp(keyword).catch(()=>null);
+  if(response?.status===200){const cost=responseCostUsd(response.body);spend.tasks++;spend.usd+=cost??ORGANIC_TASK_USD;if(cost===null)spend.estimated=true;}
   serp.push({keyword,result:response&&response.status===200?readOrganicSerp(response.body):null});
  }
+ if(deps.meter&&spend.tasks)await deps.meter.record({agent:'competitor-watch',step:'competitor_watch',clientId:target.clientId,endpoint:'serp/google/organic/live/advanced',mode:'live',tasks:spend.tasks,costUsd:spend.usd,estimated:spend.estimated});
  const domains=[...new Set([target.domain,...trackedCompetitors(settings,latest).map(row=>row.domain)].filter((d):d is string=>Boolean(d)))];
  const sites:Record<string,{url:string;lastmod:string|null}[]|null>={};
  await Promise.all(domains.map(async domain=>{sites[domain]=await readSite(deps,domain).catch(()=>null);}));
  return buildWatchReport({
-  target,now,settings,latest,previous,serp,serpConfigured:Boolean(deps.serp),sites,
+  target,now,settings,latest,previous,serp,serpConfigured:Boolean(deps.serp),serpCapped,sites,
   blogPublished:blog.error?null:(blog.data??[]).length,socialPublished:social.error?null:(social.data??[]).length,hasGoogleAds:!ads.error&&Boolean(ads.data?.length),
  });
 }

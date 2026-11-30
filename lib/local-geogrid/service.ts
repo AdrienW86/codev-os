@@ -10,6 +10,8 @@ import {writeAudit} from '@/lib/core/audit';
 import type {Actor} from '@/lib/core/actor';
 import {getAgentByType} from '@/lib/agents/outputs';
 import {localCompetitionTransport,type LocalCompetitionTransport} from '@/lib/integrations/local-competition';
+import {dataForSeoMeter,type DataForSeoMeter} from '@/lib/dataforseo/ledger';
+import {estimateTaskUsd,responseCostUsd} from '@/lib/dataforseo/budget';
 import {COMPETITION_PROVIDER,competitionTarget,dataForSeoCodes,findClient,readDataForSeoResults,type LocalTarget} from '@/lib/local-competition/model';
 import {GEOGRID_PROVIDER,buildGeogrid,geogridCenter,geogridDue,geogridKey,geogridKeywords,geogridPoints} from './model';
 
@@ -17,10 +19,13 @@ const ACTOR:Actor={kind:'system',worker:'local-geogrid-weekly'};
 const FAILURE_ACTION='local_geogrid.collect_failed';
 const CONCURRENCY=7;
 
-export type LocalGeogridSummary={disabled?:'agent'|'provider';collected:number;failed:number;pending:number;points:number};
-export type LocalGeogridDeps={db:SupabaseClient;transport:Pick<LocalCompetitionTransport,'dataforseo'>};
+export type LocalGeogridSummary={disabled?:'agent'|'provider'|'budget';collected:number;failed:number;pending:number;points:number};
+/** meter : garde-fou DataForSEO (plafond mensuel + journal des dépenses) ; absent = aucun suivi (tests). */
+export type LocalGeogridDeps={db:SupabaseClient;transport:Pick<LocalCompetitionTransport,'dataforseo'>;meter?:DataForSeoMeter};
+const MAPS_ENDPOINT='serp/google/maps/live/advanced',MAPS_TASK_USD=estimateTaskUsd('live',20);
 export function productionLocalGeogridDeps():LocalGeogridDeps{
- return {db:getSupabaseServerClient() as unknown as SupabaseClient,transport:localCompetitionTransport({dataforseoLogin:process.env.DATAFORSEO_LOGIN,dataforseoPassword:process.env.DATAFORSEO_PASSWORD})};
+ const db=getSupabaseServerClient() as unknown as SupabaseClient;
+ return {db,transport:localCompetitionTransport({dataforseoLogin:process.env.DATAFORSEO_LOGIN,dataforseoPassword:process.env.DATAFORSEO_PASSWORD}),meter:dataForSeoMeter(db)};
 }
 
 type ClientRow={id:string;name:string|null;company_name:string|null;activity:string|null;geographic_area:string|null;website:string|null};
@@ -66,10 +71,15 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
  const next=due[0];
  if(!next)return summary;
  const points=geogridPoints(next.center);
+ // Plafond DataForSEO : la grille entière doit tenir dans le budget restant du mois, sinon rien n'est lancé.
+ if(deps.meter&&!(await deps.meter.reserve({agent:'seo',step:'local_geogrid',clientId:next.target.clientId,estimateUsd:MAPS_TASK_USD*points.length})))return {...summary,disabled:'budget'};
  const ranks:(number|null|undefined)[]=new Array(points.length).fill(undefined);
  let codes:(ReturnType<typeof dataForSeoCodes>&{empty:number})|null=null;
+ const spend={tasks:0,usd:0,estimated:false};
+ const record=async()=>{if(deps.meter&&spend.tasks)await deps.meter.record({agent:'seo',step:'local_geogrid',clientId:next.target.clientId,endpoint:MAPS_ENDPOINT,mode:'live',tasks:spend.tasks,costUsd:spend.usd,estimated:spend.estimated});};
  const probe=async(index:number)=>{
   const response=await deps.transport.dataforseo!({keyword:next.keyword,coordinate:points[index]}).catch(()=>null);
+  if(response?.status===200){const cost=responseCostUsd(response.body);spend.tasks++;spend.usd+=cost??MAPS_TASK_USD;if(cost===null)spend.estimated=true;}
   const results=response?.status===200?readDataForSeoResults(response.body):null;
   // Aucune fiche du tout depuis ce point (pas même un concurrent) : on ne sait rien, le point est « non relevé »,
   // jamais « fiche absente ».
@@ -81,11 +91,13 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
  const centerIndex=Math.floor(points.length/2);
  if(!(await probe(centerIndex))){
   summary.failed++;
+  await record();
   await writeAudit(ACTOR,{action:FAILURE_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,failed:points.length,probe:true,...(codes??{})}}).catch(()=>undefined);
   return summary;
  }
  const rest=points.map((_,i)=>i).filter(i=>i!==centerIndex);
  for(let i=0;i<rest.length;i+=CONCURRENCY)await Promise.all(rest.slice(i,i+CONCURRENCY).map(probe));
+ await record();
  const grid=buildGeogrid({keyword:next.keyword,center:next.center,ranks,now});
  summary.points=points.length-grid.failed.length;
  if(grid.failed.length>points.length/2){summary.failed++;await writeAudit(ACTOR,{action:FAILURE_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,failed:grid.failed.length,...(codes??{})}}).catch(()=>undefined);return summary;}

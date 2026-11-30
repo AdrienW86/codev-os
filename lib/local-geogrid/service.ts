@@ -38,7 +38,7 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
   deps.db.from('metric_snapshots').select('client_id,fetched_at,data').eq('provider',COMPETITION_PROVIDER).eq('metric_key','dataforseo-maps').gte('fetched_at',since(30)).order('fetched_at',{ascending:false}).limit(500),
   deps.db.from('metric_snapshots').select('client_id,fetched_at,queries:data->queries').eq('provider','search-console').eq('metric_key','performance').gte('fetched_at',since(60)).order('fetched_at',{ascending:false}).limit(200),
   deps.db.from('metric_snapshots').select('client_id,metric_key,fetched_at').eq('provider',GEOGRID_PROVIDER).gte('fetched_at',since(30)).limit(2000),
-  deps.db.from('audit_logs').select('resource_id,metadata,created_at').eq('action',FAILURE_ACTION).gte('created_at',since(2)).limit(500),
+  deps.db.from('audit_logs').select('resource_id,metadata,created_at').eq('action',FAILURE_ACTION).gte('created_at',since(2)).order('created_at',{ascending:false}).limit(500),
  ]);
  if(clients.error||competition.error||history.error)throw Error('local geogrid read');
  const centerBy=new Map<string,ReturnType<typeof geogridCenter>>();
@@ -50,7 +50,9 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
  }
  const lastAt=new Map<string,string>(),lastFailure=new Map<string,string>();
  for(const row of (history.data??[]) as {client_id:string;metric_key:string;fetched_at:string}[]){const k=`${row.client_id}|${row.metric_key}`;if(!lastAt.has(k)||lastAt.get(k)!<row.fetched_at)lastAt.set(k,row.fetched_at);}
- for(const row of (failures.data??[]) as {resource_id:string|null;metadata:unknown;created_at:string}[]){const key=(row.metadata as {key?:unknown}|null)?.key;if(row.resource_id&&typeof key==='string')lastFailure.set(`${row.resource_id}|${key}`,row.created_at);}
+ // Échec le plus récent par recherche, quel que soit l'ordre de lecture : retenir un échec plus ancien relançait la
+ // sonde centrale à chaque passage (toutes les 15 min) au lieu d'une fois par 24 h.
+ for(const row of (failures.data??[]) as {resource_id:string|null;metadata:unknown;created_at:string}[]){const key=(row.metadata as {key?:unknown}|null)?.key;if(!row.resource_id||typeof key!=='string')continue;const k=`${row.resource_id}|${key}`;if(!lastFailure.has(k)||lastFailure.get(k)!<row.created_at)lastFailure.set(k,row.created_at);}
  const due:Candidate[]=[];
  for(const target of ((clients.data??[]) as ClientRow[]).map(competitionTarget)){
   const center=target?centerBy.get(target.clientId):null;

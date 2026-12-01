@@ -29,6 +29,8 @@ type RunRow = {
 
 const TICK_BUDGET_MS = 50_000;
 const SIRENE_DELAY_MS = 160; // ≤ 7 requêtes/s imposées par l'API
+/** Attente après un refus temporaire de l'API (doublée à chaque nouveau refus dans le même passage). */
+const SIRENE_RETRY_MS = 2_000;
 const WEBSITES_PER_TICK = 25;
 const BODACC_MONTHS = 12;
 
@@ -67,7 +69,7 @@ async function save(client: SupabaseClient, run: RunRow, patch: Partial<RunRow> 
   await client.from("acquisition_discovery_runs").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", run.id);
 }
 
-async function phaseSireneZone(client: SupabaseClient, run: RunRow, until: number) {
+export async function phaseSireneZone(client: SupabaseClient, run: RunRow, until: number) {
   const options: ZoneScanOptions = {
     excludeNonOperating: run.options.excludeNonOperating !== false,
     excludeSoleProprietors: run.options.excludeSoleProprietors === true,
@@ -79,8 +81,21 @@ async function phaseSireneZone(client: SupabaseClient, run: RunRow, until: numbe
   });
   let inserted = run.inserted_count;
   const origin = { lat: state.lat, lon: state.lon };
+  // Chaque page déjà traitée est gardée : un refus temporaire de l'API (429, 5xx) arrête ce passage sans perdre la
+  // position atteinte (sinon le balayage repartait du début à chaque passage et ne dépassait jamais les premiers codes).
+  let progressed = false;
+  let pause = SIRENE_RETRY_MS;
   while (Date.now() < until && !zoneScanDone(state, options)) {
-    const step = await zoneScanStep(state, options, (url) => fetchJson(url));
+    let step;
+    try { step = await zoneScanStep(state, options, (url) => fetchJson(url)); }
+    catch (err) {
+      const temporary = Boolean((err as { temporary?: boolean }).temporary) || (err as Error).name === "TimeoutError";
+      if (temporary && Date.now() + pause < until) { await wait(pause); pause *= 2; continue; }
+      if (progressed) break;
+      await save(client, run, { cursor: { ...run.cursor, zone: state }, inserted_count: inserted, found_count: state.collected, api_requests: state.requests });
+      throw err;
+    }
+    progressed = true; pause = SIRENE_RETRY_MS;
     state = step.state;
     if (step.companies.length) {
       const checkedAt = new Date().toISOString();

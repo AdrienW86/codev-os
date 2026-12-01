@@ -7,6 +7,7 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { harnessCharters, type HarnessAgentId } from "./charter";
 import { loadTeam } from "./team-service";
 import { watchSignals, type WatchBriefingRow } from "@/lib/competitor-watch/model";
+import { ranksSignals } from "@/lib/competitor-ranks/model";
 import {
   blogSignals, buildAgentBriefing, leadsSignals, type LeadRow, coherenceSignals, competitionSignals, geogridSignals, localSignals, photoSignals, countSignals, directorSignals, monitoringSignals, newsletterSignals, prospectionSignals, prospectingEmailSignals, prospectingWriterSignals, googleReviewSignals, type ProspectingMessageRow, type GoogleReviewRow,
   bilanSignals, publicationsSignals, reportSignals, reviewSignals, scoreSignals, snapshotSignals, visualSignals,
@@ -43,6 +44,13 @@ const missingTable = (error: unknown) => {
   return e?.code === "42P01" || e?.code === "PGRST205" || /could not find the table|does not exist/i.test(e?.message ?? "");
 };
 /** Table d'une migration facultative : absente → null (agent « non installé »), autre erreur → échec de lecture. */
+/** Relevés hebdomadaires des positions Google du client (Veille concurrence) ; null sans client ou si illisible. */
+function weeklyRanks(ctx: Ctx): Promise<{ fetched_at: string; data: unknown }[] | null> {
+  if (!ctx.clientId) return Promise.resolve(null);
+  return optionalRows<{ fetched_at: string; data: unknown }>(scoped(ctx.db.from("metric_snapshots").select("fetched_at,data").eq("provider", "competitor-ranks").eq("metric_key", "weekly").gte("fetched_at", ctx.since(30)), ctx.clientId)
+    .order("fetched_at", { ascending: false }).limit(2).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null);
+}
+
 async function optionalRows<T>(query: PromiseLike<Result<T>>): Promise<T[] | null> {
   const { data, error } = await query;
   if (error) { if (missingTable(error)) return null; throw new Error("briefing read"); }
@@ -83,7 +91,7 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
     scoped(db.from("whatsapp_assets").select("created_at").gte("created_at", since(30)), clientId).limit(2000).abortSignal(AbortSignal.timeout(TIMEOUT)))).map((row) => ({ at: row.created_at })),
   now, { one: "photo reçue", many: "photos reçues", empty: "Aucune photo reçue sur 30 jours." }),
   seo: async (ctx) => {
-    const [base, local, competition, grids] = await Promise.all([
+    const [base, local, competition, grids, ranks] = await Promise.all([
       snapshots(["search-console", "google-analytics", "pagespeed"])(ctx),
       optionalRows<LocalRow>(scoped(ctx.db.from("local_seo_snapshots").select("location_title,metrics,reviews,fetched_at").gte("fetched_at", ctx.since(30)), ctx.clientId)
         .order("fetched_at", { ascending: false }).limit(20).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null),
@@ -91,9 +99,11 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
         .order("fetched_at", { ascending: false }).limit(20).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null),
       ctx.clientId ? optionalRows<CompetitionRow>(scoped(ctx.db.from("metric_snapshots").select("metric_key,fetched_at,data").eq("provider", "local-geogrid").gte("fetched_at", ctx.since(30)), ctx.clientId)
         .order("fetched_at", { ascending: false }).limit(20).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null) : Promise.resolve(null),
+      weeklyRanks(ctx),
     ]);
     const extra = localSignals(local), rivals = ctx.clientId ? competitionSignals(competition) : { facts: [], gaps: [] };
-    return { facts: [...base.facts, ...extra.facts, ...rivals.facts, ...geogridSignals(grids)], gaps: [...base.gaps, ...extra.gaps, ...rivals.gaps] };
+    const positions = ranks ? ranksSignals(ranks, ctx.now) : { facts: [], gaps: [] };
+    return { facts: [...base.facts, ...extra.facts, ...rivals.facts, ...geogridSignals(grids), ...positions.facts], gaps: [...base.gaps, ...extra.gaps, ...rivals.gaps, ...positions.gaps] };
   },
   monitoring: async ({ db, clientId, now, since }) => {
     const [checks, audits, health] = await Promise.all([
@@ -103,7 +113,12 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
     ]);
     return monitoringSignals(checks, audits, now, health);
   },
-  "google-ads": snapshots(["google-ads"]),
+  "google-ads": async (ctx) => {
+    const [base, ranks] = await Promise.all([snapshots(["google-ads"])(ctx), weeklyRanks(ctx)]);
+    // Concurrence vue côté annonces : annonceurs relevés sur les recherches suivies et Auction Insights du compte.
+    const rivals = ranks ? ranksSignals(ranks, ctx.now).facts.filter((fact) => /^(Auction Insights|Annonceurs)/.test(fact.statement)) : [];
+    return { facts: [...base.facts, ...rivals], gaps: base.gaps };
+  },
   leads: async ({ db, clientId, now, since }) => leadsSignals(await optionalRows<LeadRow>(
     scoped(db.from("leads").select("state,received_at,first_reply_at").or(`received_at.gte.${since(30)},state.in.(new,ready)`), clientId)
       .order("received_at", { ascending: false }).limit(2000).abortSignal(AbortSignal.timeout(TIMEOUT))), now),
@@ -161,9 +176,14 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
   veille: async ({ db, now, since }) => countSignals((await rows<{ fetched_at: string }>(
     db.from("news_items").select("fetched_at").gte("fetched_at", since(30)).limit(3000).abortSignal(AbortSignal.timeout(TIMEOUT)))).map((row) => ({ at: row.fetched_at })),
   now, { one: "actualité collectée", many: "actualités collectées", href: "/news", empty: "Aucune actualité collectée sur 30 jours." }),
-  "competitor-watch": async ({ db, clientId, now, since }) => watchSignals(await rows<WatchBriefingRow>(
-    scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "competitor-watch").gte("fetched_at", since(60)), clientId)
-      .order("fetched_at", { ascending: false }).limit(50).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now),
+  "competitor-watch": async (ctx) => {
+    const { db, clientId, now, since } = ctx;
+    const [watch, ranks] = await Promise.all([rows<WatchBriefingRow>(
+      scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "competitor-watch").gte("fetched_at", since(60)), clientId)
+        .order("fetched_at", { ascending: false }).limit(50).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), weeklyRanks(ctx)]);
+    const monthly = watchSignals(watch, now), weekly = ranks ? ranksSignals(ranks, now) : { facts: [], gaps: [] };
+    return { facts: [...monthly.facts, ...weekly.facts], gaps: [...monthly.gaps, ...weekly.gaps] };
+  },
 };
 
 /**

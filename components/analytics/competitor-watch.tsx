@@ -6,6 +6,7 @@ import type { CompetitorWatchDashboard } from "@/lib/competitor-watch/dashboard"
 import { mapsLine, type WatchCompetitor, type WatchReport } from "@/lib/competitor-watch/model";
 import { sourceLabels } from "@/lib/local-competition/model";
 import { CompetitorWatchSettingsForm } from "./competitor-watch-settings";
+import { CompetitorRanksPanel } from "./competitor-ranks";
 
 const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" }).format(new Date(iso));
 const rank = (value: number | null) => (value === null ? "au-delà de la 20e" : `${value}${value === 1 ? "re" : "e"}`);
@@ -51,14 +52,14 @@ export function CompetitorWatchView({ state, clients, current }: { state: Compet
           className={`rounded-full border px-3 py-1 text-sm ${client.id === current ? "border-accent bg-accent/10 text-accent" : "border-border text-muted hover:text-foreground"}`}>{client.name}</Link>)}
       </nav>
       {state.ineligible && <InlineNotice tone="info" title="Client non suivi">{state.ineligible}</InlineNotice>}
-      {!state.dataforseo && <InlineNotice tone="info" title="Positions Google et annonces non relevées">Ajoutez DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD dans Vercel pour mesurer les positions Google et les annonces Google Ads des concurrents. Sans eux, la veille s’appuie sur Google Maps et les sites.</InlineNotice>}
+      {!state.dataforseo && <InlineNotice tone="info" title="Positions Google et annonces non relevées">Ajoutez DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD dans Vercel pour mesurer chaque semaine les positions Google et les annonces Google Ads des concurrents. Sans eux, la veille s’appuie sur Google Maps et les sites.</InlineNotice>}
       <section id="rapport" className="scroll-mt-24 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold">Veille concurrence du mois</h2>
             {report && <p className="text-xs text-muted">Du {day(report.periodStart)} au {day(report.periodEnd)}{report.maps ? ` · Google Maps : ${sourceLabels[report.maps.source]}, relevé du ${day(report.maps.checkedAt)}${report.maps.previousAt ? ` comparé au ${day(report.maps.previousAt)}` : ""}` : ""}</p>}
           </div>
-          {!state.ineligible && <LaunchButton task="competitor-watch" clientId={current} label="Préparer la veille maintenant" compact confirm={state.dataforseo ? "Lancer la veille maintenant ? Jusqu’à 3 recherches DataForSEO facturées." : undefined} />}
+          {!state.ineligible && <LaunchButton task="competitor-watch" clientId={current} label="Préparer la veille maintenant" compact confirm={state.dataforseo ? "Lancer la veille maintenant ? Elle reprend le relevé hebdomadaire des positions s’il a moins de 10 jours, sinon jusqu’à 3 recherches DataForSEO facturées ; un relevé hebdomadaire est aussi déposé s’il n’y en a pas en cours (20 recherches au plus)." : undefined} />}
         </div>
         {report ? (
           <>
@@ -92,6 +93,7 @@ export function CompetitorWatchView({ state, clients, current }: { state: Compet
             description="Le premier rapport arrive après un relevé de concurrence locale de l’Agent SEO (hebdomadaire). Vous pouvez aussi saisir les concurrents à suivre ci-dessous puis lancer la veille." />
         )}
       </section>
+      <CompetitorRanksPanel state={state} />
       <section id="reglages" className="scroll-mt-24">
         <h2 className="mb-3 text-lg font-semibold">Réglages du client</h2>
         <Panel className="p-5">

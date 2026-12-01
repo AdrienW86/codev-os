@@ -39,7 +39,7 @@ test("expéditeur utilisable seulement vérifié, prêt, complet et toujours hor
   const row = { id: "s1", workspace_id: "w1", provider: "resend", address: "contact@code-v-pro.fr", status: "ready", daily_limit: 0, sending_domain: "code-v-pro.fr", from_name: "Adrien de CODE-V",
     reply_to: "adrien@code-v-pro.fr", legal_name: "CODE-V SAS", legal_address: "1 rue X, 67000 Strasbourg", privacy_url: null, provider_domain_id: "d1", domain_status: "verified", dns_records: [], domain_checked_at: null, warmup_started_at: null };
   const parsed = sender.prospectingSenderFromRow(row);
-  assert.deepEqual(json(sender.resolveProspectingSender(parsed, ["code-v.fr"])), { provider: "resend", from: "Adrien de CODE-V <contact@code-v-pro.fr>", replyTo: "adrien@code-v-pro.fr", domain: "code-v-pro.fr", legalName: "CODE-V SAS", legalAddress: "1 rue X, 67000 Strasbourg", privacyUrl: null });
+  assert.deepEqual(json(sender.resolveProspectingSender(parsed, ["code-v.fr"])), { provider: "resend", from: "Adrien de CODE-V <contact@code-v-pro.fr>", fromName: "Adrien de CODE-V", signature: { name: null, phone: null, website: null }, replyTo: "adrien@code-v-pro.fr", domain: "code-v-pro.fr", legalName: "CODE-V SAS", legalAddress: "1 rue X, 67000 Strasbourg", privacyUrl: null });
   assert.equal(sender.prospectingSenderFromRow({ ...row, provider: "smtp" }), null);
   for (const change of [{ status: "verification_pending" }, { domain_status: "pending" }, { legal_name: null }, { legal_address: "" }, { address: "contact@code-v.fr" }])
     assert.equal(sender.resolveProspectingSender(sender.prospectingSenderFromRow({ ...row, ...change }), ["code-v.fr"]), null, JSON.stringify(change));
@@ -183,6 +183,27 @@ test("message envoyé : mention complète (identité, origine, finalité, désin
   for (const part of ["CODE-V SAS · 1 rue X, 67000 Strasbourg", "provient de archi.fr", "intérêt légitime", link, "« STOP »", "https://code-v.fr/confidentialite"]) assert.ok(text.includes(part), part);
   assert.equal(mail.sourceLabel("https://www.openstreetmap.org/node/1"), "OpenStreetMap (données publiques)");
   assert.equal(mail.sourceLabel(null), "le site de votre entreprise");
+});
+
+test("signature du client en texte brut : contact, entreprise, téléphone, site principal, sans doublon du nom", () => {
+  const outreach = load("lib/acquisition/outreach.ts");
+  const ps = load("lib/acquisition/prospecting-sender.ts");
+  const sender = { legalName: "Jrenov", legalAddress: "Lyon", privacyUrl: null, fromName: "Jrenov", signature: { name: "Jason", phone: "06 12 34 56 78", website: "jrenov.com" } };
+  const text = mail.composeProspectingText(`Bonjour,\n\nMessage.\n\nBien cordialement,\nJrenov\n\n${outreach.OPT_OUT_FOOTER}`, sender, "https://os.code-v.fr/u", null);
+  assert.match(text, /Bien cordialement,\nJason\nJrenov\nTél\. 06 12 34 56 78\njrenov\.com\n\n--/);
+  assert.equal(text.match(/Jrenov\n/g).length, 1, "nom d'entreprise jamais répété");
+  assert.doesNotMatch(text, /https?:\/\/[^ ]*jrenov/, "aucun lien cliquable inséré");
+  assert.equal(mail.applySignature("Bonjour", { legalName: "x", legalAddress: "y", privacyUrl: null }), "Bonjour", "sans signature : inchangé");
+  assert.equal(ps.signatureWebsite("https://www.Jrenov.com/"), "jrenov.com");
+  assert.equal(ps.signatureWebsite(""), null);
+  assert.equal(ps.signatureWebsite("pas un site"), undefined);
+  const ok = ps.signatureSchema.safeParse({ signature_name: " Jason ", signature_phone: "+33 6 12 34 56 78", signature_website: "www.jrenov.com" });
+  assert.deepEqual(json(ok.data), { signature_name: "Jason", signature_phone: "+33 6 12 34 56 78", signature_website: "jrenov.com" });
+  assert.equal(ps.signatureSchema.safeParse({ signature_name: "a@b.fr", signature_phone: "", signature_website: "" }).success, false);
+  assert.equal(ps.signatureSchema.safeParse({ signature_name: "", signature_phone: "appelez-moi", signature_website: "" }).success, false);
+  const sql = src("supabase/migrations/20261232000000_acquisition_sender_signature.sql");
+  assert.match(sql, /add column if not exists signature_phone/);
+  assert.doesNotMatch(sql, /\b(drop table|delete from|truncate)\b/i);
 });
 
 test("envoi : verrous rejoués avant chaque message, confirmation cruciale pour approuver et activer", () => {

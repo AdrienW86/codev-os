@@ -6,7 +6,22 @@ import { UNSUBSCRIBE_PATH, unsubscribeToken, type SuppressionScope } from "@/lib
 // identité de l'expéditeur, origine de l'adresse, finalité, lien de désinscription en un clic, confidentialité.
 
 type Env = Record<string, string | undefined>;
-export type MailSender = { legalName: string; legalAddress: string; privacyUrl: string | null };
+export type MailSender = { legalName: string; legalAddress: string; privacyUrl: string | null; fromName?: string; signature?: { name: string | null; phone: string | null; website: string | null } };
+
+/**
+ * Signature en texte brut (contact, entreprise, téléphone, site écrit en clair), pour qu'un prospect puisse appeler ou
+ * aller sur le site principal du client alors que l'e-mail part d'un domaine dédié. Le nom d'entreprise qui termine déjà
+ * le message (« Bien cordialement,\nJrenov ») est remplacé par la signature complète, jamais répété.
+ */
+export function applySignature(main: string, sender: MailSender): string {
+  const sig = sender.signature;
+  if (!sig || (!sig.name && !sig.phone && !sig.website)) return main;
+  const company = (sender.fromName ?? "").trim();
+  const lines = main.split("\n");
+  if (company && lines.length && lines[lines.length - 1].trim().toLowerCase() === company.toLowerCase()) lines.pop();
+  const block = [sig.name, company || null, sig.phone ? `Tél. ${sig.phone}` : null, sig.website].filter((v): v is string => Boolean(v));
+  return `${lines.join("\n").trimEnd()}\n${block.join("\n")}`;
+}
 
 /** Lien de désinscription signé (même jeton que les en-têtes RFC 8058) ; null si la configuration manque. */
 export function unsubscribeLink(email: string, target: SuppressionScope, baseUrl: string | null, env: Env = process.env): string | null {
@@ -32,7 +47,7 @@ export function legalFooter(sender: MailSender, unsubscribeUrl: string, sourceUr
 
 /** Corps envoyé : texte relu (sans la courte mention du brouillon) + mention complète. */
 export function composeProspectingText(bodyText: string, sender: MailSender, unsubscribeUrl: string, sourceUrl: string | null | undefined): string {
-  const main = bodyText.replace(OPT_OUT_FOOTER, "").trimEnd();
+  const main = applySignature(bodyText.replace(OPT_OUT_FOOTER, "").trimEnd(), sender);
   return `${main}\n\n${legalFooter(sender, unsubscribeUrl, sourceUrl)}`.slice(0, 10_000);
 }
 

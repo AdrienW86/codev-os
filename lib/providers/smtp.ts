@@ -1,10 +1,10 @@
 import "server-only";
 import nodemailer from "nodemailer";
 import { ProviderError } from "@/lib/providers/errors";
-import { smtpSendingStatus, smtpServer, type MailServer } from "@/lib/acquisition/mailbox";
+import { smtpSendingStatus, type MailServer } from "@/lib/acquisition/mailbox";
 
-// Envoi SMTP depuis la boîte de prospection (Infomaniak ou autre). Double verrou comme Resend : boîte configurée ET
-// EMAIL_SENDING_ENABLED=true. Le mot de passe ne quitte jamais le serveur et n'est jamais journalisé.
+// Envoi SMTP depuis la boîte de prospection d'un espace (Infomaniak ou autre ; boîte commune ou boîte du client, voir
+// lib/acquisition/mailbox.ts). Double verrou comme Resend : boîte configurée ET EMAIL_SENDING_ENABLED=true. Le mot de passe ne quitte jamais le serveur et n'est jamais journalisé.
 
 const address = /^[^\s@<>()",;:]{1,64}@[^\s@<>()",;:]{1,253}\.[a-z]{2,}$/i;
 
@@ -28,15 +28,13 @@ function providerError(error: unknown): ProviderError {
 }
 
 /** Vérifie la connexion et l'identification SMTP (aucun message envoyé). */
-export async function verifySmtp(env = process.env): Promise<{ ok: true } | { ok: false; kind: string }> {
-  const config = smtpServer(env);
+export async function verifySmtp(config: MailServer | null): Promise<{ ok: true } | { ok: false; kind: string }> {
   if (!config) return { ok: false, kind: "not_configured" };
   try { await transport(config).verify(); return { ok: true }; }
   catch (error) { return { ok: false, kind: providerError(error).kind }; }
 }
 
-export async function sendSmtpEmail(message: { from: string; to: string; subject: string; text: string; replyTo?: string | null; headers?: Record<string, string>; messageId: string }, env = process.env): Promise<{ id: string }> {
-  const config = smtpServer(env);
+export async function sendSmtpEmail(message: { from: string; to: string; subject: string; text: string; replyTo?: string | null; headers?: Record<string, string>; messageId: string }, config: MailServer | null, env = process.env): Promise<{ id: string }> {
   if (!config || !smtpSendingStatus(env).enabled) throw new ProviderError("smtp", "not_configured");
   if (!address.test(message.to) || (message.replyTo != null && !address.test(message.replyTo)) || /[\r\n\x00]/.test(message.from + message.subject)
     || !/^[^<>]{1,80} <[^<>]+>$/.test(message.from) || !/^[A-Za-z0-9._-]{1,120}@[A-Za-z0-9.-]{3,253}$/.test(message.messageId))

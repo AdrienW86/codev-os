@@ -1,5 +1,5 @@
 import { DOMAIN_STATUS } from "@/lib/emailing/sender";
-import { dmarcRecord, type ProspectingSender } from "@/lib/acquisition/prospecting-sender";
+import { dmarcRecord, mailboxEnvNames, type ProspectingSender } from "@/lib/acquisition/prospecting-sender";
 import { checkProspectingSenderAction, saveProspectingSenderAction } from "@/app/(cockpit)/acquisition/actions";
 
 const input = "mt-1 w-full rounded-lg border border-border bg-surface-raised p-2";
@@ -16,12 +16,20 @@ export function ProspectingSenderPanel({ workspaceId, label, sender, ready, tran
   const [local] = (sender?.address ?? (smtp && mailboxLocal ? `${mailboxLocal}@` : "contact@")).split("@");
   const providerMismatch = Boolean(sender && sender.provider !== (smtp ? "infomaniak" : "resend"));
   const dmarc = sender?.sending_domain && !smtp ? dmarcRecord(sender.sending_domain) : null;
+  // Boîte propre à ce domaine pas encore branchée : noms exacts des variables à créer (jamais de valeur à l'écran).
+  const envNames = smtp && !transport.mailbox && sender?.sending_domain ? mailboxEnvNames(sender.sending_domain) : null;
   return <div className="space-y-4 text-sm">
     <div className="rounded-lg border border-border-strong bg-surface-raised p-3">
       <p className="font-medium">Domaine dédié obligatoire</p>
       <p className="mt-1 text-xs text-muted">La prospection ne part jamais du domaine principal (site, rapports, newsletters) : en cas de plaintes ou de rebonds, seul le domaine de prospection est touché. Recommandé : un domaine séparé (ex. code-v-pro.fr) ; un sous-domaine (ex. contact.code-v.fr) est accepté mais protège moins.</p>
     </div>
-    {smtp ? <div className="rounded-lg border border-border bg-surface-raised p-3">
+    {envNames ? <div className="rounded-lg border border-border-strong bg-surface-raised p-3" data-mailbox-env="missing">
+      <p className="font-medium">Boîte de {sender?.sending_domain} à brancher</p>
+      <p className="mt-1 text-xs text-muted">Chaque client prospecte depuis sa propre boîte, sur son domaine dédié. Créez la boîte {sender?.address} chez Infomaniak, puis dans Vercel (Production) les variables suivantes, et redéployez :</p>
+      <ul className="mt-2 space-y-1 text-xs">{envNames.required.map((name, i) => <li key={name}><code className="break-all">{name}</code>{i === 0 ? ` : ${sender?.address}` : " : mot de passe de la boîte (à saisir seulement dans Vercel)"}</li>)}</ul>
+      <p className="mt-2 text-xs text-muted">Facultatif (Infomaniak par défaut : mail.infomaniak.com, 465 et 993, mêmes identifiants en IMAP) : {envNames.optional.join(", ")}.</p>
+    </div> : null}
+    {smtp && transport.mailbox ? <div className="rounded-lg border border-border bg-surface-raised p-3">
       <p className="font-medium">Envoi depuis la boîte {transport.mailbox}</p>
       <p className="mt-1 text-xs text-muted">La prospection part de cette vraie boîte (SMTP) et ses réponses y sont lues toutes les 15 min (IMAP) : un « STOP » exclut l&apos;adresse, toute réponse annule la relance, un avis de non-remise compte dans la réputation. Resend reste réservé aux rapports. L&apos;adresse d&apos;envoi doit être exactement cette boîte.</p>
     </div> : null}
@@ -33,6 +41,14 @@ export function ProspectingSenderPanel({ workspaceId, label, sender, ready, tran
       <label className="block">Réponses envoyées à (facultatif)<input name="reply_to" type="email" defaultValue={sender?.reply_to ?? ""} placeholder="vide = adresse d'envoi (conseillé)" className={input} /></label>
       <label className="block">Raison sociale (mention légale)<input name="legal_name" required maxLength={160} defaultValue={sender?.legal_name ?? ""} className={input} /></label>
       <label className="block">Adresse postale (mention légale)<input name="legal_address" required maxLength={240} defaultValue={sender?.legal_address ?? ""} className={input} /></label>
+      <fieldset className="rounded-lg border border-border p-3 sm:col-span-2" data-sender-signature><legend className="px-1 font-medium">Signature (texte, sans lien cliquable)</legend>
+        <p className="text-xs text-muted">Ajoutée à chaque envoi, relance comprise, pour que le prospect puisse appeler ou aller sur le site principal (l&apos;e-mail part du domaine dédié). Les réponses e-mail arrivent toujours dans la boîte de prospection.</p>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          <label className="block">Nom du contact<input name="signature_name" maxLength={80} defaultValue={sender?.signature.name ?? ""} placeholder="Prénom Nom" className={input} /></label>
+          <label className="block">Téléphone<input name="signature_phone" type="tel" maxLength={25} defaultValue={sender?.signature.phone ?? ""} placeholder="06 12 34 56 78" className={input} /></label>
+          <label className="block">Site affiché<input name="signature_website" maxLength={120} defaultValue={sender?.signature.website ?? ""} placeholder="jrenov.com" className={input} /></label>
+        </div>
+      </fieldset>
       <label className="block sm:col-span-2">Politique de confidentialité (facultatif)<input name="privacy_url" type="url" defaultValue={sender?.privacy_url ?? ""} placeholder="https://…/confidentialite" className={input} /></label>
       <p className="text-xs text-muted sm:col-span-2">{smtp ? "Laissez « Réponses envoyées à » vide : les réponses arrivent dans la boîte, où elles sont lues automatiquement. Une autre adresse de réponse empêche ce traitement." : <>Laissez « Réponses envoyées à » vide et activez la réception sur ce domaine dans Resend (enregistrement MX de réception) : les réponses arrivent alors dans l&apos;onglet E-mails, un « STOP » exclut l&apos;adresse et toute réponse annule la relance. Une autre adresse de réponse empêche ce traitement automatique.</>}</p>
       <div className="sm:col-span-2"><button className={`${button} border border-border`}>Enregistrer l&apos;expéditeur</button></div>

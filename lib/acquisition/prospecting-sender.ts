@@ -72,6 +72,21 @@ export const prospectingSenderSchema = z.object({
     ctx.addIssue({ code: "custom", message: "Lien de politique de confidentialité invalide (https://…)." }); return z.NEVER;
   }),
 });
+/** Site écrit en clair dans la signature (www.jrenov.com → jrenov.com) ; null si vide, undefined si invalide. */
+export function signatureWebsite(raw: string): string | null | undefined {
+  const value = raw.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
+  if (!value) return null;
+  return /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(\/[a-z0-9._~/-]{0,100})?$/.test(value) ? value : undefined;
+}
+
+/** Signature en texte brut (aucun lien cliquable inséré) : contact, entreprise, téléphone, site. */
+export const signatureSchema = z.object({
+  signature_name: z.string().transform((value, ctx) => { const v = value.replace(/\s+/g, " ").trim(); if (!v) return null; if (v.length > 80 || /[<>"\r\n\x00@]/.test(v)) { ctx.addIssue({ code: "custom", message: "Nom du contact invalide (80 caractères, sans adresse e-mail)." }); return z.NEVER; } return v; }),
+  signature_phone: z.string().transform((value, ctx) => { const v = value.replace(/\s+/g, " ").trim(); if (!v) return null; if (!/^[+0-9 .()-]{6,25}$/.test(v) || (v.match(/\d/g) ?? []).length < 6) { ctx.addIssue({ code: "custom", message: "Téléphone invalide (ex. 06 12 34 56 78)." }); return z.NEVER; } return v; }),
+  signature_website: z.string().transform((value, ctx) => { const v = signatureWebsite(value); if (v === undefined) { ctx.addIssue({ code: "custom", message: "Site invalide (ex. jrenov.com)." }); return z.NEVER; } return v; }),
+});
+export type SenderSignature = { name: string | null; phone: string | null; website: string | null };
+
 export type ProspectingSenderInput = z.infer<typeof prospectingSenderSchema>;
 
 /** Fournisseur de l'expéditeur : Resend (historique) ou boîte Infomaniak en SMTP/IMAP (variables ACQUISITION_SMTP_*). */
@@ -83,10 +98,12 @@ export type ProspectingSender = {
   sending_domain: string | null; from_name: string | null; reply_to: string | null;
   legal_name: string | null; legal_address: string | null; privacy_url: string | null;
   provider_domain_id: string | null; domain_status: DomainStatus; dns_records: DnsRecord[]; domain_checked_at: string | null;
-  warmup_started_at: string | null;
+  warmup_started_at: string | null; signature: SenderSignature;
 };
 
 export const PROSPECTING_SENDER_COLUMNS = "id,workspace_id,address,provider,status,daily_limit,sending_domain,from_name,reply_to,legal_name,legal_address,privacy_url,provider_domain_id,domain_status,dns_records,domain_checked_at,warmup_started_at";
+/** Colonnes de signature (migration 20261232000000_acquisition_sender_signature). */
+export const SIGNATURE_COLUMNS = ",signature_name,signature_phone,signature_website";
 
 export function prospectingSenderFromRow(row: Record<string, unknown> | null): ProspectingSender | null {
   if (!row || (row.provider !== "resend" && row.provider !== "infomaniak") || typeof row.id !== "string" || typeof row.workspace_id !== "string") return null;
@@ -98,10 +115,11 @@ export function prospectingSenderFromRow(row: Record<string, unknown> | null): P
     legal_name: text(row.legal_name), legal_address: text(row.legal_address), privacy_url: text(row.privacy_url),
     provider_domain_id: text(row.provider_domain_id), domain_status: domainStatus(row.domain_status), dns_records: readDnsRecords(row.dns_records),
     domain_checked_at: text(row.domain_checked_at), warmup_started_at: text(row.warmup_started_at),
+    signature: { name: text(row.signature_name), phone: text(row.signature_phone), website: text(row.signature_website) },
   };
 }
 
-export type ResolvedProspectingSender = { provider: ProspectingProvider; from: string; replyTo: string | null; domain: string; legalName: string; legalAddress: string; privacyUrl: string | null };
+export type ResolvedProspectingSender = { provider: ProspectingProvider; from: string; fromName: string; replyTo: string | null; domain: string; legalName: string; legalAddress: string; privacyUrl: string | null; signature: SenderSignature };
 
 /**
  * Expéditeur utilisable pour un envoi : domaine vérifié (Resend, ou SPF/MX + connexion de la boîte), statut prêt,
@@ -117,10 +135,27 @@ export function resolveProspectingSender(sender: ProspectingSender | null, prote
   if (sender.provider === "infomaniak" && email !== transport.mailbox) return null;
   const name = sender.from_name.replace(/[<>"\r\n\x00]/g, "").trim();
   if (!name) return null;
-  return { provider: sender.provider, from: `${name} <${email}>`, replyTo: sender.reply_to, domain: sender.sending_domain, legalName: sender.legal_name, legalAddress: sender.legal_address, privacyUrl: sender.privacy_url };
+  return { provider: sender.provider, from: `${name} <${email}>`, fromName: name, signature: sender.signature ?? { name: null, phone: null, website: null }, replyTo: sender.reply_to, domain: sender.sending_domain, legalName: sender.legal_name, legalAddress: sender.legal_address, privacyUrl: sender.privacy_url };
 }
 
 /** Enregistrement DMARC conseillé (Resend ne le fournit pas) : surveillance d'abord, durcissement après quelques semaines. */
 export function dmarcRecord(domain: string): { name: string; value: string } {
   return { name: `_dmarc.${domain}`, value: "v=DMARC1; p=none; adkim=s; aspf=s;" };
+}
+
+// Boîte de prospection propre à un domaine d'envoi (détail dans mailbox.ts) : noms des variables Vercel, jamais les valeurs.
+/** Suffixe des variables d'une boîte : domaine en majuscules (jrenov-pro.fr → JRENOV_PRO_FR) ; null si invalide. */
+export function mailboxEnvSuffix(domain: string | null | undefined): string | null {
+  const d = (domain ?? "").trim().toLowerCase();
+  return d && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d) ? d.toUpperCase().replace(/[^A-Z0-9]/g, "_") : null;
+}
+
+/** Noms exacts des variables à créer dans Vercel pour la boîte d'un domaine (affichés à l'écran, jamais les valeurs). */
+export function mailboxEnvNames(domain: string | null | undefined): { required: string[]; optional: string[] } | null {
+  const s = mailboxEnvSuffix(domain);
+  if (!s) return null;
+  return {
+    required: [`ACQUISITION_SMTP_USERNAME_${s}`, `ACQUISITION_SMTP_PASSWORD_${s}`],
+    optional: ["SMTP_HOST", "SMTP_PORT", "IMAP_HOST", "IMAP_PORT", "IMAP_USERNAME", "IMAP_PASSWORD"].map((n) => `ACQUISITION_${n}_${s}`),
+  };
 }

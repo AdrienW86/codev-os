@@ -5,6 +5,9 @@ import { PRESCRIBER_SEGMENTS, segmentForNaf } from "./prescribers";
 import { scoreProspect, type SireneCompany } from "./sirene";
 import { initialZoneScan, zoneScanDone, zoneScanStep, type ZoneScanOptions, type ZoneScanState } from "./zone-scan";
 import { buildOverpassTileQuery, matchOsm, osmTiles, OVERPASS_MIRRORS, parseOverpass, type MatchTarget } from "./osm";
+import { DATAFORSEO_MAPS_LIVE_URL, MAPS_DEPTH, MAPS_ENDPOINT, matchMaps, parseMapsResults, planMapsQueries, type MapsQuery, type MapsTarget } from "./maps";
+import { dataForSeoMeter } from "@/lib/dataforseo/ledger";
+import { estimateTaskUsd, responseCostUsd } from "@/lib/dataforseo/budget";
 import { BODACC_MAX_OFFSET, BODACC_PAGE, buildBodaccUrl, parseBodacc } from "./bodacc";
 import { BOT_USER_AGENT, checkWebsite } from "./website";
 import { safeFetchPage } from "./safe-fetch";
@@ -15,8 +18,8 @@ import { safeFetchPage } from "./safe-fetch";
  * zone → OpenStreetMap → BODACC → sites web → terminé. Aucun contact n'est jamais pris.
  */
 
-export type EnrichmentSource = "osm" | "bodacc" | "websites";
-export const ENRICHMENT_SOURCES: EnrichmentSource[] = ["osm", "bodacc", "websites"];
+export type EnrichmentSource = "osm" | "maps" | "bodacc" | "websites";
+export const ENRICHMENT_SOURCES: EnrichmentSource[] = ["osm", "maps", "bodacc", "websites"];
 export type RunPhase = "sirene_zone" | EnrichmentSource | "done";
 export type RunOptions = Partial<ZoneScanOptions> & { sources?: EnrichmentSource[]; sections?: string[]; nafCodes?: string[] };
 
@@ -39,7 +42,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Phase suivante selon les sources choisies (ordre fixe). */
 export function nextPhase(current: RunPhase, sources: EnrichmentSource[] = ENRICHMENT_SOURCES): RunPhase {
-  const order: RunPhase[] = ["sirene_zone", "osm", "bodacc", "websites", "done"];
+  const order: RunPhase[] = ["sirene_zone", "osm", "maps", "bodacc", "websites", "done"];
   for (const phase of order.slice(order.indexOf(current) + 1)) {
     if (phase === "done" || sources.includes(phase as EnrichmentSource)) return phase;
   }
@@ -115,14 +118,14 @@ export async function phaseSireneZone(client: SupabaseClient, run: RunRow, until
   });
 }
 
-async function workspaceTargets(client: SupabaseClient, workspaceId: string): Promise<MatchTarget[]> {
-  const targets: MatchTarget[] = [];
+async function workspaceTargets(client: SupabaseClient, workspaceId: string): Promise<MapsTarget[]> {
+  const targets: MapsTarget[] = [];
   for (let from = 0; from < 200_000; from += 1000) {
-    const { data, error } = await client.from("acquisition_prospects").select("id,siren,siret,company_name,postal_code")
+    const { data, error } = await client.from("acquisition_prospects").select("id,siren,siret,company_name,postal_code,segment,city")
       .eq("workspace_id", workspaceId).eq("data_source", "sirene").order("id").range(from, from + 999);
     if (error) throw new Error("storage");
-    for (const r of (data ?? []) as { id: string; siren: string | null; siret: string | null; company_name: string; postal_code: string | null }[]) {
-      targets.push({ id: r.id, siren: r.siren, siret: r.siret, name: r.company_name, postalCode: r.postal_code });
+    for (const r of (data ?? []) as { id: string; siren: string | null; siret: string | null; company_name: string; postal_code: string | null; segment: string | null; city: string | null }[]) {
+      targets.push({ id: r.id, siren: r.siren, siret: r.siret, name: r.company_name, postalCode: r.postal_code, segment: r.segment, city: r.city });
     }
     if (!data || data.length < 1000) break;
   }
@@ -176,6 +179,76 @@ export async function phaseOsm(client: SupabaseClient, run: RunRow, until: numbe
     cursor: { ...run.cursor, osm_pending: undefined, osm_tile: tile },
     progress: { ...run.progress, osm_places: places, osm_matched: matched, osm_tiles: tiles.length, osm_tiles_done: tile, osm_failed_tiles: failedTiles, osm_mirror: mirror, ...(lastError ? { osm_error: lastError } : {}) },
     ...(finished ? { phase: nextPhase("osm", run.options.sources), status: "enriching" } : {}),
+  });
+}
+
+/**
+ * Google Maps via DataForSEO (Live) : une recherche « métier + code postal » par (segment, code postal) bien fourni,
+ * 4 en parallèle, rapprochement et écriture aussitôt. Chaque recherche réserve son coût sur le plafond DataForSEO
+ * commun ; plafond atteint ou identifiants absents : on passe à la source suivante.
+ */
+const MAPS_CONCURRENCY = 4;
+export async function phaseMaps(client: SupabaseClient, run: RunRow, until: number, env: Record<string, string | undefined> = process.env) {
+  const login = env.DATAFORSEO_LOGIN?.trim(), password = env.DATAFORSEO_PASSWORD?.trim();
+  const next = { phase: nextPhase("maps", run.options.sources), status: "enriching" };
+  if (!login || !password) { await save(client, run, { ...next, progress: { ...run.progress, maps_error: "DataForSEO non configuré" } }); return; }
+  const targets = await workspaceTargets(client, run.workspace_id);
+  let queue = run.cursor.maps_queue as MapsQuery[] | undefined;
+  const progress = { ...run.progress };
+  if (!queue) { queue = planMapsQueries(targets); progress.maps_queries_total = queue.length; }
+  let done = Number(progress.maps_queries_done ?? 0), places = Number(progress.maps_places ?? 0), matched = Number(progress.maps_matched ?? 0);
+  let failed = Number(progress.maps_failed ?? 0), cost = Number(progress.maps_cost_usd ?? 0), capped = false;
+  const meter = dataForSeoMeter(client);
+  const estimate = estimateTaskUsd("live", MAPS_DEPTH);
+  const auth = `Basic ${Buffer.from(`${login}:${password}`).toString("base64")}`;
+  const seen = new Set<string>();
+  const checkedAt = new Date().toISOString();
+  while (queue.length && until - Date.now() > 30_000) {
+    const batch: MapsQuery[] = [];
+    for (const q of queue.slice(0, MAPS_CONCURRENCY)) {
+      if (!(await meter.reserve({ agent: "prospection", step: "acquisition_discovery", clientId: null, estimateUsd: estimate }))) { capped = true; break; }
+      batch.push(q);
+    }
+    if (!batch.length) break;
+    const replies = await Promise.all(batch.map(async (q) => {
+      try {
+        const body = await fetchJson(DATAFORSEO_MAPS_LIVE_URL, {
+          method: "POST", headers: { "Content-Type": "application/json", Authorization: auth },
+          body: JSON.stringify([{ keyword: q.keyword, location_code: 2250, language_code: "fr", depth: MAPS_DEPTH }]),
+        }, 25_000);
+        return { q, body, error: null as string | null };
+      } catch (err) { return { q, body: null, error: (err as Error).message.slice(0, 200) }; }
+    }));
+    for (const reply of replies) {
+      const task = (reply.body as { tasks?: { status_code?: number; status_message?: string }[] } | null)?.tasks?.[0];
+      if (reply.body !== null) {
+        const billed = responseCostUsd(reply.body);
+        cost += billed ?? estimate;
+        await meter.record({ agent: "prospection", step: "acquisition_discovery", clientId: null, endpoint: MAPS_ENDPOINT, mode: "live", tasks: 1, costUsd: billed ?? estimate, estimated: billed === null });
+      }
+      if (reply.error || task?.status_code !== 20000) {
+        failed += 1;
+        progress.maps_error = reply.error ?? `DataForSEO ${task?.status_code ?? "?"} ${String(task?.status_message ?? "").slice(0, 120)}`;
+        continue;
+      }
+      const found = parseMapsResults(reply.body);
+      places += found.length;
+      for (const [id, p] of matchMaps(targets.filter((t) => !seen.has(t.id)), found)) {
+        seen.add(id);
+        await client.from("acquisition_prospects").update({ places_website: p.website, places_phone: p.phone, google_place_id: p.ref, places_enriched_at: checkedAt }).eq("id", id);
+        matched += 1;
+      }
+    }
+    done += batch.length;
+    queue = queue.slice(batch.length);
+    // Tout échoue (identifiants refusés, crédit épuisé) : inutile de continuer.
+    if (failed >= 8 && matched === 0 && places === 0) { capped = true; break; }
+  }
+  const finished = !queue.length || capped;
+  await save(client, run, {
+    cursor: { ...run.cursor, maps_queue: finished ? undefined : queue },
+    progress: { ...progress, maps_queries_done: done, maps_places: places, maps_matched: matched, maps_failed: failed, maps_cost_usd: Math.round(cost * 10_000) / 10_000, ...(capped ? { maps_stopped: "plafond DataForSEO atteint ou recherches refusées" } : {}) },
+    ...(finished ? next : {}),
   });
 }
 
@@ -245,6 +318,7 @@ export async function runAcquisitionDiscoveryTick(options: { deadline: number })
   try {
     if (run.phase === "sirene_zone") await phaseSireneZone(client, run, until);
     else if (run.phase === "osm") await phaseOsm(client, run, until);
+    else if (run.phase === "maps") await phaseMaps(client, run, until);
     else if (run.phase === "bodacc") await phaseBodacc(client, run, until);
     else if (run.phase === "websites") await phaseWebsites(client, run, until);
     else await save(client, run, { status: "succeeded", finished_at: new Date().toISOString() });

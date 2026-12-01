@@ -10,6 +10,13 @@ const zone = loadTs("lib/acquisition/zone-scan.ts", { "./naf": naf, "./sirene": 
 const website = loadTs("lib/acquisition/website.ts");
 const osm = loadTs("lib/acquisition/osm.ts", { "./prescribers": prescribers, "./website": website });
 const bodacc = loadTs("lib/acquisition/bodacc.ts");
+const maps = loadTs("lib/acquisition/maps.ts", { "./osm": osm });
+const budget = loadTs("lib/dataforseo/budget.ts", { "@/lib/ai/budget": { monthStart: (d) => d } });
+const meterLog = [];
+const dataforseoStubs = {
+  "@/lib/dataforseo/budget": budget,
+  "@/lib/dataforseo/ledger": { dataForSeoMeter: () => ({ reserve: async () => meterLog.length < 1000, record: async (line) => { meterLog.push(line); } }) },
+};
 const csv = loadTs("lib/acquisition/csv.ts", { "./prescribers": prescribers });
 const json = (v) => JSON.parse(JSON.stringify(v));
 
@@ -172,9 +179,11 @@ test("migration additive, une seule recherche active par client, garde-fous serv
 test("enchaînement des phases selon les sources choisies", () => {
   const background = loadTs("lib/acquisition/background.ts", {
     "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
-    "./osm": osm, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null },
+    "./osm": osm, "./maps": maps, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null }, ...dataforseoStubs,
   });
   assert.equal(background.nextPhase("sirene_zone"), "osm");
+  assert.equal(background.nextPhase("osm"), "maps");
+  assert.equal(background.nextPhase("osm", ["osm", "websites"]), "websites");
   assert.equal(background.nextPhase("sirene_zone", ["websites"]), "websites");
   assert.equal(background.nextPhase("osm", ["osm", "bodacc"]), "bodacc");
   assert.equal(background.nextPhase("bodacc", ["osm", "bodacc"]), "done");
@@ -202,7 +211,7 @@ test("balayage par cœur de métier : secteurs, métiers et codes NAF, sans doub
 test("balayage de zone : un refus temporaire de l'API garde la position atteinte (pas de retour au début)", async () => {
   const background = loadTs("lib/acquisition/background.ts", {
     "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
-    "./osm": osm, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null },
+    "./osm": osm, "./maps": maps, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null }, ...dataforseoStubs,
   }, { fetch: (...args) => globalThis.fetch(...args), Response });
   const saves = [];
   const client = { from: () => ({
@@ -252,7 +261,7 @@ test("OpenStreetMap par carreaux : Lyon 20 km découpé en requêtes légères b
 test("OpenStreetMap par carreaux : instance de secours, carreau en échec sauté, position gardée", async () => {
   const background = loadTs("lib/acquisition/background.ts", {
     "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
-    "./osm": osm, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null },
+    "./osm": osm, "./maps": maps, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null }, ...dataforseoStubs,
   }, { fetch: (...args) => globalThis.fetch(...args), Response });
   const saves = [], updates = [];
   const chain = { eq: () => chain, order: () => chain, range: async () => ({ data: [{ id: "p1", siren: "123456789", siret: "12345678900011", company_name: "Cabinet Martin", postal_code: "69003" }], error: null }) };
@@ -279,5 +288,60 @@ test("OpenStreetMap par carreaux : instance de secours, carreau en échec sauté
   assert.equal(last.progress.osm_tiles_done, 4);
   assert.equal(last.progress.osm_failed_tiles, 1);
   assert.equal(last.progress.osm_matched, 1);
+  assert.equal(last.phase, "maps");
+});
+
+test("Google Maps : recherches par métier et code postal, plafonnées, rapprochement prudent", () => {
+  const t = (id, name, postalCode, segment, city = "LYON 3EME") => ({ id, siren: null, siret: null, name, postalCode, segment, city });
+  const targets = [
+    t("a", "CABINET DUPONT IMMOBILIER", "69003", "property_managers"), t("b", "SYNDIC MARTIN", "69003", "property_managers"), t("c", "REGIE X", "69003", "property_managers"),
+    t("d", "ARCHI Y", "69100", "architects", "VILLEURBANNE"), t("e", "COMPTA Z", "69003", "accountants"),
+  ];
+  const plan = maps.planMapsQueries(targets);
+  assert.deepEqual(json(plan), [{ segment: "property_managers", postcode: "69003", city: "LYON 3EME", keyword: "syndic de copropriété 69003 Lyon" }]);
+  assert.equal(maps.planMapsQueries(Array.from({ length: 900 }, (_, i) => t(String(i), "N" + i, String(69000 + (i % 300)), "architects")), 250).length, 250);
+  const places = maps.parseMapsResults({ tasks: [{ status_code: 20000, result: [{ items: [
+    { type: "maps_search", title: "Dupont Immobilier", place_id: "P1", address_info: { zip: "69003", city: "Lyon" }, url: "https://dupont-immo.fr/", phone: "+33 4 00" },
+    { type: "maps_search", title: "Syndic Martin", place_id: "P2", address: "1 rue X, 69003 Lyon", url: "syndic-martin.fr" },
+    { type: "maps_search", title: "Régie sans site", place_id: "P3", address_info: { zip: "69003" } },
+    { type: "maps_search", title: "Cabinet Dupont", place_id: "P4", address_info: { zip: "69007" }, url: "https://autre.fr" },
+  ] }] }] });
+  assert.equal(places.length, 4);
+  const m = maps.matchMaps(targets, places);
+  assert.equal(m.get("a")?.website, "https://dupont-immo.fr/", "nom contenu, même code postal");
+  assert.equal(m.get("b")?.website, "https://syndic-martin.fr/", "nom identique");
+  assert.equal(m.size, 2, "sans site ou autre code postal : écartés");
+});
+
+test("Google Maps : phase en tâche de fond, coût journalisé, sans identifiants on passe à la suite", async () => {
+  const background = loadTs("lib/acquisition/background.ts", {
+    "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
+    "./osm": osm, "./maps": maps, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null }, ...dataforseoStubs,
+  }, { fetch: (...args) => globalThis.fetch(...args), Response, Buffer });
+  const saves = [], updates = [];
+  const rows = ["DUPONT IMMOBILIER", "SYNDIC MARTIN", "REGIE X"].map((n, i) => ({ id: "p" + i, siren: "12345678" + i, siret: null, company_name: n, postal_code: "69003", segment: "property_managers", city: "LYON" }));
+  const chain = { eq: () => chain, order: () => chain, range: async () => ({ data: rows, error: null }) };
+  const client = { from: () => ({ select: () => chain, update: (patch) => ({ eq: async (_c, id) => { (id === "r" ? saves : updates).push(patch); return { error: null }; } }) }) };
+  const run = () => ({ id: "r", workspace_id: "w", phase: "maps", status: "enriching", lat: 45.76, lon: 4.84, radius_km: 20, cursor: {}, progress: {}, options: {} });
+  await background.phaseMaps(client, run(), Date.now() + 60_000, {});
+  assert.equal(saves.at(-1).phase, "bodacc");
+  assert.equal(saves.at(-1).progress.maps_error, "DataForSEO non configuré");
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init) => { sent.push({ url, body: JSON.parse(init.body), auth: init.headers.Authorization });
+    return new Response(JSON.stringify({ cost: 0.004, tasks: [{ status_code: 20000, result: [{ items: [{ type: "maps_search", title: "Dupont Immobilier", place_id: "P1", address_info: { zip: "69003" }, url: "https://dupont-immo.fr" }] }] }] }), { status: 200 }); };
+  meterLog.length = 0;
+  try { await background.phaseMaps(client, run(), Date.now() + 60_000, { DATAFORSEO_LOGIN: "l", DATAFORSEO_PASSWORD: "p" }); } finally { globalThis.fetch = realFetch; }
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, "https://api.dataforseo.com/v3/serp/google/maps/live/advanced");
+  assert.equal(sent[0].body[0].keyword, "syndic de copropriété 69003 Lyon");
+  assert.match(sent[0].auth, /^Basic /);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].places_website, "https://dupont-immo.fr/");
+  assert.equal(meterLog.length, 1);
+  assert.equal(meterLog[0].costUsd, 0.004);
+  const last = saves.at(-1);
   assert.equal(last.phase, "bodacc");
+  assert.equal(last.progress.maps_matched, 1);
+  assert.equal(last.progress.maps_cost_usd, 0.004);
 });

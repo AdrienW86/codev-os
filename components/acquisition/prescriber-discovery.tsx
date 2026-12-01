@@ -10,10 +10,11 @@ const button = "rounded-lg bg-accent-strong px-4 py-2.5 text-sm font-semibold te
 const priorityLabel = { 1: "Prioritaire", 2: "Régulier", 3: "Occasionnel" } as const;
 const SOURCE_OPTIONS = [
   { id: "osm", label: "OpenStreetMap", hint: "site, téléphone (ODbL)" },
+  { id: "maps", label: "Google Maps (DataForSEO)", hint: "site, téléphone par métier et code postal, ≈ 1 $ max, plafond DataForSEO" },
   { id: "bodacc", label: "BODACC", hint: "créations des 12 derniers mois" },
   { id: "websites", label: "Sites web", hint: "mentions légales, e-mail générique, robots.txt respecté" },
 ] as const;
-const PHASES: Record<string, string> = { sirene_zone: "registre Sirene", osm: "OpenStreetMap", bodacc: "BODACC", websites: "sites web", done: "terminé" };
+const PHASES: Record<string, string> = { sirene_zone: "registre Sirene", osm: "OpenStreetMap", maps: "Google Maps", bodacc: "BODACC", websites: "sites web", done: "terminé" };
 const ACTIVE = new Set(["queued", "running", "enriching"]);
 
 function SourceChoices({ idPrefix }: { idPrefix: string }) {

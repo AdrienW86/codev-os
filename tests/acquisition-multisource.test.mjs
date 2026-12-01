@@ -221,6 +221,11 @@ test("balayage de zone : un refus temporaire de l'API garde la position atteinte
   assert.equal(last.inserted_count, 1);
 });
 
+test("Overpass : requête identifiée (agent nommé), sinon refus HTTP 406", () => {
+  const src = readFileSync("lib/acquisition/background.ts", "utf8");
+  assert.match(src, /fetchJson\(OVERPASS_URL, \{[\s\S]{0,300}"User-Agent": BOT_USER_AGENT/);
+});
+
 test("cœur de métier : formulaire, action et tâche de fond câblés", () => {
   const action = readFileSync("app/(cockpit)/acquisition/actions.ts", "utf8");
   assert.match(action, /resolveZoneScope\(\{ sections: data\.getAll\("zone_sections"\), segments: data\.getAll\("zone_segments"\), nafCodes: parseNafList/);

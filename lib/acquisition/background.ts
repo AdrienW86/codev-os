@@ -6,7 +6,7 @@ import { scoreProspect, type SireneCompany } from "./sirene";
 import { initialZoneScan, zoneScanDone, zoneScanStep, type ZoneScanOptions, type ZoneScanState } from "./zone-scan";
 import { buildOverpassQuery, matchOsm, OVERPASS_URL, parseOverpass, type MatchTarget, type OsmBusiness } from "./osm";
 import { BODACC_MAX_OFFSET, BODACC_PAGE, buildBodaccUrl, parseBodacc } from "./bodacc";
-import { checkWebsite } from "./website";
+import { BOT_USER_AGENT, checkWebsite } from "./website";
 import { safeFetchPage } from "./safe-fetch";
 
 /**
@@ -135,7 +135,8 @@ async function phaseOsm(client: SupabaseClient, run: RunRow, until: number) {
   if (!pending) {
     if (until - Date.now() < 40_000) return; // pas assez de temps pour Overpass ce passage-ci
     const payload = await fetchJson(OVERPASS_URL, {
-      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      // Overpass refuse (HTTP 406) les requêtes sans agent identifié : nom de l'outil et objet de la requête.
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": BOT_USER_AGENT, accept: "application/json, */*;q=0.8" },
       body: new URLSearchParams({ data: buildOverpassQuery({ lat: run.lat ?? 0, lon: run.lon ?? 0, radiusKm: run.radius_km }) }).toString(),
     }, 45_000);
     const places = parseOverpass(payload);

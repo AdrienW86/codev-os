@@ -4,7 +4,7 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { PRESCRIBER_SEGMENTS, segmentForNaf } from "./prescribers";
 import { scoreProspect, type SireneCompany } from "./sirene";
 import { initialZoneScan, zoneScanDone, zoneScanStep, type ZoneScanOptions, type ZoneScanState } from "./zone-scan";
-import { buildOverpassQuery, matchOsm, OVERPASS_URL, parseOverpass, type MatchTarget, type OsmBusiness } from "./osm";
+import { buildOverpassQuery, matchOsm, OVERPASS_MIRRORS, parseOverpass, type MatchTarget, type OsmBusiness } from "./osm";
 import { BODACC_MAX_OFFSET, BODACC_PAGE, buildBodaccUrl, parseBodacc } from "./bodacc";
 import { BOT_USER_AGENT, checkWebsite } from "./website";
 import { safeFetchPage } from "./safe-fetch";
@@ -134,11 +134,24 @@ async function phaseOsm(client: SupabaseClient, run: RunRow, until: number) {
   let pending = run.cursor.osm_pending as [string, OsmBusiness][] | undefined;
   if (!pending) {
     if (until - Date.now() < 40_000) return; // pas assez de temps pour Overpass ce passage-ci
-    const payload = await fetchJson(OVERPASS_URL, {
-      // Overpass refuse (HTTP 406) les requêtes sans agent identifié : nom de l'outil et objet de la requête.
-      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": BOT_USER_AGENT, accept: "application/json, */*;q=0.8" },
-      body: new URLSearchParams({ data: buildOverpassQuery({ lat: run.lat ?? 0, lon: run.lon ?? 0, radiusKm: run.radius_km }) }).toString(),
-    }, 45_000);
+    // Instance principale, puis une instance de secours si elle est surchargée (au plus 2 essais par passage).
+    const mirrors = OVERPASS_MIRRORS.slice(Number(run.progress.osm_mirror ?? 0) % OVERPASS_MIRRORS.length).concat(OVERPASS_MIRRORS).slice(0, 2);
+    let payload: unknown = null;
+    for (const [index, url] of mirrors.entries()) {
+      try {
+        payload = await fetchJson(url, {
+          // Overpass refuse (HTTP 406) les requêtes sans agent identifié : nom de l'outil et objet de la requête.
+          method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": BOT_USER_AGENT, accept: "application/json, */*;q=0.8" },
+          body: new URLSearchParams({ data: buildOverpassQuery({ lat: run.lat ?? 0, lon: run.lon ?? 0, radiusKm: run.radius_km }) }).toString(),
+        }, index === 0 ? 45_000 : Math.max(5_000, until - Date.now() - 2_000));
+        break;
+      } catch (err) {
+        const temporary = Boolean((err as { temporary?: boolean }).temporary) || (err as Error).name === "TimeoutError";
+        // Instance suivante au passage suivant si celle-ci est saturée.
+        run.progress = { ...run.progress, osm_mirror: (OVERPASS_MIRRORS.indexOf(url as (typeof OVERPASS_MIRRORS)[number]) + 1) % OVERPASS_MIRRORS.length };
+        if (!temporary || index === mirrors.length - 1 || until - Date.now() < 10_000) throw err;
+      }
+    }
     const places = parseOverpass(payload);
     pending = [...matchOsm(await workspaceTargets(client, run.workspace_id), places).entries()];
     run.progress = { ...run.progress, osm_places: places.length, osm_matched: pending.length };

@@ -8,6 +8,8 @@ import { normalizeText } from "./prescribers";
 import { genericBusinessEmail } from "./website";
 
 export const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
+/** Instances publiques de secours, essayées si la principale est surchargée (502, 503, 504, 429). */
+export const OVERPASS_MIRRORS = [OVERPASS_URL, "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter"] as const;
 export const OSM_ATTRIBUTION = "© les contributeurs d'OpenStreetMap (ODbL)";
 
 export type OsmBusiness = {
@@ -15,14 +17,16 @@ export type OsmBusiness = {
   website: string | null; phone: string | null; email: string | null;
 };
 
-/** Lieux nommés à vocation économique, avec au moins un moyen de contact ou un SIRET. */
+/**
+ * Lieux nommés à vocation économique, avec au moins un moyen de contact ou un SIRET. Une seule instruction (filtres
+ * de clés par expression régulière) au lieu de 49 : sur une grande ville (Lyon, 20 km), la version éclatée dépassait
+ * la capacité du serveur (HTTP 502).
+ */
 export function buildOverpassQuery(input: { lat: number; lon: number; radiusKm: number }): string {
   const r = Math.round(Math.min(Math.max(input.radiusKm, 1), 50) * 1000);
-  const around = `(around:${r},${input.lat},${input.lon})`;
-  const keys = ["shop", "office", "craft", "amenity", "tourism", "healthcare", "industrial"];
-  const contact = ["website", "contact:website", "phone", "contact:phone", "email", "contact:email", "ref:FR:SIRET"];
-  const lines = keys.flatMap((k) => contact.map((c) => `  nwr${around}["name"]["${k}"]["${c}"];`));
-  return `[out:json][timeout:120];\n(\n${lines.join("\n")}\n);\nout tags center;`;
+  const keys = "^(shop|office|craft|amenity|tourism|healthcare|industrial)$";
+  const contact = "^(website|contact:website|phone|contact:phone|email|contact:email|ref:FR:SIRET)$";
+  return `[out:json][timeout:90];\nnwr(around:${r},${input.lat},${input.lon})["name"][~"${keys}"~"."][~"${contact}"~"."];\nout tags center;`;
 }
 
 const tag = (tags: Record<string, unknown>, ...keys: string[]) => {

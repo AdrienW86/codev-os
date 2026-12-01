@@ -10,16 +10,21 @@ import {writeAudit} from '@/lib/core/audit';
 import type {Actor} from '@/lib/core/actor';
 import {clientContextDenied,getAgentByType,openIncident,recordRecommendation,resolveIncident} from '@/lib/agents/outputs';
 import {localCompetitionTransport,type LocalCompetitionTransport} from '@/lib/integrations/local-competition';
+import {dataForSeoMeter,type DataForSeoMeter} from '@/lib/dataforseo/ledger';
+import {estimateTaskUsd,responseCostUsd} from '@/lib/dataforseo/budget';
 import {COMPETITION_CODES,COMPETITION_PROVIDER,LOCAL_SOURCES,PLACES_RETENTION_DAYS,buildCompetition,competitionDue,competitionFingerprint,competitionKeyword,competitionTarget,evaluateCompetition,readCompetition,readDataForSeoResults,readPlacesResults,type CompetitionSnapshot,type LocalSource,type LocalTarget} from './model';
 
 const ACTOR:Actor={kind:'system',worker:'local-competition-weekly'};
 const FAILURE_ACTION='local_competition.collect_failed';
 const MAX_PER_TICK=2;
 
-export type LocalCompetitionSummary={disabled?:'agent'|'provider';sources:number;collected:number;failed:number;pending:number;alerts:number;resolved:number;purged:number};
-export type LocalCompetitionDeps={db:SupabaseClient;transport:LocalCompetitionTransport};
+export type LocalCompetitionSummary={disabled?:'agent'|'provider';capped?:number;sources:number;collected:number;failed:number;pending:number;alerts:number;resolved:number;purged:number};
+/** meter : garde-fou DataForSEO (plafond mensuel + journal des dépenses) ; absent = aucun suivi (tests). */
+export type LocalCompetitionDeps={db:SupabaseClient;transport:LocalCompetitionTransport;meter?:DataForSeoMeter};
+const MAPS_ENDPOINT='serp/google/maps/live/advanced',MAPS_TASK_USD=estimateTaskUsd('live',20);
 export function productionLocalCompetitionDeps():LocalCompetitionDeps{
- return {db:getSupabaseServerClient() as unknown as SupabaseClient,transport:localCompetitionTransport({placesKey:process.env.GOOGLE_PLACES_API_KEY,dataforseoLogin:process.env.DATAFORSEO_LOGIN,dataforseoPassword:process.env.DATAFORSEO_PASSWORD})};
+ const db=getSupabaseServerClient() as unknown as SupabaseClient;
+ return {db,transport:localCompetitionTransport({placesKey:process.env.GOOGLE_PLACES_API_KEY,dataforseoLogin:process.env.DATAFORSEO_LOGIN,dataforseoPassword:process.env.DATAFORSEO_PASSWORD}),meter:dataForSeoMeter(db)};
 }
 /** Sources actives selon les clés présentes (DataForSEO d'abord : vraie position Google Maps). */
 export function activeSources(transport:LocalCompetitionTransport):LocalSource[]{
@@ -57,7 +62,11 @@ export async function runLocalCompetitionTick(now=new Date(),deps:LocalCompetiti
   const keyword=competitionKeyword(target);
   const snapshots:CompetitionSnapshot[]=[];
   for(const source of sources){
-   const results=await search(deps.transport,source,keyword).catch(()=>null);
+   // Plafond DataForSEO atteint : la source Google Maps est sautée, Google Places (si configuré) reste relevé.
+   if(source==='dataforseo-maps'&&deps.meter&&!(await deps.meter.reserve({agent:'seo',step:'local_competition',clientId:target.clientId,estimateUsd:MAPS_TASK_USD}))){summary.capped=(summary.capped??0)+1;continue;}
+   const read=await search(deps.transport,source,keyword).catch(()=>null);
+   if(source==='dataforseo-maps'&&deps.meter&&read?.billed)await deps.meter.record({agent:'seo',step:'local_competition',clientId:target.clientId,endpoint:MAPS_ENDPOINT,mode:'live',tasks:1,costUsd:read.cost??MAPS_TASK_USD,estimated:read.cost===null});
+   const results=read?.results;
    if(!results)continue;
    snapshots.push(buildCompetition(source,keyword,results,target,now));
   }
@@ -87,14 +96,15 @@ export async function runLocalCompetitionTick(now=new Date(),deps:LocalCompetiti
  return summary;
 }
 
+// billed : la requête a été acceptée par DataForSEO (HTTP 200) ; cost : coût renvoyé, null s'il manque (prix public compté).
 async function search(transport:LocalCompetitionTransport,source:LocalSource,keyword:string){
  if(source==='dataforseo-maps'){
   const response=await transport.dataforseo!({keyword});
   const results=response.status===200?readDataForSeoResults(response.body):null;
   // Aucune fiche du tout (pas même un concurrent) : relevé inexploitable, jamais « fiche absente ».
-  return results?.length?results:null;
+  return {results:results?.length?results:null,billed:response.status===200,cost:responseCostUsd(response.body)};
  }
  const response=await transport.places!({keyword});
  const results=response.status===200?readPlacesResults(response.body):null;
- return results?.length?results:null;
+ return {results:results?.length?results:null,billed:false,cost:null};
 }

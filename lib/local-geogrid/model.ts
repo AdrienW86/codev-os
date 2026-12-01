@@ -116,3 +116,54 @@ export function geogridTone(rank: number | null, failed: boolean): "top" | "mid"
   if (rank === null) return "none";
   return rank <= 3 ? "top" : rank <= 10 ? "mid" : "low";
 }
+
+// ── File d'attente DataForSEO (mode Standard) ──────────────────────────────────────────────────────────────────────
+// Un passage envoie les 49 recherches d'une grille en un seul envoi ; les passages suivants lisent la liste des tâches
+// prêtes et assemblent la grille quand ses 49 points sont revenus. Le tag de chaque tâche porte client, recherche,
+// point et lot : aucune table supplémentaire n'est nécessaire.
+export const QUEUE_TAG_PREFIX = "geogrid";
+/** Au-delà, la grille est assemblée avec les points revenus (les autres comptent comme « non relevés »). */
+export const QUEUE_ASSEMBLE_AFTER_HOURS = 3;
+/** Au-delà, un lot sans aucun point revenu est abandonné (échec, nouvel essai après 24 h). */
+export const QUEUE_EXPIRE_HOURS = 24;
+
+export type QueueTag = { clientId: string; key: string; index: number; batch: string };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TASK_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const queueBatch = (now: Date) => now.getTime().toString(36);
+export const queueTag = (tag: QueueTag) => `${QUEUE_TAG_PREFIX}|${tag.clientId}|${tag.key}|${tag.index}|${tag.batch}`;
+export function readQueueTag(value: unknown): QueueTag | null {
+  if (typeof value !== "string") return null;
+  const [prefix, clientId, key, index, batch, ...rest] = value.split("|");
+  if (prefix !== QUEUE_TAG_PREFIX || rest.length || !UUID.test(clientId ?? "") || !/^k:[a-z0-9-]{1,70}$/.test(key ?? "") || !/^\d{1,2}$/.test(index ?? "") || !/^[0-9a-z]{6,12}$/.test(batch ?? "")) return null;
+  return { clientId, key, index: Number(index), batch };
+}
+
+const rec = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+/** Tâches prêtes (réponse tasks_ready) appartenant à la carte de positions. */
+export function readReadyTasks(body: unknown): { id: string; tag: QueueTag }[] {
+  const out: { id: string; tag: QueueTag }[] = [];
+  for (const task of Array.isArray(rec(body).tasks) ? (rec(body).tasks as unknown[]) : []) {
+    for (const row of Array.isArray(rec(task).result) ? (rec(task).result as unknown[]) : []) {
+      const id = rec(row).id, tag = readQueueTag(rec(row).tag);
+      if (typeof id === "string" && TASK_ID.test(id) && tag) out.push({ id, tag });
+    }
+  }
+  return out;
+}
+
+/** Tâches acceptées à l'envoi (20100 « Task Created »). */
+export function acceptedTasks(body: unknown): number {
+  if (rec(body).status_code !== 20000) return 0;
+  return (Array.isArray(rec(body).tasks) ? (rec(body).tasks as unknown[]) : []).filter((task) => rec(task).status_code === 20100).length;
+}
+
+/** Décision pour un lot envoyé : attendre, assembler la grille, ou abandonner. */
+export function queueDecision(input: { ready: number; total: number; postedAt: string; now: Date }): "wait" | "assemble" | "expire" {
+  const age = input.now.getTime() - Date.parse(input.postedAt);
+  if (input.ready >= input.total) return "assemble";
+  if (input.ready > 0 && age >= QUEUE_ASSEMBLE_AFTER_HOURS * 3_600_000) return "assemble";
+  if (input.ready === 0 && age >= QUEUE_EXPIRE_HOURS * 3_600_000) return "expire";
+  return "wait";
+}

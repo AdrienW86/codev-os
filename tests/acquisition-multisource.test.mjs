@@ -197,6 +197,30 @@ test("balayage par cœur de métier : secteurs, métiers et codes NAF, sans doub
   assert.ok(urls[0].includes("activite_principale=71.11Z") && !urls[0].includes("section_activite_principale"));
 });
 
+test("balayage de zone : un refus temporaire de l'API garde la position atteinte (pas de retour au début)", async () => {
+  const background = loadTs("lib/acquisition/background.ts", {
+    "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
+    "./osm": osm, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null },
+  }, { fetch: (...args) => globalThis.fetch(...args), Response });
+  const saves = [];
+  const client = { from: () => ({
+    upsert: (rows) => ({ select: async () => ({ data: rows.map((_, i) => ({ id: String(i) })), error: null }) }),
+    update: (patch) => ({ eq: async () => { saves.push(patch); return { error: null }; } }),
+  }) };
+  const run = { id: "r", workspace_id: "w", phase: "sirene_zone", status: "queued", lat: 45.76, lon: 4.84, radius_km: 20, inserted_count: 0, found_count: 0, api_requests: 0, cursor: {}, progress: {},
+    options: { maxCompanies: 5000, sections: [], nafCodes: ["66.21Z", "71.11Z"] } };
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return calls === 1
+    ? new Response(JSON.stringify({ total_results: 1, total_pages: 1, results: [company("123456789", "66.21Z")] }), { status: 200 })
+    : new Response("{}", { status: 429 }); };
+  try { await background.phaseSireneZone(client, run, Date.now() + 1500); } finally { globalThis.fetch = realFetch; }
+  const last = saves.at(-1);
+  assert.equal(last.status, "running", "passage interrompu sans échec");
+  assert.deepEqual(json(last.cursor.zone.queue.map((p) => p.value)), ["71.11Z"], "66.21Z fait, reprise sur 71.11Z");
+  assert.equal(last.inserted_count, 1);
+});
+
 test("cœur de métier : formulaire, action et tâche de fond câblés", () => {
   const action = readFileSync("app/(cockpit)/acquisition/actions.ts", "utf8");
   assert.match(action, /resolveZoneScope\(\{ sections: data\.getAll\("zone_sections"\), segments: data\.getAll\("zone_segments"\), nafCodes: parseNafList/);

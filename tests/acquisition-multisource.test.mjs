@@ -69,6 +69,8 @@ test("OpenStreetMap : requête bornée, URL et e-mails filtrés, rapprochement S
   const q = osm.buildOverpassQuery({ lat: 48.57, lon: 7.76, radiusKm: 99 });
   assert.match(q, /around:50000,48.57,7.76/);
   assert.match(q, /\[out:json\]/);
+  assert.equal((q.match(/nwr\(/g) ?? []).length, 1, "une seule instruction (requête légère)");
+  assert.match(q, /\[~"\^\(shop\|office\|craft/);
   const places = osm.parseOverpass({ elements: [
     { type: "node", id: 1, tags: { name: "Cabinet Martin", office: "accountant", "ref:FR:SIRET": "123 456 789 00011", website: "cabinet-martin.fr", email: "jean.martin@cabinet-martin.fr" } },
     { type: "way", id: 2, tags: { name: "Boulangerie Dupont SARL", shop: "bakery", "addr:postcode": "67000", phone: "03 88 00 00 00", website: "javascript:alert(1)", email: "contact@boulangerie-dupont.fr" } },
@@ -223,7 +225,8 @@ test("balayage de zone : un refus temporaire de l'API garde la position atteinte
 
 test("Overpass : requête identifiée (agent nommé), sinon refus HTTP 406", () => {
   const src = readFileSync("lib/acquisition/background.ts", "utf8");
-  assert.match(src, /fetchJson\(OVERPASS_URL, \{[\s\S]{0,300}"User-Agent": BOT_USER_AGENT/);
+  assert.match(src, /fetchJson\(url, \{[\s\S]{0,300}"User-Agent": BOT_USER_AGENT/);
+  assert.match(src, /OVERPASS_MIRRORS/);
 });
 
 test("cœur de métier : formulaire, action et tâche de fond câblés", () => {

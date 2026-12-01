@@ -41,6 +41,14 @@ export function ProspectingSenderPanel({ workspaceId, label, sender, ready, tran
       <label className="block">Réponses envoyées à (facultatif)<input name="reply_to" type="email" defaultValue={sender?.reply_to ?? ""} placeholder="vide = adresse d'envoi (conseillé)" className={input} /></label>
       <label className="block">Raison sociale (mention légale)<input name="legal_name" required maxLength={160} defaultValue={sender?.legal_name ?? ""} className={input} /></label>
       <label className="block">Adresse postale (mention légale)<input name="legal_address" required maxLength={240} defaultValue={sender?.legal_address ?? ""} className={input} /></label>
+      <fieldset className="rounded-lg border border-border p-3 sm:col-span-2" data-sender-signature><legend className="px-1 font-medium">Signature (texte, sans lien cliquable)</legend>
+        <p className="text-xs text-muted">Ajoutée à chaque envoi, relance comprise, pour que le prospect puisse appeler ou aller sur le site principal (l&apos;e-mail part du domaine dédié). Les réponses e-mail arrivent toujours dans la boîte de prospection.</p>
+        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+          <label className="block">Nom du contact<input name="signature_name" maxLength={80} defaultValue={sender?.signature.name ?? ""} placeholder="Prénom Nom" className={input} /></label>
+          <label className="block">Téléphone<input name="signature_phone" type="tel" maxLength={25} defaultValue={sender?.signature.phone ?? ""} placeholder="06 12 34 56 78" className={input} /></label>
+          <label className="block">Site affiché<input name="signature_website" maxLength={120} defaultValue={sender?.signature.website ?? ""} placeholder="jrenov.com" className={input} /></label>
+        </div>
+      </fieldset>
       <label className="block sm:col-span-2">Politique de confidentialité (facultatif)<input name="privacy_url" type="url" defaultValue={sender?.privacy_url ?? ""} placeholder="https://…/confidentialite" className={input} /></label>
       <p className="text-xs text-muted sm:col-span-2">{smtp ? "Laissez « Réponses envoyées à » vide : les réponses arrivent dans la boîte, où elles sont lues automatiquement. Une autre adresse de réponse empêche ce traitement." : <>Laissez « Réponses envoyées à » vide et activez la réception sur ce domaine dans Resend (enregistrement MX de réception) : les réponses arrivent alors dans l&apos;onglet E-mails, un « STOP » exclut l&apos;adresse et toute réponse annule la relance. Une autre adresse de réponse empêche ce traitement automatique.</>}</p>
       <div className="sm:col-span-2"><button className={`${button} border border-border`}>Enregistrer l&apos;expéditeur</button></div>

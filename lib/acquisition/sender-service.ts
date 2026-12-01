@@ -6,7 +6,7 @@ import type { Actor } from "@/lib/core/actor";
 import { ProviderError } from "@/lib/providers/errors";
 import { ensureResendDomain, getResendDomain, verifyResendDomain } from "@/lib/providers/resend-domains";
 import { verifySmtp } from "@/lib/providers/smtp";
-import { checkProspectingDomain, PROSPECTING_PROVIDERS, PROSPECTING_SENDER_COLUMNS, prospectingSenderFromRow, prospectingSenderSchema, protectedDomains, type ProspectingSender } from "./prospecting-sender";
+import { checkProspectingDomain, PROSPECTING_PROVIDERS, PROSPECTING_SENDER_COLUMNS, prospectingSenderFromRow, prospectingSenderSchema, protectedDomains, SIGNATURE_COLUMNS, signatureSchema, type ProspectingSender } from "./prospecting-sender";
 import { infomaniakDnsRecords, mailboxEnvNames, mailboxForDomain, prospectingTransport, spfAllowsInfomaniak } from "./mailbox";
 import { verifyImap } from "./mailbox-sync";
 
@@ -36,9 +36,12 @@ export async function workspaceProtectedDomains(workspaceId: string): Promise<st
 /** Expéditeur de prospection de l'espace (Resend ou boîte Infomaniak) ; undefined si la migration n'est pas appliquée. */
 export async function readProspectingSender(workspaceId: string): Promise<ProspectingSender | null | undefined> {
   if (!UUID.test(workspaceId)) return null;
-  const { data, error } = await db().from("acquisition_senders").select(PROSPECTING_SENDER_COLUMNS).eq("workspace_id", workspaceId).in("provider", PROSPECTING_PROVIDERS).order("updated_at", { ascending: false }).limit(1);
+  const query = (columns: string) => db().from("acquisition_senders").select(columns).eq("workspace_id", workspaceId).in("provider", PROSPECTING_PROVIDERS).order("updated_at", { ascending: false }).limit(1);
+  // Signature : migration 20261232000000 ; sans elle, l'expéditeur reste lisible (signature vide).
+  const full = await query(PROSPECTING_SENDER_COLUMNS + SIGNATURE_COLUMNS);
+  const { data, error } = full.error ? await query(PROSPECTING_SENDER_COLUMNS) : full;
   if (error) return undefined;
-  return prospectingSenderFromRow(((data ?? [])[0] ?? null) as Record<string, unknown> | null);
+  return prospectingSenderFromRow(((data ?? [])[0] ?? null) as unknown as Record<string, unknown> | null);
 }
 
 /**
@@ -49,9 +52,11 @@ export const activeTransport = (domain: string | null | undefined) => ({ kind: p
 
 /** Tous les expéditeurs de prospection (écran Acquisition) ; null si la migration n'est pas appliquée. */
 export async function listProspectingSenders(): Promise<ProspectingSender[] | null> {
-  const { data, error } = await db().from("acquisition_senders").select(PROSPECTING_SENDER_COLUMNS).in("provider", PROSPECTING_PROVIDERS).limit(100);
+  const query = (columns: string) => db().from("acquisition_senders").select(columns).in("provider", PROSPECTING_PROVIDERS).limit(100);
+  const full = await query(PROSPECTING_SENDER_COLUMNS + SIGNATURE_COLUMNS);
+  const { data, error } = full.error ? await query(PROSPECTING_SENDER_COLUMNS) : full;
   if (error) return null;
-  return ((data ?? []) as Record<string, unknown>[]).map(prospectingSenderFromRow).filter((value): value is ProspectingSender => value !== null);
+  return ((data ?? []) as unknown as Record<string, unknown>[]).map(prospectingSenderFromRow).filter((value): value is ProspectingSender => value !== null);
 }
 
 function providerMessage(error: unknown): string {
@@ -68,6 +73,8 @@ export async function saveProspectingSender(actor: Admin, workspaceId: string, i
   if (!UUID.test(workspaceId)) return { ok: false, message: "Espace invalide." };
   const parsed = prospectingSenderSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Expéditeur invalide." };
+  const signature = signatureSchema.safeParse({ signature_name: input.signature_name ?? "", signature_phone: input.signature_phone ?? "", signature_website: input.signature_website ?? "" });
+  if (!signature.success) return { ok: false, message: signature.error.issues[0]?.message ?? "Signature invalide." };
   const check = checkProspectingDomain(parsed.data.sending_domain, await workspaceProtectedDomains(workspaceId));
   if (!check.ok) return { ok: false, message: check.reason };
   const current = await readProspectingSender(workspaceId);
@@ -84,8 +91,13 @@ export async function saveProspectingSender(actor: Admin, workspaceId: string, i
     ? await db().from("acquisition_senders").update(row).eq("id", current.id).eq("workspace_id", workspaceId)
     : await db().from("acquisition_senders").insert({ ...row, workspace_id: workspaceId, provider, daily_limit: 0 });
   if (error) return { ok: false, message: error.code === "23505" ? "Ce domaine d'envoi est déjà utilisé par un autre espace." : "Enregistrement impossible." };
+  // Signature enregistrée à part : sans la migration 20261232000000, l'expéditeur est gardé et l'écran le signale.
+  const saved = await readProspectingSender(workspaceId);
+  const signatureSaved = saved ? !(await db().from("acquisition_senders").update(signature.data).eq("id", saved.id).eq("workspace_id", workspaceId)).error : false;
+  const hasSignature = Boolean(signature.data.signature_name || signature.data.signature_phone || signature.data.signature_website);
   await writeAudit(actor, { action: "acquisition_sender.saved", resource_type: "acquisition_workspace", resource_id: workspaceId, metadata: { sending_domain: parsed.data.sending_domain, domain_changed: domainChanged, kind: check.kind } });
-  const base = domainChanged ? "Expéditeur enregistré. Lancez la vérification du domaine pour obtenir les enregistrements DNS." : "Expéditeur enregistré.";
+  const base = (domainChanged ? "Expéditeur enregistré. Lancez la vérification du domaine pour obtenir les enregistrements DNS." : "Expéditeur enregistré.")
+    + (hasSignature && !signatureSaved ? " Signature non enregistrée : migration 20261232000000_acquisition_sender_signature à appliquer." : "");
   return { ok: true, message: check.kind === "subdomain" ? `${base} ${check.warning}` : base };
 }
 

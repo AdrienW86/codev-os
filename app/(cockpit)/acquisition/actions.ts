@@ -204,7 +204,7 @@ async function senderOutcome(workspaceId: string, run: (actor: Awaited<ReturnTyp
 
 export async function saveProspectingSenderAction(data: FormData) {
   const workspaceId = text(data, "workspace_id", 36);
-  const input = Object.fromEntries(["sending_domain", "from_name", "from_local_part", "reply_to", "legal_name", "legal_address", "privacy_url"].map((name) => [name, text(data, name, 300)]));
+  const input = Object.fromEntries(["sending_domain", "from_name", "from_local_part", "reply_to", "legal_name", "legal_address", "privacy_url", "signature_name", "signature_phone", "signature_website"].map((name) => [name, text(data, name, 300)]));
   await senderOutcome(workspaceId, (actor) => saveProspectingSender(actor, workspaceId, input));
 }
 

@@ -4,7 +4,7 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { PRESCRIBER_SEGMENTS, segmentForNaf } from "./prescribers";
 import { scoreProspect, type SireneCompany } from "./sirene";
 import { initialZoneScan, zoneScanDone, zoneScanStep, type ZoneScanOptions, type ZoneScanState } from "./zone-scan";
-import { buildOverpassQuery, matchOsm, OVERPASS_MIRRORS, parseOverpass, type MatchTarget, type OsmBusiness } from "./osm";
+import { buildOverpassTileQuery, matchOsm, osmTiles, OVERPASS_MIRRORS, parseOverpass, type MatchTarget } from "./osm";
 import { BODACC_MAX_OFFSET, BODACC_PAGE, buildBodaccUrl, parseBodacc } from "./bodacc";
 import { BOT_USER_AGENT, checkWebsite } from "./website";
 import { safeFetchPage } from "./safe-fetch";
@@ -129,41 +129,53 @@ async function workspaceTargets(client: SupabaseClient, workspaceId: string): Pr
   return targets;
 }
 
-async function phaseOsm(client: SupabaseClient, run: RunRow, until: number) {
-  // Étape 1 : une requête Overpass (lourde) puis rapprochement ; étape 2 : écriture par lots.
-  let pending = run.cursor.osm_pending as [string, OsmBusiness][] | undefined;
-  if (!pending) {
-    if (until - Date.now() < 40_000) return; // pas assez de temps pour Overpass ce passage-ci
-    // Instance principale, puis une instance de secours si elle est surchargée (au plus 2 essais par passage).
-    const mirrors = OVERPASS_MIRRORS.slice(Number(run.progress.osm_mirror ?? 0) % OVERPASS_MIRRORS.length).concat(OVERPASS_MIRRORS).slice(0, 2);
-    let payload: unknown = null;
-    for (const [index, url] of mirrors.entries()) {
+/**
+ * OpenStreetMap par carreaux (~4 km) : une requête légère par carreau, rapprochement et écriture aussitôt, position
+ * gardée d'un passage à l'autre. Un carreau qui échoue sur deux instances est compté puis sauté (pas de blocage).
+ */
+export async function phaseOsm(client: SupabaseClient, run: RunRow, until: number) {
+  const tiles = osmTiles({ lat: run.lat ?? 0, lon: run.lon ?? 0, radiusKm: run.radius_km });
+  let tile = Number(run.cursor.osm_tile ?? 0);
+  let places = Number(run.progress.osm_places ?? 0), matched = Number(run.progress.osm_matched ?? 0);
+  let failedTiles = Number(run.progress.osm_failed_tiles ?? 0), mirror = Number(run.progress.osm_mirror ?? 0);
+  let lastError = run.progress.osm_error as string | undefined;
+  let targets: MatchTarget[] | null = null;
+  const checkedAt = new Date().toISOString();
+  while (tile < tiles.length && until - Date.now() > 15_000) {
+    targets ??= await workspaceTargets(client, run.workspace_id);
+    let payload: unknown = null, ok = false, attempts = 0;
+    while (!ok && attempts < 2 && until - Date.now() > 8_000) {
+      const url = OVERPASS_MIRRORS[mirror % OVERPASS_MIRRORS.length];
+      attempts++;
       try {
         payload = await fetchJson(url, {
           // Overpass refuse (HTTP 406) les requêtes sans agent identifié : nom de l'outil et objet de la requête.
           method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": BOT_USER_AGENT, accept: "application/json, */*;q=0.8" },
-          body: new URLSearchParams({ data: buildOverpassQuery({ lat: run.lat ?? 0, lon: run.lon ?? 0, radiusKm: run.radius_km }) }).toString(),
-        }, index === 0 ? 45_000 : Math.max(5_000, until - Date.now() - 2_000));
-        break;
+          body: new URLSearchParams({ data: buildOverpassTileQuery(tiles[tile]) }).toString(),
+        }, Math.min(30_000, until - Date.now() - 3_000));
+        ok = true;
       } catch (err) {
-        const temporary = Boolean((err as { temporary?: boolean }).temporary) || (err as Error).name === "TimeoutError";
-        // Instance suivante au passage suivant si celle-ci est saturée.
-        run.progress = { ...run.progress, osm_mirror: (OVERPASS_MIRRORS.indexOf(url as (typeof OVERPASS_MIRRORS)[number]) + 1) % OVERPASS_MIRRORS.length };
-        if (!temporary || index === mirrors.length - 1 || until - Date.now() < 10_000) throw err;
+        lastError = (err as Error).message.slice(0, 200);
+        mirror = (mirror + 1) % OVERPASS_MIRRORS.length; // instance suivante
       }
     }
-    const places = parseOverpass(payload);
-    pending = [...matchOsm(await workspaceTargets(client, run.workspace_id), places).entries()];
-    run.progress = { ...run.progress, osm_places: places.length, osm_matched: pending.length };
+    if (!ok) {
+      if (attempts < 2) break; // plus assez de temps : même carreau au passage suivant
+      failedTiles++; tile++; continue;
+    }
+    const found = parseOverpass(payload);
+    places += found.length;
+    for (const [id, p] of matchOsm(targets, found)) {
+      await client.from("acquisition_prospects").update({ osm_ref: p.ref, osm_website: p.website, osm_phone: p.phone, osm_checked_at: checkedAt, ...(p.email ? { contact_email: p.email, contact_email_source: `https://www.openstreetmap.org/${p.ref}` } : {}) }).eq("id", id);
+      matched++;
+    }
+    tile++;
   }
-  const checkedAt = new Date().toISOString();
-  while (pending.length && Date.now() < until) {
-    const [id, p] = pending.shift()!;
-    await client.from("acquisition_prospects").update({ osm_ref: p.ref, osm_website: p.website, osm_phone: p.phone, osm_checked_at: checkedAt, ...(p.email ? { contact_email: p.email, contact_email_source: `https://www.openstreetmap.org/${p.ref}` } : {}) }).eq("id", id);
-  }
+  const finished = tile >= tiles.length;
   await save(client, run, {
-    cursor: { ...run.cursor, osm_pending: pending.length ? pending : undefined }, progress: run.progress,
-    ...(pending.length ? {} : { phase: nextPhase("osm", run.options.sources), status: "enriching" }),
+    cursor: { ...run.cursor, osm_pending: undefined, osm_tile: tile },
+    progress: { ...run.progress, osm_places: places, osm_matched: matched, osm_tiles: tiles.length, osm_tiles_done: tile, osm_failed_tiles: failedTiles, osm_mirror: mirror, ...(lastError ? { osm_error: lastError } : {}) },
+    ...(finished ? { phase: nextPhase("osm", run.options.sources), status: "enriching" } : {}),
   });
 }
 

@@ -237,3 +237,47 @@ test("cœur de métier : formulaire, action et tâche de fond câblés", () => {
   const ui = readFileSync("components/acquisition/prescriber-discovery.tsx", "utf8");
   for (const name of ["zone_segments", "zone_sections", "zone_naf"]) assert.ok(ui.includes(`name="${name}"`), name);
 });
+
+test("OpenStreetMap par carreaux : Lyon 20 km découpé en requêtes légères bornées", () => {
+  const tiles = osm.osmTiles({ lat: 45.758, lon: 4.8351, radiusKm: 20 });
+  assert.ok(tiles.length >= 60 && tiles.length <= 100, `carreaux : ${tiles.length}`);
+  for (const [s, w, n, e] of tiles) assert.ok(s < n && w < e && n - s < 0.04);
+  // Le centre est couvert.
+  assert.ok(tiles.some(([s, w, n, e]) => s <= 45.758 && n >= 45.758 && w <= 4.8351 && e >= 4.8351));
+  const q = osm.buildOverpassTileQuery(tiles[0]);
+  assert.match(q, /\[timeout:25\]/);
+  assert.match(q, /nwr\(\d+\.\d{5},\d+\.\d{5},\d+\.\d{5},\d+\.\d{5}\)\["name"\]/);
+});
+
+test("OpenStreetMap par carreaux : instance de secours, carreau en échec sauté, position gardée", async () => {
+  const background = loadTs("lib/acquisition/background.ts", {
+    "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
+    "./osm": osm, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null },
+  }, { fetch: (...args) => globalThis.fetch(...args), Response });
+  const saves = [], updates = [];
+  const chain = { eq: () => chain, order: () => chain, range: async () => ({ data: [{ id: "p1", siren: "123456789", siret: "12345678900011", company_name: "Cabinet Martin", postal_code: "69003" }], error: null }) };
+  const client = { from: () => ({
+    select: () => chain,
+    update: (patch) => ({ eq: async (_c, id) => { (id === "r" ? saves : updates).push(patch); return { error: null }; } }),
+  }) };
+  const run = { id: "r", workspace_id: "w", phase: "osm", status: "enriching", lat: 45.758, lon: 4.8351, radius_km: 4, cursor: {}, progress: {}, options: {} };
+  const realFetch = globalThis.fetch;
+  const hosts = [];
+  const place = { elements: [{ type: "node", id: 9, tags: { name: "Cabinet Martin", "ref:FR:SIRET": "12345678900011", website: "cabinet-martin.fr" } }] };
+  const replies = [502, place, 502, 502];
+  globalThis.fetch = async (url) => {
+    hosts.push(new URL(url).host);
+    const r = replies.length ? replies.shift() : { elements: [] };
+    return typeof r === "number" ? new Response("", { status: r }) : new Response(JSON.stringify(r), { status: 200 });
+  };
+  try { await background.phaseOsm(client, run, Date.now() + 60_000); } finally { globalThis.fetch = realFetch; }
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].osm_website, "https://cabinet-martin.fr/");
+  assert.notEqual(hosts[0], hosts[1], "instance de secours après un refus");
+  const last = saves.at(-1);
+  assert.equal(last.progress.osm_tiles, 4);
+  assert.equal(last.progress.osm_tiles_done, 4);
+  assert.equal(last.progress.osm_failed_tiles, 1);
+  assert.equal(last.progress.osm_matched, 1);
+  assert.equal(last.phase, "bodacc");
+});

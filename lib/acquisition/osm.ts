@@ -29,6 +29,38 @@ export function buildOverpassQuery(input: { lat: number; lon: number; radiusKm: 
   return `[out:json][timeout:90];\nnwr(around:${r},${input.lat},${input.lon})["name"][~"${keys}"~"."][~"${contact}"~"."];\nout tags center;`;
 }
 
+export type Bbox = [south: number, west: number, north: number, east: number];
+const KM_PER_DEG = 111.32;
+
+/**
+ * Découpe la zone (cercle) en carreaux d'environ `sizeKm` de côté, seuls ceux qui touchent le cercle sont gardés.
+ * Une requête par carreau reste légère même au centre d'une grande ville (Lyon 20 km : la requête unique expirait).
+ */
+export function osmTiles(input: { lat: number; lon: number; radiusKm: number }, sizeKm = 4): Bbox[] {
+  const r = Math.min(Math.max(input.radiusKm, 1), 50);
+  const kmLon = KM_PER_DEG * Math.cos((input.lat * Math.PI) / 180);
+  const n = Math.max(1, Math.ceil((2 * r) / sizeKm));
+  const tiles: Bbox[] = [];
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      // Carreau en km par rapport au centre, puis point du carreau le plus proche du centre.
+      const y0 = -r + i * sizeKm, x0 = -r + j * sizeKm, y1 = y0 + sizeKm, x1 = x0 + sizeKm;
+      const dy = Math.max(y0, 0, -y1) === 0 ? 0 : Math.min(Math.abs(y0), Math.abs(y1));
+      const dx = Math.max(x0, 0, -x1) === 0 ? 0 : Math.min(Math.abs(x0), Math.abs(x1));
+      if (dx * dx + dy * dy > r * r) continue;
+      tiles.push([input.lat + y0 / KM_PER_DEG, input.lon + x0 / kmLon, input.lat + y1 / KM_PER_DEG, input.lon + x1 / kmLon]);
+    }
+  }
+  return tiles;
+}
+
+/** Même filtre que la requête de zone, limité à un carreau (délai serveur court). */
+export function buildOverpassTileQuery(box: Bbox): string {
+  const keys = "^(shop|office|craft|amenity|tourism|healthcare|industrial)$";
+  const contact = "^(website|contact:website|phone|contact:phone|email|contact:email|ref:FR:SIRET)$";
+  return `[out:json][timeout:25];\nnwr(${box.map((v) => v.toFixed(5)).join(",")})["name"][~"${keys}"~"."][~"${contact}"~"."];\nout tags center;`;
+}
+
 const tag = (tags: Record<string, unknown>, ...keys: string[]) => {
   for (const k of keys) { const v = tags[k]; if (typeof v === "string" && v.trim()) return v.trim(); }
   return null;

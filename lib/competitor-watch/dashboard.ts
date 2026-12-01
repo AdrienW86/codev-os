@@ -15,7 +15,7 @@ export type CompetitorWatchDashboard={
  /** Raison pour laquelle le client n'est pas suivi (null = suivi). */
  ineligible:string|null;dataforseo:boolean;
  /** Suivi hebdomadaire des positions Google et annonces (dernier relevé, état du relevé en cours, solde DataForSEO). */
- ranks:{report:RanksReport|null;pendingSince:string|null;lastFailure:{at:string;kind:ProviderProblem|'other'}|null;balance:number|null};
+ ranks:{report:RanksReport|null;pendingSince:string|null;lastFailure:{at:string;kind:ProviderProblem|'capped'|'other'}|null;balance:number|null};
 };
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 
@@ -48,10 +48,10 @@ export async function getCompetitorWatchDashboard(clientId:string):Promise<Compe
  };
 }
 
-function failureOf(row:{created_at:string;metadata:unknown}|null):{at:string;kind:ProviderProblem|'other'}|null{
+function failureOf(row:{created_at:string;metadata:unknown}|null):{at:string;kind:ProviderProblem|'capped'|'other'}|null{
  if(!row)return null;
  const kind=(row.metadata as {kind?:unknown}|null)?.kind;
- return {at:row.created_at,kind:kind==='no_credit'||kind==='auth'||kind==='failed'?kind:'other'};
+ return {at:row.created_at,kind:kind==='no_credit'||kind==='auth'||kind==='failed'||kind==='capped'?kind:'other'};
 }
 
 /** Solde DataForSEO (lecture gratuite, 5 s au plus) ; null si non configuré ou illisible. */

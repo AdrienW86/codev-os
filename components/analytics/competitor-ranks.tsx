@@ -48,6 +48,7 @@ export function CompetitorRanksPanel({ state }: { state: CompetitorWatchDashboar
       </div>
       {failureRecent && lastFailure.kind === "no_credit" && <InlineNotice tone="amber" title="Crédit DataForSEO épuisé">Le dernier relevé n’a pas pu être fait le {day(lastFailure.at)} : rechargez le compte DataForSEO. Aucune position n’est estimée en attendant.</InlineNotice>}
       {failureRecent && lastFailure.kind === "auth" && <InlineNotice tone="amber" title="Identifiants DataForSEO refusés">Vérifiez DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD dans Vercel (relevé du {day(lastFailure.at)} refusé).</InlineNotice>}
+ {failureRecent && lastFailure.kind === "capped" && <InlineNotice tone="amber" title="Plafond DataForSEO du mois atteint">Relevé reporté le {day(lastFailure.at)} : le plafond mensuel réglé dans Paramètres → Connexions est atteint. Nouvel essai sous 24 h.</InlineNotice>}
       {failureRecent && (lastFailure.kind === "failed" || lastFailure.kind === "other") && <p className="text-xs text-muted">Dernier relevé en échec le {day(lastFailure.at)} : nouvel essai automatique sous 24 h.</p>}
       {report && (
         <>

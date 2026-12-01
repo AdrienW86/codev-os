@@ -146,3 +146,12 @@ test("service: a point that returns no listing at all is 'not measured', never '
   assert.equal(audits[0].metadata.task, 40102); assert.equal(audits[0].metadata.empty, 1);
   assert.equal(fake.tables.metric_snapshots.filter((r) => r.provider === "local-geogrid").length, 0, "no grid of fake absences");
 });
+
+test("retry guard: the most recent failure per search is kept, whatever the read order (no probe every 15 min)", () => {
+  const src = readFileSync(new URL("../lib/local-geogrid/service.ts", import.meta.url), "utf8");
+  assert.match(src, /\.eq\('action',FAILURE_ACTION\)\.gte\('created_at',since\(2\)\)\.order\('created_at',\{ascending:false\}\)/);
+  assert.match(src, /if\(!lastFailure\.has\(k\)\|\|lastFailure\.get\(k\)!<row\.created_at\)lastFailure\.set\(k,row\.created_at\)/);
+  // Échec il y a 2 h, plus jamais relevé : pas de nouvel essai avant 24 h.
+  assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: "2026-11-18T08:00:00Z" }, now), false);
+  assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: "2026-11-16T08:00:00Z" }, now), true);
+});

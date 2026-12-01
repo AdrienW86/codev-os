@@ -14,6 +14,8 @@ import {competitionKeyword,COMPETITION_PROVIDER,type LocalTarget} from '@/lib/lo
 import {SEARCH_CONSOLE_PROVIDER} from '@/lib/integrations/search-console/model';
 import {ranksTransport,type RanksTransport} from '@/lib/integrations/dataforseo-queue';
 import {readAuctionInsights} from '@/lib/integrations/google-ads/auction-insights';
+import {estimateTaskUsd,responseCostUsd} from '@/lib/dataforseo/budget';
+import type {DataForSeoMeter} from '@/lib/dataforseo/ledger';
 import {pickCompetitionPair,trackedCompetitors,type WatchSettings} from '@/lib/competitor-watch/model';
 import {
  RANKS_MAX_BATCHES_30D,RANKS_PENDING,RANKS_PENDING_MAX_HOURS,RANKS_PROVIDER,RANKS_WEEKLY,buildRanksReport,rankKeywords,ranksDue,readAuctionRows,readPendingBatch,readPostResponse,readRanksReport,readTaskResult,
@@ -23,12 +25,16 @@ import {
 const ACTOR:Actor={kind:'system',worker:'competitor-ranks-weekly'};
 export const RANKS_FAILURE_ACTION='competitor_ranks.failed';
 
-export type CompetitorRanksSummary={disabled?:'provider';posted:number;searches:number;collected:number;waiting:number;failed:number;problem?:ProviderProblem};
-export type CompetitorRanksDeps={db:SupabaseClient;transport:RanksTransport|null;auction:(clientId:string,now:Date)=>Promise<AuctionInsights>};
+export type CompetitorRanksSummary={disabled?:'provider';capped?:boolean;posted:number;searches:number;collected:number;waiting:number;failed:number;problem?:ProviderProblem};
+export type CompetitorRanksDeps={db:SupabaseClient;transport:RanksTransport|null;auction:(clientId:string,now:Date)=>Promise<AuctionInsights>;
+ /** Plafond mensuel DataForSEO commun et journal des dépenses ; absent = aucun suivi (tests). */
+ meter?:DataForSeoMeter;
+};
+const TASK_USD=estimateTaskUsd('standard',20);
 
-export function productionCompetitorRanksDeps(db?:SupabaseClient):CompetitorRanksDeps{
+export function productionCompetitorRanksDeps(db?:SupabaseClient,meter?:DataForSeoMeter):CompetitorRanksDeps{
  const client=db??getSupabaseServerClient() as unknown as SupabaseClient;
- return {db:client,transport:ranksTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),auction:(clientId,now)=>auctionForClient(client,clientId,now)};
+ return {db:client,transport:ranksTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),auction:(clientId,now)=>auctionForClient(client,clientId,now),meter};
 }
 
 const day=(date:Date)=>date.toISOString().slice(0,10);
@@ -80,12 +86,14 @@ export async function runCompetitorRanksTick(now:Date,deps:CompetitorRanksDeps,c
  const [target]=due;
  if(!target)return summary;
  const posted=await post(deps,target,now).catch(()=>({ok:false as const,problem:'failed' as ProviderProblem}));
+ // Plafond atteint : rien n'est déposé, nouvel essai dans 24 h (audit = échec « capped », jamais un relevé vide).
+ if(posted.ok&&posted.capped){summary.capped=true;await writeAudit(ACTOR,{action:RANKS_FAILURE_ACTION,resource_type:'client',resource_id:target.clientId,metadata:{kind:'capped',stage:'post'}}).catch(()=>undefined);return summary;}
  if(posted.ok){summary.posted++;summary.searches+=posted.searches;}
  else{summary.failed++;summary.problem??=posted.problem;await writeAudit(ACTOR,{action:RANKS_FAILURE_ACTION,resource_type:'client',resource_id:target.clientId,metadata:{kind:posted.problem,stage:'post'}}).catch(()=>undefined);}
  return summary;
 }
 
-async function post(deps:CompetitorRanksDeps,target:LocalTarget,now:Date):Promise<{ok:true;searches:number}|{ok:false;problem:ProviderProblem}>{
+async function post(deps:CompetitorRanksDeps,target:LocalTarget,now:Date):Promise<{ok:true;searches:number;capped?:boolean}|{ok:false;problem:ProviderProblem}>{
  const [competition,searchConsole,grids]=await Promise.all([
   deps.db.from('metric_snapshots').select('metric_key,fetched_at,data').eq('client_id',target.clientId).eq('provider',COMPETITION_PROVIDER).gte('fetched_at',new Date(now.getTime()-45*86_400_000).toISOString()).order('fetched_at',{ascending:false}).limit(20),
   deps.db.from('metric_snapshots').select('data').eq('client_id',target.clientId).eq('provider',SEARCH_CONSOLE_PROVIDER).order('fetched_at',{ascending:false}).limit(1),
@@ -96,9 +104,12 @@ async function post(deps:CompetitorRanksDeps,target:LocalTarget,now:Date):Promis
  const gridKeywords=((grids.error?[]:grids.data??[]) as {data?:{keyword?:unknown}}[]).flatMap(row=>typeof row.data?.keyword==='string'?[row.data.keyword]:[]);
  const keywords=rankKeywords({main:latest?.keyword??competitionKeyword(target),extra:gridKeywords,queries,company:target.company});
  if(!keywords.length)return {ok:false,problem:'failed'};
+ // Plafond mensuel commun : le relevé doit tenir dans le budget restant, sinon il est reporté (le garde-fou l'audite).
+ if(deps.meter&&!(await deps.meter.reserve({agent:'competitor-watch',step:'competitor_watch',clientId:target.clientId,estimateUsd:TASK_USD*keywords.length})))return {ok:true,searches:0,capped:true};
  const response=await deps.transport!.post(keywords);
  const read=readPostResponse(response.status,response.body,keywords);
  if(!read.ok)return read;
+ if(deps.meter)await deps.meter.record({agent:'competitor-watch',step:'competitor_watch',clientId:target.clientId,endpoint:'serp/google/organic/task_post',mode:'standard',tasks:read.tasks.length,costUsd:responseCostUsd(response.body)??TASK_USD*read.tasks.length,estimated:responseCostUsd(response.body)===null}).catch(()=>undefined);
  const saved=await deps.db.from('metric_snapshots').upsert({client_id:target.clientId,provider:RANKS_PROVIDER,metric_key:RANKS_PENDING,period_start:day(now),period_end:day(now),
   data:{version:1,postedAt:now.toISOString(),tasks:read.tasks,rejected:read.rejected},fetched_at:now.toISOString()},{onConflict:'client_id,provider,metric_key,period_start,period_end'});
  if(saved.error)throw Error('competitor ranks pending write');

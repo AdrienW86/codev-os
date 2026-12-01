@@ -18,6 +18,7 @@ import {clientBrandContext} from '@/lib/visual-agent/service';
 import {googleOAuthConfig} from '@/lib/integrations/publications-oauth/config';
 import {googleTransport} from '@/lib/integrations/publications-oauth/http';
 import {gbpReviewsTransport,type GbpReviewsTransport} from '@/lib/integrations/gbp-reviews';
+import {clientGbpLocations} from '@/lib/publications/gbp-client-locations';
 import {createGoogleBusinessProfileConnectionProvider} from '@/lib/publications/connections/google-business-profile';
 import {productionOAuthDeps} from '@/lib/publications/oauth/service';
 import {isCredentialReference,type CredentialVault,type ProviderCredential} from '@/lib/publications/connections/vault';
@@ -66,10 +67,8 @@ async function accessToken(db:SupabaseClient,deps:ReviewsDeps,connectionId:strin
 }
 
 async function activeLocations(db:SupabaseClient,clientId?:string):Promise<Location[]>{
- let query=db.from('publication_accounts').select('client_id,external_account_id,connection_id,display_name').eq('platform','google_business_profile').eq('status','active').limit(500);
- if(clientId)query=query.eq('client_id',clientId);
- const {data,error}=await query;if(error)throw Error('accounts read');
- return ((data??[]) as Location[]).filter(row=>LOCATION_NAME.test(row.external_account_id)&&row.connection_id);
+ // Seule la fiche du client (canal Google Business Profile choisi) : jamais les autres fiches du même compte Google.
+ return (await clientGbpLocations(db,clientId)).filter(row=>LOCATION_NAME.test(row.external_account_id)&&row.connection_id);
 }
 
 /** Notification « avis négatif » (cloche + push) et incident ouvert jusqu'à la réponse. */
@@ -82,11 +81,13 @@ async function alertNegative(db:SupabaseClient,clientId:string,review:{name:stri
 }
 
 async function syncClient(db:SupabaseClient,deps:ReviewsDeps,clientId:string,locations:Location[],settings:ReviewSettings,now:Date,summary:ReviewsSummary):Promise<void>{
- let error:string|null=null;let detected=settings.detectedReviewUrl;
+ // Lien de demande d'avis relu à chaque relevé sur la fiche du client : un lien enregistré par erreur se corrige seul.
+ let error:string|null=null;let detected:string|null=null;
  for(const location of locations){
   try{
    const token=await accessToken(db,deps,location.connection_id!,now);
    if(!token){error='connexion Google expirée ou absente';continue;}
+   if(!detected){const meta=await deps.transport!.request({kind:'metadata',location:location.external_account_id,token}).catch(()=>null);detected=meta?.status===200?readNewReviewUri(meta.body):null;}
    const listed=await deps.transport!.request({kind:'list',location:location.external_account_id,token});
    const parsed=listed.status===200?readGbpReviews(listed.body):null;
    if(!parsed){error=listed.status===403?'accès refusé par Google (API ou droits de la fiche)':`lecture des avis impossible (${listed.status})`;continue;}
@@ -106,7 +107,6 @@ async function syncClient(db:SupabaseClient,deps:ReviewsDeps,clientId:string,loc
    for(const update of plan.updates)await db.from('google_reviews').update({...update.patch,updated_at:now.toISOString()}).eq('id',update.id);
    for(const review of plan.negatives){summary.negatives++;await alertNegative(db,clientId,review,location.display_name);}
    for(const name of plan.answered)await resolveIncident(ACTOR,reviewFingerprint(clientId,name)).catch(()=>0);
-   if(!detected){const meta=await deps.transport!.request({kind:'metadata',location:location.external_account_id,token}).catch(()=>null);detected=meta?.status===200?readNewReviewUri(meta.body):null;}
   }catch{error='relevé interrompu';}
  }
  await db.from('google_review_settings').upsert({client_id:clientId,last_sync_at:now.toISOString(),last_sync_error:error,...(detected&&detected!==settings.detectedReviewUrl?{detected_review_url:detected}:{})},{onConflict:'client_id'});

@@ -192,6 +192,8 @@ export type WatchInput = {
   /** null = recherche non relevée (DataForSEO absent ou en échec). */
   serp: { keyword: string; result: SerpRead | null }[];
   serpConfigured: boolean;
+  /** Recherches Google sautées : plafond mensuel DataForSEO atteint. */
+  serpCapped?: boolean;
   /** Pages de sitemap par domaine (null = site non lu). */
   sites: Record<string, { url: string; lastmod: string | null }[] | null>;
   blogPublished: number | null; socialPublished: number | null; hasGoogleAds: boolean;
@@ -239,6 +241,7 @@ export function buildWatchReport(input: WatchInput): WatchReport {
   if (!latest) gaps.push("Positions Google Maps et avis : aucun relevé de concurrence locale depuis 10 jours (Agent SEO, relevé hebdomadaire).");
   else if (!previous) gaps.push("Évolution sur le mois : pas encore de relevé Google Maps d'au moins 3 semaines pour comparer.");
   if (!input.serpConfigured) gaps.push("Positions Google et annonces Google Ads des concurrents : non relevées (DataForSEO non configuré).");
+  else if (input.serpCapped) gaps.push("Positions Google et annonces Google Ads des concurrents : non relevées ce mois-ci (plafond mensuel DataForSEO atteint).");
   else if (input.serp.length && !measured.length) gaps.push("Positions Google et annonces Google Ads : relevé DataForSEO en échec ce mois-ci.");
   else if (measured.length < input.serp.length) gaps.push(`Résultats Google : ${input.serp.length - measured.length} recherche(s) sur ${input.serp.length} non relevée(s).`);
   if (!target.domain) gaps.push("Site du client absent de sa fiche : sa position Google et ses pages publiées ne peuvent pas être mesurées.");

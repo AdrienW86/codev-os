@@ -160,3 +160,16 @@ test("wiring: weekly ranks run inside the competitor watch step, feed the monthl
   assert.match(transport, /organic\/task_post/); assert.doesNotMatch(transport, /console\./, "never logs");
   assert.match(readFileSync("lib/integrations/google-ads/auction-insights.ts", "utf8"), /SELECT segments\.auction_insight_domain/);
 });
+
+test("service: shared monthly DataForSEO cap → nothing posted, retried in 24 h; spend recorded when posted", async () => {
+  const { createFakeSupabase } = await import("./helpers/fake-supabase.mjs");
+  const context = { targets: [{ clientId: "c1", company: "CC", activity: "Couvreur", city: "Perpignan", domain: null }], settingsOf: () => ({ enabled: true, competitors: [] }) };
+  const posts = [], records = [];
+  const transport = { post: async (k) => { posts.push(k); return { status: 200, body: { status_code: 20000, cost: 0.0012, tasks: [{ id: ID(1), status_code: 20100 }] } }; }, get: async () => ({ status: 200, body: { status_code: 20000, tasks: [{ status_code: 40602 }] } }), balance: async () => ({ status: 200, body: null }) };
+  const audits = [], svc = ranksService(audits);
+  const capped = await svc.runCompetitorRanksTick(now, { db: createFakeSupabase({ metric_snapshots: [], audit_logs: [] }).client, transport, auction: async () => ({}), meter: { reserve: async () => false, record: async (l) => records.push(l) } }, context);
+  assert.equal(capped.capped, true); assert.equal(posts.length, 0); assert.equal(audits[0].metadata.kind, "capped");
+  const ok = await svc.runCompetitorRanksTick(now, { db: createFakeSupabase({ metric_snapshots: [], audit_logs: [] }).client, transport, auction: async () => ({}), meter: { reserve: async () => true, record: async (l) => records.push(l) } }, context);
+  assert.equal(ok.posted, 1);
+  assert.deepEqual(plain(records.map((r) => [r.agent, r.mode, r.tasks, r.costUsd, r.estimated])), [["competitor-watch", "standard", 1, 0.0012, false]]);
+});

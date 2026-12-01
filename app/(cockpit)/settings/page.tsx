@@ -23,6 +23,8 @@ import { isProviderConfigured } from "@/lib/system/providers";
 import { safeRead } from "@/lib/core/safe-read";
 import { SearchConsolePanel } from "@/components/settings/search-console-panel";
 import { GoogleAnalyticsPanel } from "@/components/settings/google-analytics-panel";
+import { DataForSeoPanel } from "@/components/settings/dataforseo-panel";
+import { dataForSeoBudgetForSettings } from "@/lib/dataforseo/ledger";
 import { analyticsOAuthMessages, googleAnalyticsStatus, isAnalyticsOAuthOutcome } from "@/lib/integrations/google-analytics/connection";
 import { isOAuthOutcome, oauthOutcomeMessages, searchConsoleStatus } from "@/lib/integrations/search-console/connection";
 
@@ -47,7 +49,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
   const scenario = await getActiveScenario();
   // Lectures limitées à l’onglet affiché.
   const real = !scenario;
-  const [publicationSettings, agents, automations, clients, health, searchConsole, googleAnalytics] = await Promise.all([
+  const [publicationSettings, agents, automations, clients, health, searchConsole, googleAnalytics, dataForSeo] = await Promise.all([
     tab === "security" ? getPublicationSettingsState() : Promise.resolve(null),
     tab === "agents" ? listAgents() : Promise.resolve([]),
     real && tab === "automations" ? safeRead("automations", () => listAutomationSupervision(), []) : Promise.resolve({ data: [], unavailable: false }),
@@ -55,7 +57,10 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
     real && (tab === "system" || tab === "connections") ? safeRead("health", () => getSystemHealth(), null) : Promise.resolve({ data: null, unavailable: false }),
     real && tab === "connections" ? safeRead("search-console", () => searchConsoleStatus(), null) : Promise.resolve({ data: null, unavailable: false }),
     real && tab === "connections" ? safeRead("google-analytics", () => googleAnalyticsStatus(), null) : Promise.resolve({ data: null, unavailable: false }),
+    real && tab === "connections" ? Promise.all([dataForSeoBudgetForSettings(), safeRead("clients", () => listClients(), [])]) : Promise.resolve(null),
   ]);
+  // Variables présentes ou non (leurs valeurs ne sont jamais lues ici).
+  const dataForSeoConfigured = Boolean(process.env.DATAFORSEO_LOGIN?.trim() && process.env.DATAFORSEO_PASSWORD?.trim());
   // Retour du callback OAuth (?gsc=…) : vocabulaire fermé, aucune valeur Google n'est relayée.
   const searchConsoleBanner = isOAuthOutcome(gsc) ? { ok: gsc === "success", message: oauthOutcomeMessages[gsc] } : null;
   const googleAnalyticsBanner = isAnalyticsOAuthOutcome(ga) ? { ok: ga === "success", message: analyticsOAuthMessages[ga] } : null;
@@ -78,7 +83,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
         </Panel>
       )}
 
-      {tab === "connections" && (scenario ? <SimConnections /> : <><SystemStatus errors={health.data?.connectionErrors ?? []} /><div id="search-console" className="mt-8 scroll-mt-24"><SearchConsolePanel status={searchConsole.data} banner={searchConsoleBanner} unavailable={searchConsole.unavailable} /></div><div id="google-analytics" className="mt-8 scroll-mt-24"><GoogleAnalyticsPanel status={googleAnalytics.data} banner={googleAnalyticsBanner} unavailable={googleAnalytics.unavailable} /></div><div className="mt-8"><RealConnections /></div></>)}
+      {tab === "connections" && (scenario ? <SimConnections /> : <><SystemStatus errors={health.data?.connectionErrors ?? []} /><div id="search-console" className="mt-8 scroll-mt-24"><SearchConsolePanel status={searchConsole.data} banner={searchConsoleBanner} unavailable={searchConsole.unavailable} /></div><div id="google-analytics" className="mt-8 scroll-mt-24"><GoogleAnalyticsPanel status={googleAnalytics.data} banner={googleAnalyticsBanner} unavailable={googleAnalytics.unavailable} /></div>{dataForSeo && <div id="dataforseo" className="mt-8 scroll-mt-24"><DataForSeoPanel configured={dataForSeoConfigured} budget={dataForSeo[0]} clientNames={Object.fromEntries(dataForSeo[1].data.map((client) => [client.id, client.name]))} /></div>}<div className="mt-8"><RealConnections /></div></>)}
 
       {tab === "agents" && <AgentsSettings agents={agents} />}
 

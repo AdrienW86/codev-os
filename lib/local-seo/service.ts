@@ -14,6 +14,7 @@ import {googleTransport} from '@/lib/integrations/publications-oauth/http';
 import {gbpInsightsTransport,type GbpInsightsTransport} from '@/lib/integrations/gbp-insights';
 import {createGoogleBusinessProfileConnectionProvider} from '@/lib/publications/connections/google-business-profile';
 import {productionOAuthDeps} from '@/lib/publications/oauth/service';
+import {clientGbpLocations} from '@/lib/publications/gbp-client-locations';
 import {isCredentialReference,type CredentialVault,type ProviderCredential} from '@/lib/publications/connections/vault';
 import {GBP_DAILY_METRICS,LOCAL_CODES,LOCATION_RE,evaluateLocal,localDue,localFingerprint,localPeriods,readDailyMetrics,readKeywords,readReviews,type LocalSnapshot} from './model';
 
@@ -42,8 +43,8 @@ export async function runLocalSeoTick(now=new Date(),deps:LocalSeoDeps=productio
  const since=new Date(now.getTime()-9*86_400_000).toISOString();
  const last=await deps.db.from(TABLE).select('client_id,location_name,fetched_at').gte('fetched_at',since).limit(1000);
  if(last.error){if(missingTable(last.error))return {...summary,disabled:'migration'};throw Error('local seo read');}
- const accounts=await deps.db.from('publication_accounts').select('client_id,external_account_id,connection_id,display_name').eq('platform','google_business_profile').eq('status','active').limit(500);
- if(accounts.error)throw Error('accounts read');
+ // Seule la fiche du client (canal Google Business Profile choisi) : jamais les autres fiches du même compte Google.
+ const accounts={data:await clientGbpLocations(deps.db)};
  const failures=await deps.db.from('audit_logs').select('resource_id,metadata,created_at').eq('action',FAILURE_ACTION).gte('created_at',since).limit(500);
  const lastAt=new Map<string,string>(),lastFailure=new Map<string,string>();
  for(const row of (last.data??[]) as {client_id:string;location_name:string;fetched_at:string}[]){const key=`${row.client_id}|${row.location_name}`;if(!lastAt.has(key)||lastAt.get(key)!<row.fetched_at)lastAt.set(key,row.fetched_at);}

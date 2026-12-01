@@ -68,14 +68,17 @@ export function watchDue(input: { lastAt: string | null; lastFailureAt: string |
 
 export type CompetitionRowInput = { metric_key: string; fetched_at: string; data: unknown };
 /** Dernier relevé (source la plus précise relevée depuis 10 jours) et relevé de même source d'au moins 21 jours plus tôt. */
-export function pickCompetitionPair(rows: readonly CompetitionRowInput[], now: Date): { latest: CompetitionSnapshot | null; previous: CompetitionSnapshot | null } {
+export function pickCompetitionPair(rows: readonly CompetitionRowInput[], now: Date): { latest: CompetitionSnapshot | null; previous: CompetitionSnapshot | null; roster: CompetitionSnapshot | null } {
   const snapshots = rows.flatMap((row) => { const snap = readCompetition(row.data); return snap ? [snap] : []; }).sort((a, b) => b.checkedAt.localeCompare(a.checkedAt));
   const fresh = snapshots.filter((snap) => now.getTime() - Date.parse(snap.checkedAt) <= 10 * 86_400_000);
+  // Liste des concurrents (noms et sites seulement) : le relevé le plus récent, même ancien, pour que la veille continue
+  // quand le relevé Maps hebdomadaire manque (crédit DataForSEO épuisé…). Ses positions ne sont jamais présentées comme actuelles.
+  const roster = snapshots.find((snap) => snap.source === "dataforseo-maps" && snap.competitors.length) ?? snapshots.find((snap) => snap.competitors.length) ?? null;
   const latest = fresh.find((snap) => snap.source === "dataforseo-maps") ?? fresh[0] ?? null;
-  if (!latest) return { latest: null, previous: null };
+  if (!latest) return { latest: null, previous: null, roster };
   const limit = Date.parse(latest.checkedAt) - 21 * 86_400_000;
   const previous = snapshots.find((snap) => snap.source === latest.source && snap.keyword === latest.keyword && Date.parse(snap.checkedAt) <= limit) ?? null;
-  return { latest, previous };
+  return { latest, previous, roster: latest.competitors.length ? latest : roster };
 }
 
 const sameBusiness = (a: { name: string; domain: string | null }, b: { name: string; domain: string | null }) =>
@@ -189,6 +192,8 @@ export type WatchReport = {
 export type WatchInput = {
   target: LocalTarget; now: Date; settings: WatchSettings;
   latest: CompetitionSnapshot | null; previous: CompetitionSnapshot | null;
+  /** Relevé qui fournit la liste des concurrents quand aucun relevé récent n'existe (positions Maps alors absentes). */
+  roster?: CompetitionSnapshot | null;
   /** null = recherche non relevée (DataForSEO absent ou en échec). */
   serp: { keyword: string; result: SerpRead | null }[];
   serpConfigured: boolean;
@@ -226,7 +231,7 @@ const rankLabel = (rank: number | null, depth = 5) => (rank === null ? `hors des
 
 export function buildWatchReport(input: WatchInput): WatchReport {
   const { target, now, latest, previous } = input;
-  const tracked = trackedCompetitors(input.settings, latest);
+  const tracked = trackedCompetitors(input.settings, latest ?? input.roster ?? null);
   const measured = input.serp.filter((row) => row.result);
   const organicOf = (domain: string | null) => measured.map((row) => ({ keyword: row.keyword, rank: domain ? row.result!.organic.find((item) => domainMatch(item.domain, domain))?.rank ?? null : null }));
   const adsOf = (domain: string | null) => (domain ? measured.filter((row) => row.result!.paid.some((item) => domainMatch(item.domain, domain))).map((row) => row.keyword) : []);

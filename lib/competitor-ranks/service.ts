@@ -141,10 +141,10 @@ async function collect(deps:CompetitorRanksDeps,row:{id:string;client_id:string;
   deps.db.from('metric_snapshots').select('data').eq('client_id',target.clientId).eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_WEEKLY).order('fetched_at',{ascending:false}).limit(1),
   deps.db.from('metric_snapshots').select('metric_key,fetched_at,data').eq('client_id',target.clientId).eq('provider',COMPETITION_PROVIDER).gte('fetched_at',new Date(now.getTime()-45*86_400_000).toISOString()).order('fetched_at',{ascending:false}).limit(20),
  ]);
- const {latest}=pickCompetitionPair(competition.error?[]:(competition.data??[]) as {metric_key:string;fetched_at:string;data:unknown}[],now);
+ const {latest,roster}=pickCompetitionPair(competition.error?[]:(competition.data??[]) as {metric_key:string;fetched_at:string;data:unknown}[],now);
  const auction=await deps.auction(target.clientId,now).catch(():AuctionInsights=>({status:'failed',periodStart:null,periodEnd:null,rows:[]}));
  const report=buildRanksReport({
-  now,postedAt:batch.postedAt,clientDomain:target.domain,competitors:trackedCompetitors(context.settingsOf(target.clientId),latest),
+  now,postedAt:batch.postedAt,clientDomain:target.domain,competitors:trackedCompetitors(context.settingsOf(target.clientId),latest??roster),
   results:[...batch.tasks.map(task=>({keyword:task.keyword,serp:results.get(task.keyword)??null})),...batch.rejected.map(keyword=>({keyword,serp:null}))],
   previous:previousRows.error?null:readRanksReport((previousRows.data?.[0] as {data?:unknown}|undefined)?.data),auction,
  });

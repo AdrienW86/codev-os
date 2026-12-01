@@ -42,7 +42,18 @@ test("Maps pair: freshest precise source, compared to a reading at least 3 weeks
   const pair = m.pickCompetitionPair(rows, now);
   assert.equal(pair.latest.checkedAt, "2026-11-25T09:00:00Z");
   assert.equal(pair.previous.checkedAt, "2026-10-28T09:00:00Z");
-  assert.deepEqual(plain(m.pickCompetitionPair([rows[3]], now)), { latest: null, previous: null }, "older than 10 days: no current reading");
+  assert.deepEqual(plain(m.pickCompetitionPair([rows[3]], now)), { latest: null, previous: null, roster: null }, "older than 10 days: no current reading");
+});
+
+test("competitor list survives a missing weekly Maps reading (DataForSEO credit out): names kept, no stale rank shown", () => {
+  const old = { metric_key: "dataforseo-maps", fetched_at: "2026-11-05T09:00:00Z", data: snap("2026-11-05T09:00:00Z", 3, null, [comp(1, "Toiture Pro 66", 120, "toiturepro66.fr"), comp(2, "Couvreur Martin", 40)]) };
+  const pair = m.pickCompetitionPair([old], now);
+  assert.equal(pair.latest, null);
+  assert.equal(pair.roster.checkedAt, "2026-11-05T09:00:00Z");
+  const report = m.buildWatchReport(fullInput({ latest: null, previous: null, roster: pair.roster }));
+  assert.deepEqual(plain(report.competitors.map((c) => c.name)), ["Toiture Pro 66", "Couvreur Martin"]);
+  assert.ok(report.competitors.every((c) => c.maps === null), "no current Maps reading: ranks never presented as current");
+  assert.ok(!report.findings.some((f) => ["reviews_pace", "maps_overtaken"].includes(f.code)));
 });
 
 test("organic SERP: organic ranks and ads by domain; failed task = null (never an empty result)", () => {

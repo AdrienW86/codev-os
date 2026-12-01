@@ -1,36 +1,95 @@
 import { normalizeEmail } from "@/lib/emailing/policy";
 import type { DnsRecord } from "@/lib/emailing/sender";
+import { mailboxEnvSuffix } from "./prospecting-sender";
+export { mailboxEnvNames, mailboxEnvSuffix } from "./prospecting-sender";
 
 // Boîte de prospection (Infomaniak ou autre hébergeur) : fonctions pures, aucun accès réseau.
-// Quand les variables ACQUISITION_SMTP_* sont présentes, la prospection part de cette vraie boîte en SMTP (et plus de
+// Quand une boîte est configurée (ACQUISITION_SMTP_*, ou une boîte par client, voir plus bas), la prospection part de cette vraie boîte en SMTP (et plus de
 // Resend, dont les règles interdisent les e-mails non sollicités) ; les réponses, les « STOP » et les rebonds sont lus
 // dans la même boîte en IMAP (variables ACQUISITION_IMAP_*). Resend reste réservé aux rapports.
 
 type Env = Record<string, string | undefined>;
 export type MailServer = { host: string; port: number; secure: boolean; username: string; password: string };
+/** Boîte de prospection : envoi (SMTP), lecture des réponses (IMAP, null si non configurée) et adresse d'envoi. */
+export type Mailbox = { key: string | null; address: string; domain: string; smtp: MailServer; imap: MailServer | null };
 
 const HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+/** Serveur Infomaniak, utilisé quand une boîte par client ne précise ni hôte ni port. */
+const INFOMANIAK_HOST = "mail.infomaniak.com";
 
-function server(env: Env, prefix: "ACQUISITION_SMTP" | "ACQUISITION_IMAP", tlsPort: number): MailServer | null {
-  const host = env[`${prefix}_HOST`]?.trim(), port = Number(env[`${prefix}_PORT`]), username = env[`${prefix}_USERNAME`]?.trim(), password = env[`${prefix}_PASSWORD`];
-  if (!host || !HOST.test(host) || !Number.isInteger(port) || port < 1 || port > 65535 || !username || !password) return null;
-  return { host: host.toLowerCase(), port, secure: port === tlsPort, username, password };
+function build(host: string | undefined, portRaw: string | undefined, username: string | undefined, password: string | undefined, tlsPort: number): MailServer | null {
+  const h = host?.trim(), port = Number(portRaw), user = username?.trim();
+  if (!h || !HOST.test(h) || !Number.isInteger(port) || port < 1 || port > 65535 || !user || !password) return null;
+  return { host: h.toLowerCase(), port, secure: port === tlsPort, username: user, password };
 }
 
-/** Serveur d'envoi (SMTP, port 465 = TLS direct, 587 = STARTTLS) ; null si incomplet. */
+function server(env: Env, prefix: "ACQUISITION_SMTP" | "ACQUISITION_IMAP", tlsPort: number): MailServer | null {
+  return build(env[`${prefix}_HOST`], env[`${prefix}_PORT`], env[`${prefix}_USERNAME`], env[`${prefix}_PASSWORD`], tlsPort);
+}
+
+/** Serveur d'envoi (SMTP, port 465 = TLS direct, 587 = STARTTLS) de la boîte commune ; null si incomplet. */
 export const smtpServer = (env: Env = process.env) => server(env, "ACQUISITION_SMTP", 465);
-/** Serveur de lecture des réponses (IMAP, port 993 = TLS direct) ; null si incomplet. */
+/** Serveur de lecture des réponses (IMAP, port 993 = TLS direct) de la boîte commune ; null si incomplet. */
 export const imapServer = (env: Env = process.env) => server(env, "ACQUISITION_IMAP", 993);
 
-/** Fournisseur d'envoi de la prospection : la boîte SMTP dès qu'elle est configurée, sinon Resend (historique). */
-export const prospectingTransport = (env: Env = process.env): "smtp" | "resend" => (smtpServer(env) ? "smtp" : "resend");
+// ---------------------------------------------------------------------------------------------------------------
+// Boîtes par client. Chaque client prospecte depuis SA boîte, sur SON domaine dédié (ex. jrenov-pro.fr pour Jrenov) :
+// les variables portent le domaine en suffixe, en majuscules, chaque caractère hors lettre/chiffre devenant « _ ».
+//   ACQUISITION_SMTP_USERNAME_JRENOV_PRO_FR et ACQUISITION_SMTP_PASSWORD_JRENOV_PRO_FR (obligatoires)
+//   ACQUISITION_SMTP_HOST_…, _PORT_…, ACQUISITION_IMAP_HOST_…, _PORT_…, _USERNAME_…, _PASSWORD_… (facultatifs)
+// Par défaut : hôte de la boîte commune sinon mail.infomaniak.com, ports 465 (SMTP) et 993 (IMAP), et l'IMAP reprend
+// l'identifiant et le mot de passe SMTP (une boîte Infomaniak a les mêmes). Aucun secret en base.
 
-/** Adresse de la boîte SMTP (identifiant de connexion) : la prospection part exactement de cette adresse. */
+function mailboxFromServers(key: string | null, smtp: MailServer | null, imap: MailServer | null): Mailbox | null {
+  const address = smtp ? normalizeEmail(smtp.username) : null;
+  if (!smtp || !address) return null;
+  return { key, address, domain: address.split("@")[1], smtp, imap };
+}
+
+function keyedMailbox(env: Env, suffix: string): Mailbox | null {
+  const v = (name: string) => env[`ACQUISITION_${name}_${suffix}`];
+  const smtp = build(v("SMTP_HOST") ?? env.ACQUISITION_SMTP_HOST ?? INFOMANIAK_HOST, v("SMTP_PORT") ?? "465", v("SMTP_USERNAME"), v("SMTP_PASSWORD"), 465);
+  if (!smtp) return null;
+  const imap = build(v("IMAP_HOST") ?? env.ACQUISITION_IMAP_HOST ?? INFOMANIAK_HOST, v("IMAP_PORT") ?? "993", v("IMAP_USERNAME") ?? smtp.username, v("IMAP_PASSWORD") ?? smtp.password, 993);
+  return mailboxFromServers(suffix, smtp, imap);
+}
+
+/** Toutes les boîtes configurées : la boîte commune (variables sans suffixe) puis une par domaine de client. */
+export function listMailboxes(env: Env = process.env): Mailbox[] {
+  const list: Mailbox[] = [];
+  const common = mailboxFromServers(null, smtpServer(env), imapServer(env));
+  if (common) list.push(common);
+  for (const name of Object.keys(env).sort()) {
+    const suffix = /^ACQUISITION_SMTP_USERNAME_([A-Z0-9_]{3,120})$/.exec(name)?.[1];
+    const box = suffix ? keyedMailbox(env, suffix) : null;
+    if (box && !list.some((b) => b.address === box.address)) list.push(box);
+  }
+  return list;
+}
+
+/**
+ * Boîte d'un domaine d'envoi : celle de ses variables suffixées, sinon la boîte commune si son adresse est sur ce
+ * domaine. Une boîte suffixée dont l'adresse n'est pas sur ce domaine est ignorée (variables mal recopiées).
+ */
+export function mailboxForDomain(domain: string | null | undefined, env: Env = process.env): Mailbox | null {
+  const d = (domain ?? "").trim().toLowerCase();
+  const suffix = mailboxEnvSuffix(d);
+  if (!suffix) return null;
+  const keyed = keyedMailbox(env, suffix);
+  if (keyed) return keyed.domain === d ? keyed : null;
+  const common = mailboxFromServers(null, smtpServer(env), imapServer(env));
+  return common && common.domain === d ? common : null;
+}
+
+/** Fournisseur d'envoi de la prospection : SMTP dès qu'une boîte (commune ou d'un client) est configurée, sinon Resend (historique). */
+export const prospectingTransport = (env: Env = process.env): "smtp" | "resend" => (listMailboxes(env).length ? "smtp" : "resend");
+
+/** Adresse de la boîte commune (identifiant de connexion). */
 export const smtpMailbox = (env: Env = process.env): string | null => { const s = smtpServer(env); return s ? normalizeEmail(s.username) : null; };
 
-/** Envoi de prospection autorisé côté serveur : boîte SMTP complète ET EMAIL_SENDING_ENABLED=true. */
+/** Envoi de prospection autorisé côté serveur : au moins une boîte SMTP complète ET EMAIL_SENDING_ENABLED=true. */
 export function smtpSendingStatus(env: Env = process.env): { enabled: true } | { enabled: false; reason: string } {
-  if (!smtpServer(env) || !smtpMailbox(env)) return { enabled: false, reason: "Boîte d'envoi incomplète (ACQUISITION_SMTP_HOST, _PORT, _USERNAME, _PASSWORD)." };
+  if (!listMailboxes(env).length) return { enabled: false, reason: "Boîte d'envoi incomplète (ACQUISITION_SMTP_HOST, _PORT, _USERNAME, _PASSWORD, ou ACQUISITION_SMTP_USERNAME_<DOMAINE> et _PASSWORD_<DOMAINE>)." };
   if (env.EMAIL_SENDING_ENABLED !== "true") return { enabled: false, reason: "Envoi e-mail désactivé côté serveur (EMAIL_SENDING_ENABLED=true)." };
   return { enabled: true };
 }

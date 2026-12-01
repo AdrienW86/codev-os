@@ -124,3 +124,20 @@ export function resolveProspectingSender(sender: ProspectingSender | null, prote
 export function dmarcRecord(domain: string): { name: string; value: string } {
   return { name: `_dmarc.${domain}`, value: "v=DMARC1; p=none; adkim=s; aspf=s;" };
 }
+
+// Boîte de prospection propre à un domaine d'envoi (détail dans mailbox.ts) : noms des variables Vercel, jamais les valeurs.
+/** Suffixe des variables d'une boîte : domaine en majuscules (jrenov-pro.fr → JRENOV_PRO_FR) ; null si invalide. */
+export function mailboxEnvSuffix(domain: string | null | undefined): string | null {
+  const d = (domain ?? "").trim().toLowerCase();
+  return d && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d) ? d.toUpperCase().replace(/[^A-Z0-9]/g, "_") : null;
+}
+
+/** Noms exacts des variables à créer dans Vercel pour la boîte d'un domaine (affichés à l'écran, jamais les valeurs). */
+export function mailboxEnvNames(domain: string | null | undefined): { required: string[]; optional: string[] } | null {
+  const s = mailboxEnvSuffix(domain);
+  if (!s) return null;
+  return {
+    required: [`ACQUISITION_SMTP_USERNAME_${s}`, `ACQUISITION_SMTP_PASSWORD_${s}`],
+    optional: ["SMTP_HOST", "SMTP_PORT", "IMAP_HOST", "IMAP_PORT", "IMAP_USERNAME", "IMAP_PASSWORD"].map((n) => `ACQUISITION_${n}_${s}`),
+  };
+}

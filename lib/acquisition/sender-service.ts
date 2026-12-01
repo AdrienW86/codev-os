@@ -7,7 +7,7 @@ import { ProviderError } from "@/lib/providers/errors";
 import { ensureResendDomain, getResendDomain, verifyResendDomain } from "@/lib/providers/resend-domains";
 import { verifySmtp } from "@/lib/providers/smtp";
 import { checkProspectingDomain, PROSPECTING_PROVIDERS, PROSPECTING_SENDER_COLUMNS, prospectingSenderFromRow, prospectingSenderSchema, protectedDomains, type ProspectingSender } from "./prospecting-sender";
-import { imapServer, infomaniakDnsRecords, prospectingTransport, smtpMailbox, spfAllowsInfomaniak } from "./mailbox";
+import { infomaniakDnsRecords, mailboxEnvNames, mailboxForDomain, prospectingTransport, spfAllowsInfomaniak } from "./mailbox";
 import { verifyImap } from "./mailbox-sync";
 
 // Expéditeur de prospection d'un espace Acquisition (migration 20261218000000_acquisition_prospecting_sender.sql) :
@@ -41,8 +41,11 @@ export async function readProspectingSender(workspaceId: string): Promise<Prospe
   return prospectingSenderFromRow(((data ?? [])[0] ?? null) as Record<string, unknown> | null);
 }
 
-/** Fournisseur actif et adresse de la boîte SMTP (passés à resolveProspectingSender). */
-export const activeTransport = () => ({ kind: prospectingTransport(), mailbox: smtpMailbox() });
+/**
+ * Fournisseur actif et boîte SMTP d'un domaine d'envoi (passés à resolveProspectingSender) : chaque client prospecte
+ * depuis la boîte de SON domaine dédié (variables suffixées par le domaine, voir mailbox.ts).
+ */
+export const activeTransport = (domain: string | null | undefined) => ({ kind: prospectingTransport(), mailbox: mailboxForDomain(domain)?.address ?? null });
 
 /** Tous les expéditeurs de prospection (écran Acquisition) ; null si la migration n'est pas appliquée. */
 export async function listProspectingSenders(): Promise<ProspectingSender[] | null> {
@@ -119,13 +122,16 @@ const records = (lookup: Promise<string[][]>) => lookup.then((rows) => rows.map(
  * DKIM (à activer dans le Manager Infomaniak) et DMARC sont affichés comme recommandations.
  */
 async function checkMailboxSender(actor: Admin, workspaceId: string, sender: ProspectingSender, domain: string): Promise<Outcome> {
-  const mailbox = smtpMailbox();
+  const box = mailboxForDomain(domain);
+  const names = mailboxEnvNames(domain);
   if (sender.provider !== "infomaniak") return { ok: false, message: "Enregistrez à nouveau l'expéditeur : il passe sur la boîte Infomaniak (SMTP)." };
-  if (!mailbox || sender.address !== mailbox) return { ok: false, message: `L'adresse d'envoi (${sender.address}) doit être exactement la boîte configurée côté serveur (${mailbox ?? "ACQUISITION_SMTP_USERNAME"}). Corrigez le domaine ou la partie avant @.` };
-  if (!imapServer()) return { ok: false, message: "Lecture des réponses non configurée (ACQUISITION_IMAP_HOST, _PORT, _USERNAME, _PASSWORD) : sans elle, un « STOP » ne serait pas appliqué." };
-  const [smtp, imap] = await Promise.all([verifySmtp(), verifyImap()]);
-  if (!smtp.ok) return { ok: false, message: smtp.kind === "unauthorized" ? "Connexion SMTP refusée : identifiant ou mot de passe de la boîte incorrect." : "Serveur SMTP injoignable : vérifiez ACQUISITION_SMTP_HOST et ACQUISITION_SMTP_PORT (Infomaniak : mail.infomaniak.com, 465)." };
-  if (!imap.ok) return { ok: false, message: imap.kind === "unauthorized" ? "Connexion IMAP refusée : identifiant ou mot de passe de la boîte incorrect." : "Serveur IMAP injoignable : vérifiez ACQUISITION_IMAP_HOST et ACQUISITION_IMAP_PORT (Infomaniak : mail.infomaniak.com, 993)." };
+  if (!box) return { ok: false, message: `Aucune boîte configurée pour ${domain} : créez la boîte ${sender.address} chez Infomaniak puis, dans Vercel, ${names?.required.join(" et ") ?? "les variables de la boîte"} (et redéployez).` };
+  if (sender.address !== box.address) return { ok: false, message: `L'adresse d'envoi (${sender.address}) doit être exactement la boîte configurée côté serveur (${box.address}). Corrigez la partie avant @.` };
+  if (!box.imap) return { ok: false, message: "Lecture des réponses non configurée (IMAP) : sans elle, un « STOP » ne serait pas appliqué." };
+  const [smtp, imap] = await Promise.all([verifySmtp(box.smtp), verifyImap(box.imap)]);
+  if (!smtp.ok) return { ok: false, message: smtp.kind === "unauthorized" ? "Connexion SMTP refusée : identifiant ou mot de passe de la boîte incorrect." : `Serveur SMTP injoignable (${box.smtp.host}:${box.smtp.port}) : vérifiez l'hôte et le port (Infomaniak : mail.infomaniak.com, 465).` };
+  if (!imap.ok) return { ok: false, message: imap.kind === "unauthorized" ? "Connexion IMAP refusée : identifiant ou mot de passe de la boîte incorrect." : `Serveur IMAP injoignable (${box.imap.host}:${box.imap.port}) : vérifiez l'hôte et le port (Infomaniak : mail.infomaniak.com, 993).` };
+  const mailbox = box.address;
   const { promises: dns } = await import("node:dns");
   const [txt, dmarc, mx] = await Promise.all([records(dns.resolveTxt(domain)), records(dns.resolveTxt(`_dmarc.${domain}`)), dns.resolveMx(domain).then((rows) => rows.map((r) => r.exchange)).catch(() => [] as string[])]);
   const dnsRecords = infomaniakDnsRecords(domain, { txt, mx, dmarc });

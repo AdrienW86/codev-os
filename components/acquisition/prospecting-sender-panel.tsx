@@ -1,5 +1,5 @@
 import { DOMAIN_STATUS } from "@/lib/emailing/sender";
-import { dmarcRecord, type ProspectingSender } from "@/lib/acquisition/prospecting-sender";
+import { dmarcRecord, mailboxEnvNames, type ProspectingSender } from "@/lib/acquisition/prospecting-sender";
 import { checkProspectingSenderAction, saveProspectingSenderAction } from "@/app/(cockpit)/acquisition/actions";
 
 const input = "mt-1 w-full rounded-lg border border-border bg-surface-raised p-2";
@@ -16,12 +16,20 @@ export function ProspectingSenderPanel({ workspaceId, label, sender, ready, tran
   const [local] = (sender?.address ?? (smtp && mailboxLocal ? `${mailboxLocal}@` : "contact@")).split("@");
   const providerMismatch = Boolean(sender && sender.provider !== (smtp ? "infomaniak" : "resend"));
   const dmarc = sender?.sending_domain && !smtp ? dmarcRecord(sender.sending_domain) : null;
+  // Boîte propre à ce domaine pas encore branchée : noms exacts des variables à créer (jamais de valeur à l'écran).
+  const envNames = smtp && !transport.mailbox && sender?.sending_domain ? mailboxEnvNames(sender.sending_domain) : null;
   return <div className="space-y-4 text-sm">
     <div className="rounded-lg border border-border-strong bg-surface-raised p-3">
       <p className="font-medium">Domaine dédié obligatoire</p>
       <p className="mt-1 text-xs text-muted">La prospection ne part jamais du domaine principal (site, rapports, newsletters) : en cas de plaintes ou de rebonds, seul le domaine de prospection est touché. Recommandé : un domaine séparé (ex. code-v-pro.fr) ; un sous-domaine (ex. contact.code-v.fr) est accepté mais protège moins.</p>
     </div>
-    {smtp ? <div className="rounded-lg border border-border bg-surface-raised p-3">
+    {envNames ? <div className="rounded-lg border border-border-strong bg-surface-raised p-3" data-mailbox-env="missing">
+      <p className="font-medium">Boîte de {sender?.sending_domain} à brancher</p>
+      <p className="mt-1 text-xs text-muted">Chaque client prospecte depuis sa propre boîte, sur son domaine dédié. Créez la boîte {sender?.address} chez Infomaniak, puis dans Vercel (Production) les variables suivantes, et redéployez :</p>
+      <ul className="mt-2 space-y-1 text-xs">{envNames.required.map((name, i) => <li key={name}><code className="break-all">{name}</code>{i === 0 ? ` : ${sender?.address}` : " : mot de passe de la boîte (à saisir seulement dans Vercel)"}</li>)}</ul>
+      <p className="mt-2 text-xs text-muted">Facultatif (Infomaniak par défaut : mail.infomaniak.com, 465 et 993, mêmes identifiants en IMAP) : {envNames.optional.join(", ")}.</p>
+    </div> : null}
+    {smtp && transport.mailbox ? <div className="rounded-lg border border-border bg-surface-raised p-3">
       <p className="font-medium">Envoi depuis la boîte {transport.mailbox}</p>
       <p className="mt-1 text-xs text-muted">La prospection part de cette vraie boîte (SMTP) et ses réponses y sont lues toutes les 15 min (IMAP) : un « STOP » exclut l&apos;adresse, toute réponse annule la relance, un avis de non-remise compte dans la réputation. Resend reste réservé aux rapports. L&apos;adresse d&apos;envoi doit être exactement cette boîte.</p>
     </div> : null}

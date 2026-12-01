@@ -6,20 +6,29 @@ import {getSupabaseServerClient} from '@/lib/supabase/server';
 import {competitionTarget} from '@/lib/local-competition/model';
 import {WATCH_PROVIDER,readSettings,readWatchReport,type WatchReport,type WatchSettings} from './model';
 import {WATCH_SETTINGS_TABLE} from './service';
+import {RANKS_PENDING,RANKS_PROVIDER,RANKS_WEEKLY,readBalance,readRanksReport,type ProviderProblem,type RanksReport} from '@/lib/competitor-ranks/model';
+import {RANKS_FAILURE_ACTION} from '@/lib/competitor-ranks/service';
+import {ranksTransport} from '@/lib/integrations/dataforseo-queue';
 
 export type CompetitorWatchDashboard={
  report:WatchReport|null;previous:{at:string;findings:number}[];settings:WatchSettings;settingsInstalled:boolean;
  /** Raison pour laquelle le client n'est pas suivi (null = suivi). */
  ineligible:string|null;dataforseo:boolean;
+ /** Suivi hebdomadaire des positions Google et annonces (dernier relevé, état du relevé en cours, solde DataForSEO). */
+ ranks:{report:RanksReport|null;pendingSince:string|null;lastFailure:{at:string;kind:ProviderProblem|'capped'|'other'}|null;balance:number|null};
 };
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 
 export async function getCompetitorWatchDashboard(clientId:string):Promise<CompetitorWatchDashboard>{
  const db=getSupabaseServerClient() as unknown as SupabaseClient;
- const [client,reports,settings]=await Promise.all([
+ const [client,reports,settings,weekly,pending,failure,balance]=await Promise.all([
   db.from('clients').select('id,name,company_name,activity,geographic_area,website').eq('id',clientId).maybeSingle(),
   db.from('metric_snapshots').select('fetched_at,data').eq('client_id',clientId).eq('provider',WATCH_PROVIDER).order('fetched_at',{ascending:false}).limit(6),
   db.from(WATCH_SETTINGS_TABLE).select('enabled,competitors').eq('client_id',clientId).maybeSingle(),
+  db.from('metric_snapshots').select('data').eq('client_id',clientId).eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_WEEKLY).order('fetched_at',{ascending:false}).limit(1),
+  db.from('metric_snapshots').select('fetched_at').eq('client_id',clientId).eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_PENDING).limit(1),
+  db.from('audit_logs').select('created_at,metadata').eq('action',RANKS_FAILURE_ACTION).eq('resource_id',clientId).order('created_at',{ascending:false}).limit(1),
+  dataforseoBalance(),
  ]);
  if(client.error||reports.error||(settings.error&&!missingTable(settings.error)))throw Error('Veille concurrence illisible.');
  const rows=((reports.data??[]) as {fetched_at:string;data:unknown}[]).flatMap(row=>{const report=readWatchReport(row.data);return report?[{at:row.fetched_at,report}]:[];});
@@ -30,7 +39,26 @@ export async function getCompetitorWatchDashboard(clientId:string):Promise<Compe
   settings:parsed,settingsInstalled:!settings.error,
   ineligible:!target?'Le client n’a pas de métier ou de ville renseignés sur sa fiche (un client national n’a pas de concurrence locale).':!parsed.enabled?'Veille désactivée pour ce client.':null,
   dataforseo:Boolean(process.env.DATAFORSEO_LOGIN&&process.env.DATAFORSEO_PASSWORD),
+  ranks:{
+   report:weekly.error?null:readRanksReport((weekly.data?.[0] as {data?:unknown}|undefined)?.data),
+   pendingSince:pending.error?null:((pending.data?.[0] as {fetched_at?:string}|undefined)?.fetched_at??null),
+   lastFailure:failureOf(failure.error?null:(failure.data?.[0] as {created_at:string;metadata:unknown}|undefined)??null),
+   balance,
+  },
  };
+}
+
+function failureOf(row:{created_at:string;metadata:unknown}|null):{at:string;kind:ProviderProblem|'capped'|'other'}|null{
+ if(!row)return null;
+ const kind=(row.metadata as {kind?:unknown}|null)?.kind;
+ return {at:row.created_at,kind:kind==='no_credit'||kind==='auth'||kind==='failed'||kind==='capped'?kind:'other'};
+}
+
+/** Solde DataForSEO (lecture gratuite, 5 s au plus) ; null si non configuré ou illisible. */
+async function dataforseoBalance():Promise<number|null>{
+ const transport=ranksTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD});
+ if(!transport)return null;
+ try{const response=await Promise.race([transport.balance(),new Promise<never>((_,reject)=>setTimeout(()=>reject(Error('timeout')),5_000))]);return readBalance(response.status,response.body);}catch{return null;}
 }
 
 /** Enregistre les réglages du client (administrateur). */

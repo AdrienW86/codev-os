@@ -42,6 +42,17 @@ const db = () => getSupabaseServerClient();
 
 const count = countSummary;
 
+/** Suivi des positions Google lancé avec la veille : ce qui vient d'être déposé ou récupéré, ou pourquoi rien. */
+function rankLaunchNote(ranks: { disabled?: string; capped?: boolean; posted?: number; searches?: number; collected?: number; problem?: string; error?: true } | undefined): string {
+  if (!ranks) return "";
+  if ("error" in ranks && ranks.error) return " Positions Google : relevé en échec.";
+  if (ranks.disabled) return " Positions Google : DataForSEO non configuré.";
+  if (ranks.capped) return " Positions Google : plafond DataForSEO du mois atteint, relevé reporté.";
+  if (ranks.problem === "no_credit") return " Positions Google : crédit DataForSEO épuisé, rechargez le compte.";
+  const parts = [ranks.posted ? `${ranks.searches ?? 0} recherche(s) déposée(s), résultats d’ici quelques minutes` : "", ranks.collected ? `${ranks.collected} relevé(s) récupéré(s)` : ""].filter(Boolean);
+  return parts.length ? ` Positions Google : ${parts.join(", ")}.` : " Positions Google : relevé déjà fait cette semaine ou plafond mensuel atteint.";
+}
+
 /** Vrai résultat d'un relevé pour un client : lu dans ce que la tâche vient d'enregistrer (jamais inventé). */
 async function details(taskId: string, clientId: string | null, since: string): Promise<string[]> {
   if (!clientId) return [];
@@ -102,7 +113,7 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "local-geogrid": return { ok: true, message: count(await runLocalGeogridTick(now, productionLocalGeogridDeps(), { clientId: need() }), ["collected", "points", "failed"]) };
     case "organic-rank": return { ok: true, message: count(await runOrganicRankTick(now, productionOrganicRankDeps(), { clientId: need() }), ["keywords", "aiMode", "failed", "alerts"]) };
     case "google-reviews": return { ok: true, message: count(await runGoogleReviewsTick(now, productionReviewsDeps(), { clientId: need(), deadline: Date.now() + 100_000 }), ["newReviews", "negatives", "drafted", "published", "requestsSent", "failed"]), href: `/avis?client=${clientId}` };
-    case "competitor-watch": return { ok: true, message: count(await runCompetitorWatchTick(now, productionCompetitorWatchDeps(), { clientId: need() }), ["reports", "recommendations", "failed"]) };
+    case "competitor-watch": { const r = await runCompetitorWatchTick(now, productionCompetitorWatchDeps(), { clientId: need() }); return { ok: true, message: count(r, ["reports", "recommendations", "failed"]) + rankLaunchNote(r.ranks) }; }
     case "lighthouse": return { ok: true, message: count(await runLighthouseTick(now, { clientId: need() }), ["audited", "failed", "alerts"]), href: "/performance" };
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };
     case "prospection-writer": return { ok: true, message: count(await runProspectingWriterTick({ deadline: Date.now() + 55_000 }), ["written", "template"]), href: "/acquisition" };

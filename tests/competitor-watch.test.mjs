@@ -171,6 +171,8 @@ function service(overrides = {}) {
     "@/lib/ai/metered": { structuredResponse: async () => { throw new Error("no"); }, withAiScope: (_s, w) => w() },
     "@/lib/harness/charter": loadTs("lib/harness/charter.ts"),
     "./model": m,
+    "@/lib/competitor-ranks/service": { productionCompetitorRanksDeps: () => null, runCompetitorRanksTick: async () => ({ posted: 0, searches: 0, collected: 0, waiting: 0, failed: 0 }) },
+    "@/lib/competitor-ranks/model": loadTs("lib/competitor-ranks/model.ts", { "@/lib/local-competition/model": lc }),
   });
   return { svc, audits, recommendations };
 }

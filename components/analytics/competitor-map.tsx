@@ -93,11 +93,14 @@ export function CompetitorMap({ grid }: { grid: GeogridSnapshot }) {
   );
 }
 
-export function CompetitorMapSection({ grids, located, clientHref }: { grids: GeogridSnapshot[]; located: { query: string; checkedAt: string; found: { name: string } | null } | null; clientHref: string }) {
+export function CompetitorMapSection({ grids, located, clientHref, pdfHref }: { grids: GeogridSnapshot[]; located: { query: string; checkedAt: string; found: { name: string } | null } | null; clientHref: string; pdfHref?: string }) {
   const mapped = grids.filter((grid) => grid.rivals && grid.podium);
   return (
     <section id="carte-concurrents" className="scroll-mt-24">
-      <h2 className="mb-1 text-lg font-semibold">Carte des concurrents · pack local Google Maps</h2>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">Carte des concurrents · pack local Google Maps</h2>
+        {pdfHref && mapped.length > 0 && <a href={pdfHref} className="rounded-md border border-border px-3 py-1.5 text-sm text-accent hover:bg-surface-raised">Télécharger le PDF</a>}
+      </div>
       <p className="mb-3 text-xs text-muted">
         Qui occupe le top 3 de Google Maps autour du client, point par point. Les annonces sur la recherche Google (hors Maps) sont dans{" "}
         <Link href={clientHref} className="text-accent hover:underline">Concurrence → Positions Google et annonces</Link>.

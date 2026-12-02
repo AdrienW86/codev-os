@@ -52,11 +52,15 @@ export function rankKeywords(input: { main: string; extra?: readonly string[]; q
 
 // ——— Cadence ———
 
-export function ranksDue(input: { lastAt: string | null; lastFailureAt: string | null; batches30d: number }, now: Date): boolean {
+/**
+ * relocate : le dernier relevé a été fait depuis « France » alors que la zone du client est désormais connue (carte Google
+ * Maps) : il est refait sans attendre la semaine, pour voir les annonces ciblées sur sa zone (plafond de 30 jours respecté).
+ */
+export function ranksDue(input: { lastAt: string | null; lastFailureAt: string | null; batches30d: number; relocate?: boolean }, now: Date): boolean {
   if (input.batches30d >= RANKS_MAX_BATCHES_30D) return false;
   const last = input.lastAt ? Date.parse(input.lastAt) : NaN, failure = input.lastFailureAt ? Date.parse(input.lastFailureAt) : NaN;
   if (Number.isFinite(failure) && now.getTime() - failure < RANKS_RETRY_HOURS * 3_600_000 && (!Number.isFinite(last) || failure > last)) return false;
-  return !Number.isFinite(last) || now.getTime() - last >= RANKS_INTERVAL_DAYS * 86_400_000 - 3_600_000;
+  return !Number.isFinite(last) || Boolean(input.relocate) || now.getTime() - last >= RANKS_INTERVAL_DAYS * 86_400_000 - 3_600_000;
 }
 
 // ——— Réponses DataForSEO ———
@@ -67,7 +71,8 @@ const AUTH = new Set([40100, 40101, 40104]);
 export type ProviderProblem = "no_credit" | "auth" | "failed";
 
 export type PendingTask = { id: string; keyword: string };
-export type PendingBatch = { version: 1; postedAt: string; tasks: PendingTask[]; rejected: string[] };
+/** localized : recherches faites depuis la zone du client (sinon « France »). */
+export type PendingBatch = { version: 1; postedAt: string; tasks: PendingTask[]; rejected: string[]; localized?: boolean };
 
 /** Réponse au dépôt des tâches : une tâche par recherche, dans l'ordre envoyé. */
 export function readPostResponse(status: number, body: unknown, keywords: readonly string[]): { ok: true; tasks: PendingTask[]; rejected: string[] } | { ok: false; problem: ProviderProblem } {
@@ -92,7 +97,7 @@ export function readPendingBatch(value: unknown): PendingBatch | null {
   const data = rec(value);
   if (data.version !== 1 || typeof data.postedAt !== "string" || !Array.isArray(data.tasks)) return null;
   const tasks = (data.tasks as unknown[]).map(rec).flatMap((row) => (typeof row.id === "string" && typeof row.keyword === "string" ? [{ id: row.id, keyword: row.keyword }] : []));
-  return { version: 1, postedAt: data.postedAt, tasks, rejected: Array.isArray(data.rejected) ? (data.rejected as unknown[]).filter((k): k is string => typeof k === "string") : [] };
+  return { version: 1, postedAt: data.postedAt, tasks, rejected: Array.isArray(data.rejected) ? (data.rejected as unknown[]).filter((k): k is string => typeof k === "string") : [], localized: data.localized === true };
 }
 
 export type OrganicHit = { rank: number; domain: string; url: string | null; title: string | null };
@@ -189,12 +194,14 @@ export type RanksReport = {
   auction: AuctionInsights; gaps: string[];
   /** Recherches facturées par ce relevé (indicatif). */
   searches: number;
+  /** Recherches faites depuis la zone du client ; absent ou false = depuis « France » (annonces locales invisibles). */
+  localized?: boolean;
 };
 
 export type RanksInput = {
   now: Date; postedAt: string; clientDomain: string | null; competitors: RankCompetitor[];
   results: { keyword: string; serp: RankSerp | null }[];
-  previous: RanksReport | null; auction: AuctionInsights;
+  previous: RanksReport | null; auction: AuctionInsights; localized?: boolean;
 };
 
 const rankOf = (serp: RankSerp | null, domain: string | null) => (serp && domain ? serp.organic.find((row) => domainMatch(row.domain, domain))?.rank ?? null : null);
@@ -224,7 +231,7 @@ export function buildRanksReport(input: RanksInput): RanksReport {
     not_configured: "Auction Insights : connexion Google Ads de l'agence non configurée.",
   };
   if (auctionGap[input.auction.status]) gaps.push(auctionGap[input.auction.status]!);
-  return { version: 1, checkedAt: input.now.toISOString(), postedAt: input.postedAt, clientDomain: input.clientDomain, competitors: input.competitors, keywords, auction: input.auction, gaps, searches: keywords.length };
+  return { version: 1, checkedAt: input.now.toISOString(), postedAt: input.postedAt, clientDomain: input.clientDomain, competitors: input.competitors, keywords, auction: input.auction, gaps, searches: keywords.length, localized: input.localized === true };
 }
 
 export function readRanksReport(value: unknown): RanksReport | null {

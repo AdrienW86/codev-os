@@ -193,3 +193,17 @@ test("ads from the client's zone: searches posted from the map centre (listing f
   const src = readFileSync("lib/integrations/dataforseo-queue.ts", "utf8");
   assert.match(src, /location_coordinate:`\$\{near\.lat\.toFixed\(6\)\},\$\{near\.lng\.toFixed\(6\)\},200`/);
 });
+
+test("relocate: a weekly reading made before zone searches is redone at once when the client's zone is known, never in a loop", async () => {
+  const { createFakeSupabase } = await import("./helpers/fake-supabase.mjs");
+  const context = { targets: [{ clientId: "c1", company: "Jrenov", activity: "Couvreur", city: "Lyon", domain: "jrenov.com" }], settingsOf: () => ({ enabled: true, competitors: [] }) };
+  const grid = { client_id: "c1", provider: "local-geogrid", metric_key: "k:couvreur", fetched_at: "2026-11-29T08:00:00Z", data: { keyword: "couvreur", center: { lat: 45.78, lng: 4.96, origin: "listing" } } };
+  const weekly = (data) => ({ client_id: "c1", provider: "competitor-ranks", metric_key: "weekly", fetched_at: "2026-11-28T13:00:00Z", localized: data.localized, data });
+  const posts = [];
+  const transport = { post: async (k, near) => { posts.push(near ?? null); return { status: 200, body: { status_code: 20000, tasks: k.map((_, i) => ({ id: ID(i + 1), status_code: 20100 })) } }; }, get: async () => ({ status: 200, body: null }), balance: async () => ({ status: 200, body: null }) };
+  const run = (rows) => ranksService([]).runCompetitorRanksTick(now, { db: createFakeSupabase({ metric_snapshots: rows, audit_logs: [] }).client, transport, auction: async () => ({}) }, context);
+  assert.equal((await run([grid, weekly({ version: 1 })])).posted, 1, "legacy France-wide reading → redone from the zone");
+  assert.equal((await run([grid, weekly({ version: 1, localized: false })])).posted, 0, "France fallback after a refused point → weekly cadence");
+  assert.equal((await run([weekly({ version: 1 })])).posted, 0, "zone unknown → weekly cadence");
+  assert.equal(m.ranksDue({ lastAt: "2026-11-28T13:00:00Z", lastFailureAt: null, batches30d: 6, relocate: true }, now), false, "30-day cap kept");
+});

@@ -244,3 +244,24 @@ test("competitor map UI: tokens only, linked from the Local tab, ads on Google s
   assert.match(ui, /source=competition|clientHref/);
   assert.match(readFileSync("components/analytics/local-dashboard.tsx", "utf8"), /<CompetitorMapSection grids=\{state\.grids\} located=\{state\.located\}/);
 });
+
+test("competitor map PDF: grids, Maps ads and Google ads comparison drawn from archived readings only", () => {
+  const pdfLib = loadTs("lib/reports/pdf.ts", { "./email-preview": loadTs("lib/reports/email-preview.ts", { "./recipient": loadTs("lib/reports/recipient.ts"), "./documents/model": loadTs("lib/reports/documents/model.ts") }) });
+  const pdf = loadTs("lib/local-geogrid/pdf.ts", { "@/lib/reports/pdf": pdfLib, "./model": g, "@/lib/competitor-ranks/model": {} });
+  const ranks = Array(49).fill(null), serps = Array(49).fill(null).map((_, i) => ({ listings: [listing(1, i % 2 ? "Toiture A" : "Toiture B"), listing(2, "Jrenov")], paid: i === 3 ? [{ name: "Pub Toit", domain: "pubtoit.fr" }] : [] }));
+  ranks[24] = 1;
+  const grid = g.readGeogrid(plain(g.buildGeogrid({ keyword: "couvreur", center: { lat: 45.78, lng: 4.96, origin: "listing" }, ranks, now, serps, isClient: (r) => r.name === "Jrenov" })));
+  const report = { version: 1, checkedAt: now.toISOString(), postedAt: now.toISOString(), clientDomain: "jrenov.com", competitors: [], searches: 2, localized: true, gaps: ["Auction Insights : Google refuse l'accès à ces données pour ce compte Google Ads."], auction: { status: "denied", periodStart: null, periodEnd: null, rows: [] },
+    keywords: [{ keyword: "couvreur lyon", measured: true, client: null, competitors: [], top3: [], ads: [{ domain: "toitpro.fr", title: "Couvreur Lyon 24/7", description: "Devis gratuit", url: null, position: "top" }] }, { keyword: "toiture lyon", measured: false, client: null, competitors: [], top3: [], ads: [] }] };
+  const text = (buf) => buf.toString("latin1");
+  const hex = (s) => Buffer.from(s, "latin1").toString("hex");
+  const out = pdf.renderCompetitorMapPdf({ clientName: "Jrenov", generatedAt: now, grids: [grid], located: null, ranks: report });
+  assert.ok(text(out).startsWith("%PDF-1.4"));
+  assert.ok(text(out).includes(hex("TOITPRO.FR".toLowerCase())), "advertiser of the Google search listed");
+  assert.ok(text(out).includes(hex("Toiture A")), "rival listed");
+  assert.ok(text(out).includes(hex("Pub Toit")) || text(out).includes(hex("Annonces Google Maps vues")), "Maps ads listed");
+  const empty = pdf.renderCompetitorMapPdf({ clientName: "X", generatedAt: now, grids: [], located: { query: "X Lyon", checkedAt: now.toISOString(), found: null }, ranks: null });
+  assert.ok(text(empty).includes(hex("Aucune carte des concurrents")), "no data → said, nothing invented");
+  assert.equal(pdf.competitorMapPdfFilename("Jrenov", now), "carte-concurrents-jrenov-2026-11-18.pdf");
+  assert.match(readFileSync("app/api/analytics/competitor-map/pdf/route.ts", "utf8"), /await requireAdmin\(\)/);
+});

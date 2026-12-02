@@ -12,6 +12,7 @@ import {clientContextDenied,getAgentByType,openIncident,recordRecommendation,res
 import {localCompetitionTransport,type LocalCompetitionTransport} from '@/lib/integrations/local-competition';
 import {dataForSeoMeter,type DataForSeoMeter} from '@/lib/dataforseo/ledger';
 import {estimateTaskUsd,responseCostUsd} from '@/lib/dataforseo/budget';
+import {LISTING_KEY,LISTING_PROVIDER,readListingLocation} from '@/lib/local-geogrid/model';
 import {COMPETITION_CODES,COMPETITION_PROVIDER,LOCAL_SOURCES,PLACES_RETENTION_DAYS,buildCompetition,competitionDue,competitionFingerprint,competitionKeyword,competitionTarget,evaluateCompetition,readCompetition,readDataForSeoResults,readPlacesResults,type CompetitionSnapshot,type LocalSource,type LocalTarget} from './model';
 
 const ACTOR:Actor={kind:'system',worker:'local-competition-weekly'};
@@ -45,18 +46,27 @@ export async function runLocalCompetitionTick(now=new Date(),deps:LocalCompetiti
  summary.purged=purge.error?0:(purge.data??[]).length;
  if(!sources.length)return {...summary,disabled:'provider'};
  const today=now.toISOString().slice(0,10);
- const [clients,history,failures]=await Promise.all([
+ const [clients,history,failures,listings]=await Promise.all([
   deps.db.from('clients').select('id,name,company_name,activity,geographic_area,website').limit(500),
   deps.db.from('metric_snapshots').select('client_id,metric_key,period_end,fetched_at,data').eq('provider',COMPETITION_PROVIDER).gte('fetched_at',new Date(now.getTime()-60*86_400_000).toISOString()).order('fetched_at',{ascending:false}).limit(2000),
   deps.db.from('audit_logs').select('resource_id,created_at').eq('action',FAILURE_ACTION).gte('created_at',new Date(now.getTime()-2*86_400_000).toISOString()).limit(500),
+  deps.db.from('metric_snapshots').select('client_id,fetched_at,data').eq('provider',LISTING_PROVIDER).eq('metric_key',LISTING_KEY).order('fetched_at',{ascending:false}).limit(500),
  ]);
  if(clients.error||history.error)throw Error('local competition read');
  const rows=(history.data??[]) as SnapshotRow[];
  const lastAt=new Map<string,string>(),lastFailure=new Map<string,string>();
  for(const row of rows)if(!lastAt.has(row.client_id))lastAt.set(row.client_id,row.fetched_at);
  for(const row of (failures.data??[]) as {resource_id:string|null;created_at:string}[])if(row.resource_id&&(!lastFailure.has(row.resource_id)||lastFailure.get(row.resource_id)!<row.created_at))lastFailure.set(row.resource_id,row.created_at);
+ // Fiche absente de « métier ville » mais retrouvée par son nom (carte Google Maps) : la recherche Google Maps est faite
+ // depuis la fiche, sur le métier seul (même recherche que le point central de la carte), pour mesurer le vrai voisinage.
+ const nearBy=new Map<string,{lat:number;lng:number}>();
+ for(const row of (listings.error?[]:(listings.data??[])) as {client_id:string;data:unknown}[]){if(nearBy.has(row.client_id))continue;const found=readListingLocation(row.data)?.found;if(found)nearBy.set(row.client_id,{lat:found.lat,lng:found.lng});}
+ const mapsKeyword=(target:LocalTarget)=>nearBy.has(target.clientId)?target.activity.toLowerCase():competitionKeyword(target);
+ const lastMapsKeyword=new Map<string,string>();
+ for(const row of rows)if(row.metric_key==='dataforseo-maps'&&!lastMapsKeyword.has(row.client_id)){const snap=readCompetition(row.data);if(snap)lastMapsKeyword.set(row.client_id,snap.keyword);}
  const due=((clients.data??[]) as ClientRow[]).map(competitionTarget).filter((t):t is LocalTarget=>t!==null&&(!options.clientId||t.clientId===options.clientId))
-  .filter(t=>Boolean(options.clientId)||competitionDue({lastAt:lastAt.get(t.clientId)??null,lastFailureAt:lastFailure.get(t.clientId)??null},now));
+  // Fiche localisée depuis le dernier relevé Google Maps : relevé de nouveau sans attendre la semaine.
+  .filter(t=>Boolean(options.clientId)||(sources.includes('dataforseo-maps')&&nearBy.has(t.clientId)&&lastMapsKeyword.has(t.clientId)&&lastMapsKeyword.get(t.clientId)!==mapsKeyword(t)&&!lastFailure.has(t.clientId))||competitionDue({lastAt:lastAt.get(t.clientId)??null,lastFailureAt:lastFailure.get(t.clientId)??null},now));
  summary.pending=Math.max(0,due.length-MAX_PER_TICK);
  for(const target of due.slice(0,MAX_PER_TICK)){
   const keyword=competitionKeyword(target);
@@ -64,11 +74,12 @@ export async function runLocalCompetitionTick(now=new Date(),deps:LocalCompetiti
   for(const source of sources){
    // Plafond DataForSEO atteint : la source Google Maps est sautée, Google Places (si configuré) reste relevé.
    if(source==='dataforseo-maps'&&deps.meter&&!(await deps.meter.reserve({agent:'seo',step:'local_competition',clientId:target.clientId,estimateUsd:MAPS_TASK_USD}))){summary.capped=(summary.capped??0)+1;continue;}
-   const read=await search(deps.transport,source,keyword).catch(()=>null);
+   const sourceKeyword=source==='dataforseo-maps'?mapsKeyword(target):keyword;
+   const read=await search(deps.transport,source,sourceKeyword,source==='dataforseo-maps'?nearBy.get(target.clientId):undefined).catch(()=>null);
    if(source==='dataforseo-maps'&&deps.meter&&read?.billed)await deps.meter.record({agent:'seo',step:'local_competition',clientId:target.clientId,endpoint:MAPS_ENDPOINT,mode:'live',tasks:1,costUsd:read.cost??MAPS_TASK_USD,estimated:read.cost===null});
    const results=read?.results;
    if(!results)continue;
-   snapshots.push(buildCompetition(source,keyword,results,target,now));
+   snapshots.push(buildCompetition(source,sourceKeyword,results,target,now));
   }
   if(!snapshots.length){summary.failed++;await writeAudit(ACTOR,{action:FAILURE_ACTION,resource_type:'client',resource_id:target.clientId,metadata:{sources:sources.length}}).catch(()=>undefined);continue;}
   for(const snapshot of snapshots){
@@ -97,9 +108,9 @@ export async function runLocalCompetitionTick(now=new Date(),deps:LocalCompetiti
 }
 
 // billed : la requête a été acceptée par DataForSEO (HTTP 200) ; cost : coût renvoyé, null s'il manque (prix public compté).
-async function search(transport:LocalCompetitionTransport,source:LocalSource,keyword:string){
+async function search(transport:LocalCompetitionTransport,source:LocalSource,keyword:string,coordinate?:{lat:number;lng:number}){
  if(source==='dataforseo-maps'){
-  const response=await transport.dataforseo!({keyword});
+  const response=await transport.dataforseo!({keyword,...(coordinate?{coordinate}:{})});
   const results=response.status===200?readDataForSeoResults(response.body):null;
   // Aucune fiche du tout (pas même un concurrent) : relevé inexploitable, jamais « fiche absente ».
   return {results:results?.length?results:null,billed:response.status===200,cost:responseCostUsd(response.body)};

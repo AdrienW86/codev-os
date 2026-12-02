@@ -102,7 +102,7 @@ export function renderCompetitorMapPdf(input: CompetitorMapPdfInput): Buffer {
   const ranks = input.ranks;
   if (!ranks) paragraph("Aucun relevé des annonces Google pour ce client.", 10, 14, 0, "F1", MUTED);
   else {
-    paragraph(`Relevé du ${day(ranks.checkedAt)} · ${ranks.keywords.length} recherche(s) · ${ranks.localized ? "recherches faites depuis la zone du client" : "recherches faites depuis la France : les annonces ciblées sur la ville du client n'y apparaissent pas"}.`, 8.8, 12.5, 0, "F1", MUTED);
+    paragraph(`Relevé du ${day(ranks.checkedAt)} · ${ranks.keywords.length} recherche(s) ${ranks.localized === true ? " · recherches faites depuis la zone du client" : ranks.localized === false ? " · recherches faites depuis la France : les annonces ciblées sur la ville du client n'y apparaissent pas" : ""}.`, 8.8, 12.5, 0, "F1", MUTED);
     y -= 4;
     const measured = ranks.keywords.filter((row) => row.measured);
     const advertisers = new Map<string, Set<string>>();

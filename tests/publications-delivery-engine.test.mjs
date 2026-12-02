@@ -104,7 +104,7 @@ test('engine: claim → context → vault (memory) → signed snapshot media →
  const complete=h.rpcs('publication_job_complete')[0];assert.equal(complete.p_outcome.result,'simulated');assert.match(complete.p_outcome.remote_id,/^simulated-/);assert.equal(complete.p_outcome.duration_ms,25);
  const persisted=JSON.stringify(h.log);for(const s of ['EAAB','accessToken','vault:connection'])assert.ok(!persisted.includes(s)||s==='vault:connection'&&!JSON.stringify(h.log.filter(x=>x[0]==='rpc')).includes(s),`not sent to the database: ${s}`);
  assert.deepEqual(logs,[],'nothing logged on success');
- const read=h.log.find(x=>x[0]==='read');assert.deepEqual(read.slice(1),['client_connections','credential_reference,status',CONN],'reference read on the server from the connection');});
+ const read=h.log.find(x=>x[0]==='read');assert.deepEqual(read.slice(1),['client_connections','credential_reference,status,provider',CONN],'reference read on the server from the connection');});
 
 test('engine: re-checks and failures never reach the provider twice; nothing secret logged or stored',async()=>{
  const run=async(h,steps=['success'])=>{const pub=fakes.createFakePublisher(steps);const [r,logs]=await captureLogs(()=>engine.runOnePublicationJob('worker-1',{db:h.db,vault:h.vault,publisher:pub}));return {r:json(r),pub,logs};};

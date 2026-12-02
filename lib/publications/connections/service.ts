@@ -5,7 +5,7 @@ import {isPublicationUuid} from '../validation';
 import {platformLabels} from '../editor';
 import {publicationPlatforms,type PublicationPlatform} from '../types';
 import {ACCOUNT_STATUSES,ACCOUNT_STATUS_LABELS,CONNECTION_PROVIDERS,PUBLISHABILITY_LABELS,PROVIDER_PLATFORMS,connectFirstMessage,connectionSummary,getChannelPublishability as computeChannelPublishability,PROVIDER_LABELS,
- isConnectionProvider,normalizeGbpAccounts,normalizeMetaAccounts,providerOfPlatform,syncPayload,
+ connectionProviderOf,isConnectionProvider,normalizeGbpAccounts,normalizeMetaAccounts,syncPayload,
  type AccountOption,type AccountStatus,type ChannelAccountView,type ChannelPublishability,type ConnectionProvider,type ConnectionSummary,type ExternalPublicationAccount} from './model';
 import {unconfiguredCredentialVault,isCredentialReference,type CredentialVault} from './vault';
 import {ConnectionProviderError,type GoogleBusinessProfileConnectionProvider,type MetaConnectionProvider} from './providers';
@@ -26,8 +26,9 @@ const unavailable='Connexions indisponibles.';
 type Result={ok:boolean;message:string};
 type ListedConnection={id:string;provider:string;status:string;connected_at:string|null;expires_at:string|null;has_credential:boolean;accounts:Record<string,unknown>};
 // Whether each provider can be connected from this server (configuration complete). Booleans only, never values.
-function readiness():Record<ConnectionProvider,boolean>{try{return oauthReadiness(productionOAuthDeps());}catch{return {meta:false,google_business_profile:false,tiktok:false,snapchat:false};}}
-type ListedAccount={id:string;platform:string;display_name:string|null;status:string;enabled:boolean;connection_status:string;assignable:boolean;used_by_other_client?:boolean};
+function readiness():Record<ConnectionProvider,boolean>{try{return oauthReadiness(productionOAuthDeps());}catch{return {meta:false,google_business_profile:false,tiktok:false,snapchat:false,buffer:false};}}
+// provider : fournisseur de la connexion du compte (Buffer ou direct) ; absent tant que la migration Buffer n'est pas appliquée.
+type ListedAccount={id:string;platform:string;display_name:string|null;status:string;enabled:boolean;connection_status:string;assignable:boolean;used_by_other_client?:boolean;provider?:string};
 const isPlatform=(v:unknown):v is PublicationPlatform=>typeof v==='string'&&(publicationPlatforms as readonly string[]).includes(v);
 // Generic server log: operation and error kind only, never a provider message (it may echo a token).
 const logFailure=(operation:string,error:unknown)=>console.error('[publications-connections]',{operation,kind:error instanceof ConnectionProviderError?error.kind:'internal'});
@@ -46,7 +47,8 @@ async function listAccounts(clientId:string):Promise<ListedAccount[]>{
  if(error||!Array.isArray(data))throw Error(unavailable);return data as unknown as ListedAccount[];
 }
 const toOption=(a:ListedAccount):AccountOption[]=>isPlatform(a.platform)&&(ACCOUNT_STATUSES as readonly string[]).includes(a.status)&&typeof a.display_name==='string'&&isPublicationUuid(a.id)
- ?[{id:a.id,platform:a.platform,name:a.display_name,status:a.status as AccountStatus,statusLabel:ACCOUNT_STATUS_LABELS[a.status as AccountStatus],assignable:a.assignable===true,usedByOtherClient:a.used_by_other_client===true}]:[];
+ ?[{id:a.id,platform:a.platform,name:a.display_name,status:a.status as AccountStatus,statusLabel:ACCOUNT_STATUS_LABELS[a.status as AccountStatus],assignable:a.assignable===true,usedByOtherClient:a.used_by_other_client===true,
+  provider:connectionProviderOf(a.platform,a.provider)}]:[];
 
 export async function getClientConnections(clientId:string):Promise<ConnectionSummary[]>{
  await requireAdmin();if(!isPublicationUuid(clientId))throw Error(unavailable);
@@ -77,7 +79,8 @@ export async function getProjectConnectionConfiguration(projectId:string,now=new
  const views=publicationPlatforms.map((platform):ChannelAccountView=>{
   const channel=channels.data.find(c=>c.platform===platform)??null,accountId=channel?.publication_account_id??null;
   const listed=accountId?accounts.find(a=>a.id===accountId)??null:null,old=accountId&&!listed?(legacy.data??[]).find(a=>a.id===accountId)??null:null;
-  const provider=providerOfPlatform(platform),conn=connections.find(c=>c.provider===provider)??null;
+  // Connexion du compte choisi (Buffer pour TikTok par exemple), sinon celle du fournisseur direct de la plateforme.
+  const provider=connectionProviderOf(platform,listed?.provider),conn=connections.find(c=>c.provider===provider)??null;
   const publishability:ChannelPublishability=computeChannelPublishability({emergencyStop:settings.data?.emergency_stop!==false,publishingEnabled:settings.data?.publishing_enabled===true,
    clientPublishingEnabled:clientSettings.data?.publishing_enabled===true,platform,channel:channel?{enabled:channel.enabled,accountId}:null,
    account:listed?{status:listed.status,enabled:listed.enabled,platform:listed.platform,connectionBacked:true,usedByOtherClient:listed.used_by_other_client===true}:old?{status:old.status,enabled:old.enabled,platform:old.platform,connectionBacked:false}:null,

@@ -62,7 +62,7 @@ export function LocalDashboardView({ state, clients, current }: { state: LocalDa
         <div id="carte-positions" className="scroll-mt-24"><EmptyState icon="analytics" compact title="Aucune carte de positions"
           description={state.dataforseo ? "La première carte arrive après le relevé de concurrence locale DataForSEO (une recherche par passage du planificateur)." : "Ajoutez DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD dans Vercel pour activer la carte de positions Google Maps."} /></div>
       )}
-      <CompetitorMapSection grids={state.grids} located={state.located} clientHref={`/analytics?source=competition&client=${current}#positions`} />
+      <CompetitorMapSection grids={state.grids} located={state.located} clientHref={`/analytics?source=competition&client=${current}#positions`} pdfHref={`/api/analytics/competitor-map/pdf?client=${current}`} />
       <section id="concurrence-locale" className="scroll-mt-24">
         <h2 className="mb-3 text-lg font-semibold">Concurrence locale</h2>
         {state.competition.length ? (

@@ -41,7 +41,7 @@ export function CompetitorRanksPanel({ state }: { state: CompetitorWatchDashboar
       <div>
         <h2 className="text-lg font-semibold">Positions Google et annonces, chaque semaine</h2>
         <p className="text-xs text-muted">
-          {report ? `Relevé du ${day(report.checkedAt)} · ${report.searches} recherche(s) suivie(s) (${MAX_RANK_KEYWORDS} au plus)` : "Aucun relevé hebdomadaire pour ce client."}
+          {report ? `Relevé du ${day(report.checkedAt)} · ${report.searches} recherche(s) suivie(s) (${MAX_RANK_KEYWORDS} au plus) · ${report.localized ? "recherches faites depuis la zone du client" : "recherches faites depuis la France (annonces locales invisibles)"}` : "Aucun relevé hebdomadaire pour ce client."}
           {pendingSince ? ` · relevé en cours depuis le ${day(pendingSince)}` : ""}
           {state.dataforseo ? ` · solde DataForSEO : ${balance === null ? "non lu" : money(balance)}` : ""}
         </p>

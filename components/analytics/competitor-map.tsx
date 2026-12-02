@@ -9,7 +9,8 @@ import { advertiserStats, rivalStats, type GeogridSnapshot } from "@/lib/local-g
 /** 6 couleurs pour les concurrents les plus souvent 1ers ; les suivants partagent la teinte neutre. */
 const FILL = ["fill-chart-1", "fill-chart-2", "fill-chart-3", "fill-chart-4", "fill-chart-5", "fill-chart-6"] as const;
 const SWATCH = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-chart-4", "bg-chart-5", "bg-chart-6"] as const;
-const fillOf = (i: number | undefined) => (i === undefined ? "fill-surface-sunken" : FILL[i] ?? "fill-chart-muted");
+/** Point relevé dont la 1re fiche n'est pas dans la liste (au-delà des 12 suivis) : teinte neutre, comme les n° 7 et suivants. */
+const fillOf = (i: number | undefined) => (i === undefined ? "fill-chart-muted" : FILL[i] ?? "fill-chart-muted");
 const swatchOf = (i: number) => SWATCH[i] ?? "bg-chart-muted";
 const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Paris" }).format(new Date(iso));
 const fr = (value: number, digits = 1) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: digits }).format(value);
@@ -86,17 +87,20 @@ export function CompetitorMap({ grid }: { grid: GeogridSnapshot }) {
         )}
       </div>
       <p className="mt-4 text-xs text-muted">
-        Couleur d’une case = fiche classée 1re depuis ce point (numéro de la liste) ; case claire = le client est 1er ; le chiffre est la position du client (« – » = au-delà de la 20e place, « ? » = point non relevé). Les épingles numérotées placent les concurrents à l’adresse de leur fiche{grid.center.origin === "listing" ? ", la case cerclée est la fiche du client" : ""}.
+        Couleur d’une case = fiche classée 1re depuis ce point (couleur de la liste ; gris = concurrent n° 7 ou suivant, ou hors liste) ; case claire = le client est 1er ; le chiffre est la position du client (« – » = au-delà de la 20e place, « ? » = point non relevé). Les épingles numérotées placent les concurrents à l’adresse de leur fiche{grid.center.origin === "listing" ? ", la case cerclée est la fiche du client" : ""}.
       </p>
     </Panel>
   );
 }
 
-export function CompetitorMapSection({ grids, located, clientHref }: { grids: GeogridSnapshot[]; located: { query: string; checkedAt: string; found: { name: string } | null } | null; clientHref: string }) {
+export function CompetitorMapSection({ grids, located, clientHref, pdfHref }: { grids: GeogridSnapshot[]; located: { query: string; checkedAt: string; found: { name: string } | null } | null; clientHref: string; pdfHref?: string }) {
   const mapped = grids.filter((grid) => grid.rivals && grid.podium);
   return (
     <section id="carte-concurrents" className="scroll-mt-24">
-      <h2 className="mb-1 text-lg font-semibold">Carte des concurrents · pack local Google Maps</h2>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">Carte des concurrents · pack local Google Maps</h2>
+        {pdfHref && mapped.length > 0 && <a href={pdfHref} className="rounded-md border border-border px-3 py-1.5 text-sm text-accent hover:bg-surface-raised">Télécharger le PDF</a>}
+      </div>
       <p className="mb-3 text-xs text-muted">
         Qui occupe le top 3 de Google Maps autour du client, point par point. Les annonces sur la recherche Google (hors Maps) sont dans{" "}
         <Link href={clientHref} className="text-accent hover:underline">Concurrence → Positions Google et annonces</Link>.

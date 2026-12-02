@@ -71,6 +71,20 @@ Bien cordialement,
 /** Mention ajoutée à chaque brouillon (droit d'opposition, art. 21 RGPD). */
 export const OPT_OUT_FOOTER = "Vous recevez ce message car votre adresse professionnelle est publiée sur votre site. Si vous ne souhaitez plus être contacté, répondez simplement « STOP ».";
 
+/**
+ * Nom d'usage d'une fiche Sirene : « ASSUREMENT VOTRE (ASSUREMENT VOTRE) » → « Assurement Votre »,
+ * « SARL ACROPOLE TRANSACTIONS » → « Acropole Transactions ». Enseignes entre parenthèses et formes juridiques
+ * retirées, casse de titre si le nom est tout en majuscules. Sert au texte des e-mails et au contrôle de personnalisation.
+ */
+export function displayCompanyName(raw: string): string {
+  const legal = /^(?:sarl|sas|sasu|eurl|sa|sci|snc|selarl|selas|scp|ei|eirl)\s+|\s+(?:sarl|sas|sasu|eurl|sa|sci|snc|selarl|selas|scp|ei|eirl)$/i;
+  let name = raw.replace(/\s*\([^)]*\)/g, " ").replace(/\s{2,}/g, " ").trim();
+  for (let i = 0; i < 2; i++) name = name.replace(legal, "").trim();
+  if (!name) return raw.trim();
+  if (name === name.toUpperCase()) name = name.toLowerCase().replace(/(^|[\s\-'’.&/])(\p{L})/gu, (_m, sep: string, ch: string) => sep + ch.toUpperCase());
+  return name;
+}
+
 const oneLine = (v: string, max: number) => v.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, max);
 
 /** Remplace les variables connues ; une variable inconnue reste visible pour être corrigée à la relecture. */
@@ -118,7 +132,7 @@ export function selectHandoffProspects(prospects: HandoffProspect[], filter: Han
 export function templateVars(p: HandoffProspect, client: { name: string; activity: string | null }): TemplateVars {
   const segment = p.segment && Object.hasOwn(PRESCRIBER_SEGMENTS, p.segment) ? PRESCRIBER_SEGMENTS[p.segment as PrescriberSegmentId].label.toLocaleLowerCase("fr") : "professionnel";
   return {
-    entreprise: p.company_name, ville: p.city || "votre secteur", metier: segment,
+    entreprise: displayCompanyName(p.company_name), ville: p.city || "votre secteur", metier: segment,
     client: client.name, activite: (client.activity || "son métier").toLocaleLowerCase("fr"),
     benefice: p.segment && Object.hasOwn(SEGMENT_BENEFITS, p.segment) ? SEGMENT_BENEFITS[p.segment as PrescriberSegmentId] : GENERIC_BENEFIT,
   };
@@ -169,7 +183,8 @@ export function auditOutreachDraft(draft: { subject: string; body: string }, com
   if ((all.match(/\b[A-ZÀ-Ý]{5,}\b/g) ?? []).length > 0) add("info", "caps", "Mot en majuscules : à éviter.", 5);
   if (!/\?/.test(main)) add("info", "no_question", "Aucune question : terminer par une demande simple augmente les réponses.", 10);
   const company = companyName?.trim();
-  if (company && !all.includes(company)) add("info", "not_personal", "Le nom de l'entreprise destinataire n'apparaît pas.", 10);
+  // Nom brut du registre ou nom d'usage (sans enseignes ni forme juridique) : l'un des deux suffit.
+  if (company && !all.includes(company) && !fold(all).includes(fold(displayCompanyName(company)))) add("info", "not_personal", "Le nom de l'entreprise destinataire n'apparaît pas.", 10);
   const fallbacks = FALLBACKS.filter((f) => all.includes(f));
   if (fallbacks.length) add("info", "fallback", "Personnalisation incomplète (ville, métier ou activité inconnus) : compléter la fiche ou le client.", 10);
   return { score: Math.max(0, score), words, issues };

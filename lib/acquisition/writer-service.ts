@@ -7,7 +7,7 @@ import { agentsAiConfigured } from "@/lib/ai/models";
 import { safeFetchPage } from "./safe-fetch";
 import { robotsAllows } from "./website";
 import { PRESCRIBER_SEGMENTS, type PrescriberSegmentId } from "./prescribers";
-import { templateVars } from "./outreach";
+import { displayCompanyName, templateVars } from "./outreach";
 import { WRITER_INSTRUCTIONS, WRITER_SCHEMA, extractPageFacts, validateWriterOutput, writerInput, type WriterContext, type WriterFact } from "./writer";
 
 // Agent Rédacteur prospection (étape acquisition_writer) : réécrit en tâche de fond les brouillons demandés en
@@ -45,11 +45,11 @@ async function writeOne(draft: Draft, now: Date): Promise<"written" | "template"
   }
   const facts: WriterFact[] = [];
   const segment = p.segment && Object.hasOwn(PRESCRIBER_SEGMENTS, p.segment) ? PRESCRIBER_SEGMENTS[p.segment as PrescriberSegmentId].label : null;
-  if (segment && p.source_url) facts.push({ id: "registry_activity", label: "Activité au registre", statement: `${p.company_name} est enregistrée comme ${segment.toLocaleLowerCase("fr")}${p.city ? ` à ${p.city}` : ""}.`, sourceUrl: p.source_url, verifiedAt: p.source_checked_at ?? now.toISOString() });
+  if (segment && p.source_url) facts.push({ id: "registry_activity", label: "Activité au registre", statement: `${displayCompanyName(p.company_name)} est enregistrée comme ${segment.toLocaleLowerCase("fr")}${p.city ? ` à ${p.city}` : ""}.`, sourceUrl: p.source_url, verifiedAt: p.source_checked_at ?? now.toISOString() });
   facts.push(...await pageFacts(p.contact_email_source ?? p.website ?? p.places_website ?? p.osm_website, now));
   if (!facts.length) return "template";
   const ctx: WriterContext = {
-    sender, recipient: { company: p.company_name, city: p.city, segment }, facts,
+    sender, recipient: { company: displayCompanyName(p.company_name), city: p.city, segment }, facts,
     benefit: templateVars({ id: draft.prospect_id, company_name: p.company_name, category: p.category, stage: "draft_ready", score: null, segment: p.segment, city: p.city }, { name: sender.name, activity: sender.activity }).benefice,
   };
   const call = () => structuredResponse(withCharter("prospection-writer", WRITER_INSTRUCTIONS), writerInput(ctx), WRITER_SCHEMA, { maxOutputTokens: 900, timeoutMs: PER_DRAFT_MS, agent: "prospection-writer", ...(w.client_id ? { clientId: w.client_id } : {}) });

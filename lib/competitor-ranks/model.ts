@@ -97,7 +97,7 @@ export function readPendingBatch(value: unknown): PendingBatch | null {
   const data = rec(value);
   if (data.version !== 1 || typeof data.postedAt !== "string" || !Array.isArray(data.tasks)) return null;
   const tasks = (data.tasks as unknown[]).map(rec).flatMap((row) => (typeof row.id === "string" && typeof row.keyword === "string" ? [{ id: row.id, keyword: row.keyword }] : []));
-  return { version: 1, postedAt: data.postedAt, tasks, rejected: Array.isArray(data.rejected) ? (data.rejected as unknown[]).filter((k): k is string => typeof k === "string") : [], localized: data.localized === true };
+  return { version: 1, postedAt: data.postedAt, tasks, rejected: Array.isArray(data.rejected) ? (data.rejected as unknown[]).filter((k): k is string => typeof k === "string") : [], ...(typeof data.localized === "boolean" ? { localized: data.localized } : {}) };
 }
 
 export type OrganicHit = { rank: number; domain: string; url: string | null; title: string | null };
@@ -194,7 +194,7 @@ export type RanksReport = {
   auction: AuctionInsights; gaps: string[];
   /** Recherches facturées par ce relevé (indicatif). */
   searches: number;
-  /** Recherches faites depuis la zone du client ; absent ou false = depuis « France » (annonces locales invisibles). */
+  /** true = recherches faites depuis la zone du client ; false = depuis « France » (annonces locales invisibles) ; absent = non précisé (relevé antérieur). */
   localized?: boolean;
 };
 
@@ -231,7 +231,7 @@ export function buildRanksReport(input: RanksInput): RanksReport {
     not_configured: "Auction Insights : connexion Google Ads de l'agence non configurée.",
   };
   if (auctionGap[input.auction.status]) gaps.push(auctionGap[input.auction.status]!);
-  return { version: 1, checkedAt: input.now.toISOString(), postedAt: input.postedAt, clientDomain: input.clientDomain, competitors: input.competitors, keywords, auction: input.auction, gaps, searches: keywords.length, localized: input.localized === true };
+  return { version: 1, checkedAt: input.now.toISOString(), postedAt: input.postedAt, clientDomain: input.clientDomain, competitors: input.competitors, keywords, auction: input.auction, gaps, searches: keywords.length, ...(typeof input.localized === "boolean" ? { localized: input.localized } : {}) };
 }
 
 export function readRanksReport(value: unknown): RanksReport | null {

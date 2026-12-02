@@ -12,8 +12,11 @@ const MAX_BODY=3_145_728,TIMEOUT_MS=25_000;
 const TASK_ID=/^[0-9a-f-]{20,64}$/i;
 
 export type RanksTransport={
- /** Dépose les recherches (une tâche par recherche, 100 au plus par appel). */
- post:(keywords:readonly string[])=>Promise<{status:number;body:unknown}>;
+ /**
+  * Dépose les recherches (une tâche par recherche, 100 au plus par appel). near : point de la zone du client (centre de
+  * la carte Google Maps) ; les annonces Google Ads ciblées sur la ville ne s'affichent qu'aux internautes de la zone.
+  */
+ post:(keywords:readonly string[],near?:{lat:number;lng:number}|null)=>Promise<{status:number;body:unknown}>;
  /** Résultat d'une tâche déposée (lecture gratuite). */
  get:(taskId:string)=>Promise<{status:number;body:unknown}>;
  /** Solde du compte (lecture gratuite). */
@@ -33,10 +36,13 @@ export function ranksTransport(keys:{login?:string|null;password?:string|null},f
   return {status:response.status,body};
  };
  return {
-  post:async(keywords)=>{
+  post:async(keywords,near)=>{
    if(!keywords.length||keywords.length>100||!keywords.every(validKeyword))throw Error('invalid search');
-   // location_code 2250 = France (la ville est dans la recherche), ordinateur, 20 premiers résultats (2 pages facturées).
-   return call(DATAFORSEO_TASK_POST_URL,{method:'POST',body:JSON.stringify(keywords.map((keyword,i)=>({keyword:keyword.trim(),location_code:2250,language_code:'fr',device:'desktop',os:'windows',depth:20,tag:`k${i}`})))});
+   if(near&&!(Number.isFinite(near.lat)&&Number.isFinite(near.lng)&&Math.abs(near.lat)<=90&&Math.abs(near.lng)<=180))throw Error('invalid coordinate');
+   // Sans point : location_code 2250 = France (la ville est dans la recherche). Avec point : recherche faite depuis la
+   // zone du client (« latitude,longitude,rayon »). Ordinateur, 20 premiers résultats (2 pages facturées).
+   const where=near?{location_coordinate:`${near.lat.toFixed(6)},${near.lng.toFixed(6)},200`}:{location_code:2250};
+   return call(DATAFORSEO_TASK_POST_URL,{method:'POST',body:JSON.stringify(keywords.map((keyword,i)=>({keyword:keyword.trim(),...where,language_code:'fr',device:'desktop',os:'windows',depth:20,tag:`k${i}`})))});
   },
   get:async(taskId)=>{
    if(!TASK_ID.test(taskId))throw Error('invalid task');

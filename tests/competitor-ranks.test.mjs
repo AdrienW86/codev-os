@@ -173,3 +173,23 @@ test("service: shared monthly DataForSEO cap → nothing posted, retried in 24 h
   assert.equal(ok.posted, 1);
   assert.deepEqual(plain(records.map((r) => [r.agent, r.mode, r.tasks, r.costUsd, r.estimated])), [["competitor-watch", "standard", 1, 0.0012, false]]);
 });
+
+test("ads from the client's zone: searches posted from the map centre (listing first), France-wide again if DataForSEO refuses the point", async () => {
+  const { createFakeSupabase } = await import("./helpers/fake-supabase.mjs");
+  const context = { targets: [{ clientId: "c1", company: "Jrenov", activity: "Couvreur", city: "Lyon", domain: "jrenov.com" }], settingsOf: () => ({ enabled: true, competitors: [] }) };
+  const grids = [
+    { client_id: "c1", provider: "local-geogrid", metric_key: "k:couvreur", fetched_at: "2026-11-28T09:00:00Z", data: { keyword: "couvreur", center: { lat: 45.76, lng: 4.82, origin: "competitors" } } },
+    { client_id: "c1", provider: "local-geogrid", metric_key: "k:couvreur-lyon", fetched_at: "2026-11-27T09:00:00Z", data: { keyword: "couvreur lyon", center: { lat: 45.766, lng: 4.955, origin: "listing" } } },
+  ];
+  const posts = [];
+  let refuse = false;
+  const transport = { post: async (k, near) => { posts.push(near ?? null); return refuse && near ? { status: 200, body: { status_code: 20000, tasks: k.map(() => ({ status_code: 40501 })) } } : { status: 200, body: { status_code: 20000, tasks: k.map((_, i) => ({ id: ID(i + 1), status_code: 20100 })) } }; }, get: async () => ({ status: 200, body: null }), balance: async () => ({ status: 200, body: null }) };
+  const svc = ranksService([]);
+  const ok = await svc.runCompetitorRanksTick(now, { db: createFakeSupabase({ metric_snapshots: structuredClone(grids), audit_logs: [] }).client, transport, auction: async () => ({}) }, context);
+  assert.equal(ok.posted, 1); assert.deepEqual(plain(posts), [{ lat: 45.766, lng: 4.955 }]);
+  posts.length = 0; refuse = true;
+  const fallback = await svc.runCompetitorRanksTick(now, { db: createFakeSupabase({ metric_snapshots: structuredClone(grids), audit_logs: [] }).client, transport, auction: async () => ({}) }, context);
+  assert.equal(fallback.posted, 1); assert.deepEqual(plain(posts), [{ lat: 45.766, lng: 4.955 }, null]);
+  const src = readFileSync("lib/integrations/dataforseo-queue.ts", "utf8");
+  assert.match(src, /location_coordinate:`\$\{near\.lat\.toFixed\(6\)\},\$\{near\.lng\.toFixed\(6\)\},200`/);
+});

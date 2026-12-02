@@ -106,8 +106,14 @@ async function post(deps:CompetitorRanksDeps,target:LocalTarget,now:Date):Promis
  if(!keywords.length)return {ok:false,problem:'failed'};
  // Plafond mensuel commun : le relevé doit tenir dans le budget restant, sinon il est reporté (le garde-fou l'audite).
  if(deps.meter&&!(await deps.meter.reserve({agent:'competitor-watch',step:'competitor_watch',clientId:target.clientId,estimateUsd:TASK_USD*keywords.length})))return {ok:true,searches:0,capped:true};
- const response=await deps.transport!.post(keywords);
- const read=readPostResponse(response.status,response.body,keywords);
+ // Recherches faites depuis la zone du client (centre de sa dernière carte Google Maps : la fiche, sinon le cœur de la
+ // concurrence locale) : les annonces ciblées sur sa zone apparaissent. Si DataForSEO refuse ce point, la recherche
+ // repart à l'échelle de la France.
+ const centers=((grids.error?[]:grids.data??[]) as {data?:{center?:{lat?:unknown;lng?:unknown;origin?:unknown}}}[]).map(row=>row.data?.center).filter(c=>typeof c?.lat==='number'&&typeof c.lng==='number') as {lat:number;lng:number;origin?:unknown}[];
+ const near=centers.find(c=>c.origin==='listing')??centers[0];
+ let response=await deps.transport!.post(keywords,near?{lat:near.lat,lng:near.lng}:null);
+ let read=readPostResponse(response.status,response.body,keywords);
+ if(near&&!read.ok&&read.problem==='failed'){response=await deps.transport!.post(keywords,null);read=readPostResponse(response.status,response.body,keywords);}
  if(!read.ok)return read;
  if(deps.meter)await deps.meter.record({agent:'competitor-watch',step:'competitor_watch',clientId:target.clientId,endpoint:'serp/google/organic/task_post',mode:'standard',tasks:read.tasks.length,costUsd:responseCostUsd(response.body)??TASK_USD*read.tasks.length,estimated:responseCostUsd(response.body)===null}).catch(()=>undefined);
  const saved=await deps.db.from('metric_snapshots').upsert({client_id:target.clientId,provider:RANKS_PROVIDER,metric_key:RANKS_PENDING,period_start:day(now),period_end:day(now),

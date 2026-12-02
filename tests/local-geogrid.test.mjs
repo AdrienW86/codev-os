@@ -259,6 +259,8 @@ test("competitor map PDF: grids, Maps ads and Google ads comparison drawn from a
   assert.ok(text(out).startsWith("%PDF-1.4"));
   assert.ok(text(out).includes(hex("TOITPRO.FR".toLowerCase())), "advertiser of the Google search listed");
   assert.ok(text(out).includes(hex("Toiture A")), "rival listed");
+  assert.ok(!text(out).includes(hex("Auction Insights : Google refuse")), "internal access gaps stay out of the client PDF");
+  assert.ok(text(out).includes(hex("Votre position depuis chaque point")) && text(out).includes(hex("1/49")), "client-facing maps and summary figures");
   assert.ok(text(out).includes(hex("Pub Toit")) || text(out).includes(hex("Annonces Google Maps vues")), "Maps ads listed");
   const empty = pdf.renderCompetitorMapPdf({ clientName: "X", generatedAt: now, grids: [], located: { query: "X Lyon", checkedAt: now.toISOString(), found: null }, ranks: null });
   assert.ok(text(empty).includes(hex("Aucune carte des concurrents")), "no data → said, nothing invented");

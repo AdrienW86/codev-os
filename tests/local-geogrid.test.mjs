@@ -155,3 +155,92 @@ test("retry guard: the most recent failure per search is kept, whatever the read
   assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: "2026-11-18T08:00:00Z" }, now), false);
   assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: "2026-11-16T08:00:00Z" }, now), true);
 });
+
+// ── Carte des concurrents (pack local + annonces Maps) ─────────────────────────────────────────────────────────────
+const listing = (rank, name, extra = {}) => ({ rank, name, placeId: `p-${name}`, domain: null, rating: 4.5, reviews: 10, lat: 45.76, lng: 4.83, ...extra });
+
+test("competitor layer: rivals ranked by points led, client excluded, podium per point, Maps ads counted; old grids still read", () => {
+  const ranks = Array(49).fill(null), serps = Array(49).fill(null);
+  for (let i = 0; i < 49; i++) {
+    ranks[i] = i < 10 ? 2 : null;
+    serps[i] = { listings: [listing(1, i < 30 ? "Toiture A" : "Toiture B"), listing(2, i < 10 ? "Jrenov" : "Toiture C"), listing(3, "Toiture C")], paid: i % 2 ? [{ name: "Pub Toit", domain: "pubtoit.fr" }] : [] };
+  }
+  ranks[48] = undefined; serps[48] = undefined;
+  const grid = g.buildGeogrid({ keyword: "couvreur", center: { lat: 45.76, lng: 4.83, origin: "listing" }, ranks, now, serps, isClient: (r) => r.name === "Jrenov" });
+  assert.deepEqual(plain(grid.rivals.map((r) => r.name)), ["Toiture A", "Toiture B", "Toiture C"]);
+  assert.deepEqual(plain(grid.podium[0]), [0, 2], "client at 2nd place is left out of the podium");
+  assert.deepEqual(plain(grid.podium[40]), [1, 2]);
+  assert.deepEqual(plain(grid.podium[48]), [], "failed point: nothing invented");
+  const stats = g.rivalStats(grid);
+  assert.equal(stats[0].first, 30); assert.equal(stats[1].first, 18); assert.equal(stats[2].top3, 48); assert.equal(stats[0].distanceKm, 0);
+  assert.deepEqual(plain(g.advertiserStats(grid)), [{ name: "Pub Toit", domain: "pubtoit.fr", points: 24 }]);
+  const back = g.readGeogrid(plain(grid));
+  assert.deepEqual(plain(back.podium), plain(grid.podium)); assert.equal(back.rivals.length, 3); assert.equal(back.advertisers.length, 1);
+  const old = g.readGeogrid({ ...plain(grid), rivals: undefined, podium: undefined, advertisers: undefined, adCells: undefined });
+  assert.equal(old.rivals, undefined); assert.deepEqual(plain(g.rivalStats(old)), []);
+  assert.equal(g.readGeogrid({ ...plain(grid), podium: [[0]] }).rivals, undefined, "podium of the wrong size is dropped");
+});
+
+test("Maps ads: only maps_paid items, first response shape unverified so nothing else is read", () => {
+  const m = loadTs("lib/local-competition/model.ts");
+  const body = { status_code: 20000, tasks: [{ status_code: 20000, result: [{ items: [
+    { type: "maps_paid_item", title: "Toiture Pub", domain: "www.toiturepub.fr" }, { type: "maps_search", title: "Organique" }, { type: "maps_paid_item", title: "Toiture Pub" }] }] }] };
+  assert.deepEqual(plain(m.readMapsPaid(body)), [{ name: "Toiture Pub", domain: "toiturepub.fr" }]);
+  assert.deepEqual(plain(m.readMapsPaid({ status_code: 40200 })), []);
+});
+
+test("centre: a listing found by the company-name search wins over the competitors' barycentre", () => {
+  const competition = { client: null, competitors: [{ lat: 45.7, lng: 4.8 }, { lat: 45.8, lng: 4.9 }] };
+  const located = g.readListingLocation({ version: 1, query: "Jrenov Lyon", checkedAt: now.toISOString(), found: { name: "Jrenov", lat: 45.77, lng: 4.95 } });
+  assert.deepEqual(plain(g.geogridCenter(competition, located)), { lat: 45.77, lng: 4.95, origin: "listing" });
+  assert.equal(g.geogridCenter(competition, { ...located, found: null }).origin, "competitors");
+  assert.equal(g.listingQuery({ company: "Jrenov", city: "Lyon" }), "Jrenov Lyon");
+});
+
+test("service: unlocated listing → one company-name search, grid recentred on the listing, competitors stored per point", async () => {
+  const { createFakeSupabase } = await import("./helpers/fake-supabase.mjs");
+  const svc = loadTs("lib/local-geogrid/service.ts", {
+    "@/lib/supabase/server": { getSupabaseServerClient: () => null },
+    "@/lib/core/audit": { writeAudit: async () => {} },
+    "@/lib/agents/outputs": { getAgentByType: async () => ({ id: "a1", enabled: true, status: "Actif" }) },
+    "@/lib/integrations/local-competition": { localCompetitionTransport: () => ({ dataforseo: null }) },
+    "@/lib/local-competition/model": loadTs("lib/local-competition/model.ts"),
+    "./model": g,
+  });
+  const fake = createFakeSupabase({
+    clients: [{ id: "c1", name: "Jrenov", company_name: "Jrenov", activity: "Couvreur", geographic_area: "Lyon et périphérie", website: "https://www.jrenov.com/" }],
+    metric_snapshots: [
+      { client_id: "c1", provider: "local-competition", metric_key: "dataforseo-maps", period_end: "2026-11-18", fetched_at: "2026-11-18T09:00:00Z", data: { client: null, competitors: [{ lat: 45.75, lng: 4.82 }, { lat: 45.77, lng: 4.84 }] } },
+      { client_id: "c1", provider: "local-geogrid", metric_key: "k:couvreur", period_end: "2026-11-17", fetched_at: "2026-11-17T09:00:00Z", origin: "competitors", data: {} },
+    ],
+    audit_logs: [],
+  });
+  const searches = [];
+  const items = (list) => ({ status_code: 20000, tasks: [{ status_code: 20000, result: [{ items: list }] }] });
+  const transport = { dataforseo: async ({ keyword, coordinate }) => {
+    searches.push({ keyword, coordinate: coordinate ?? null });
+    if (!coordinate) return { status: 200, body: items([{ type: "maps_search", rank_group: 1, title: "JRENOV", domain: "jrenov.com", latitude: 45.766, longitude: 4.955 }]) };
+    return { status: 200, body: items([{ type: "maps_search", rank_group: 1, title: "Toiture A", place_id: "pa", latitude: 45.76, longitude: 4.9 }, { type: "maps_search", rank_group: 2, title: "Jrenov", domain: "jrenov.com" }, { type: "maps_paid_item", title: "Pub Toit", domain: "pubtoit.fr" }]) };
+  } };
+  const s = await svc.runLocalGeogridTick(now, { db: fake.client, transport });
+  assert.equal(s.located, 1); assert.equal(s.collected, 1);
+  assert.deepEqual(plain(searches[0]), { keyword: "Jrenov Lyon", coordinate: null }, "company + city, no grid point");
+  assert.equal(searches.length, 50);
+  const located = fake.tables.metric_snapshots.find((r) => r.provider === "local-geogrid-listing");
+  assert.deepEqual(plain(located.data.found), { name: "JRENOV", lat: 45.766, lng: 4.955 });
+  const grid = fake.tables.metric_snapshots.find((r) => r.provider === "local-geogrid" && r.data.version === 1);
+  assert.equal(grid.metric_key, "k:couvreur", "recentred grid re-measured without waiting a week");
+  assert.deepEqual(plain(grid.data.center), { lat: 45.766, lng: 4.955, origin: "listing" });
+  assert.equal(grid.data.found, 49); assert.deepEqual(plain(grid.data.rivals.map((r) => r.name)), ["Toiture A"]);
+  assert.deepEqual(plain(grid.data.podium[0]), [0]); assert.equal(grid.data.advertisers[0].domain, "pubtoit.fr");
+  searches.length = 0;
+  await svc.runLocalGeogridTick(new Date(now.getTime() + 900_000), { db: fake.client, transport });
+  assert.equal(searches.filter((x) => !x.coordinate).length, 0, "located once, not every tick");
+});
+
+test("competitor map UI: tokens only, linked from the Local tab, ads on Google search reuse the Concurrence tab", () => {
+  const ui = readFileSync("components/analytics/competitor-map.tsx", "utf8");
+  assert.doesNotMatch(ui, /#[0-9a-f]{3,6}\b|rgb\(/i);
+  assert.match(ui, /source=competition|clientHref/);
+  assert.match(readFileSync("components/analytics/local-dashboard.tsx", "utf8"), /<CompetitorMapSection grids=\{state\.grids\} located=\{state\.located\}/);
+});

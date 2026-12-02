@@ -4,6 +4,7 @@ import { EmptyState } from "@/components/ui/states";
 import type { LocalDashboard } from "@/lib/local-geogrid/dashboard";
 import { geogridTone, type GeogridSnapshot } from "@/lib/local-geogrid/model";
 import { sourceLabels } from "@/lib/local-competition/model";
+import { CompetitorMapSection } from "./competitor-map";
 
 const toneClass = { top: "bg-success text-accent-foreground", mid: "bg-warning text-accent-foreground", low: "bg-danger text-accent-foreground", none: "bg-border-strong text-surface", unknown: "bg-surface-sunken text-muted" } as const;
 const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Paris" }).format(new Date(iso));
@@ -61,6 +62,7 @@ export function LocalDashboardView({ state, clients, current }: { state: LocalDa
         <div id="carte-positions" className="scroll-mt-24"><EmptyState icon="analytics" compact title="Aucune carte de positions"
           description={state.dataforseo ? "La première carte arrive après le relevé de concurrence locale DataForSEO (une recherche par passage du planificateur)." : "Ajoutez DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD dans Vercel pour activer la carte de positions Google Maps."} /></div>
       )}
+      <CompetitorMapSection grids={state.grids} located={state.located} clientHref={`/analytics?source=competition&client=${current}#positions`} />
       <section id="concurrence-locale" className="scroll-mt-24">
         <h2 className="mb-3 text-lg font-semibold">Concurrence locale</h2>
         {state.competition.length ? (

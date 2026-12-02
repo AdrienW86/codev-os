@@ -95,6 +95,23 @@ export function readDataForSeoResults(body: unknown): LocalResult[] | null {
   return out;
 }
 
+/**
+ * Annonces Google Maps (annonces locales Google Ads) de la même réponse DataForSEO : éléments dont le type commence par
+ * « maps_paid » (forme lue à la première réponse réelle ; aucune annonce lisible = liste vide, jamais d'annonce inventée).
+ */
+export function readMapsPaid(body: unknown): { name: string; domain: string | null }[] {
+  const task = rec(Array.isArray(rec(body).tasks) ? (rec(body).tasks as unknown[])[0] : null);
+  if (rec(body).status_code !== 20000 || task.status_code !== 20000) return [];
+  const result = rec(Array.isArray(task.result) ? (task.result as unknown[])[0] : null);
+  const out: { name: string; domain: string | null }[] = [];
+  for (const item of Array.isArray(result.items) ? (result.items as unknown[]).map(rec) : []) {
+    if (typeof item.type !== "string" || !item.type.startsWith("maps_paid")) continue;
+    const name = typeof item.title === "string" ? clean(item.title, 80) : "";
+    if (name && !out.some((row) => row.name === name)) out.push({ name, domain: hostOf(item.domain ?? item.url) });
+  }
+  return out.slice(0, 5);
+}
+
 /** Codes d'état DataForSEO (nombres seulement, jamais le texte du fournisseur) pour le journal d'échec. */
 export function dataForSeoCodes(httpStatus: number | null, body: unknown): { http: number | null; api: number | null; task: number | null } {
   const task = rec(Array.isArray(rec(body).tasks) ? (rec(body).tasks as unknown[])[0] : null);

@@ -10,7 +10,7 @@ import { Icon, type IconName } from "@/components/ui/icon";
 type NavGroup = "Essentiel" | "Outils";
 type NavEntry = { href: string; label: string; icon: IconName; group: NavGroup; matches?: string[] };
 const navigation: NavEntry[] = [
-  { href: "/dashboard", label: "Accueil", icon: "home", group: "Essentiel", matches: ["/notifications"] },
+  { href: "/dashboard", label: "Accueil", icon: "home", group: "Essentiel", matches: ["/notifications", "/audit"] },
   { href: "/clients", label: "Clients", icon: "clients", group: "Essentiel", matches: ["/projects"] },
   { href: "/validation", label: "À valider", icon: "check", group: "Essentiel", matches: ["/work", "/tasks", "/recommendations", "/actions"] },
   { href: "/lancer", label: "Lancer une action", icon: "send", group: "Essentiel" },

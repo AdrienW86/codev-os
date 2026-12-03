@@ -28,7 +28,7 @@ export type JobInsert = {
   payload?: Json; scheduled_for?: string; idempotency_key: string; trigger?: JobTrigger; max_attempts?: number;
 };
 
-export type ReportKind = "weekly" | "monthly" | "google_ads";
+export type ReportKind = "weekly" | "monthly" | "google_ads" | "custom";
 export type ReportStatus = "draft" | "ready_for_review" | "approved" | "sent" | "archived";
 export type ReportRow = {
   id: string; client_id: string | null; kind: ReportKind; period_start: string; period_end: string; status: ReportStatus; version: number;

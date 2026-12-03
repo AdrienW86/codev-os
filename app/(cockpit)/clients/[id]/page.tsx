@@ -9,6 +9,8 @@ import { ClientAgentAssignments } from "@/components/agents/client-agent-assignm
 import { ClientAgenticActivity } from "@/components/clients/client-agentic-activity";
 import { ClientServicesPanel } from "@/components/clients/client-services-panel";
 import { ServicesAgentsSection } from "@/components/clients/services-agents-section";
+import { loadServiceLines } from "@/lib/agency/service-lines-service";
+import type { ServiceId } from "@/lib/services/catalog";
 import { GoogleAdsPanel } from "@/components/clients/google-ads-panel";
 import { CampaignDashboard } from "@/components/google-ads/campaign-dashboard";
 import { parseFilters } from "@/lib/integrations/google-ads/dashboard";
@@ -137,6 +139,13 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
   const pendingRecommendations = recommendations.filter((item) => item.status === "pending");
   const pendingActions = actions.filter((item) => item.status === "pending_approval");
   const toHandle = openTasks.length + pendingRecommendations.length + pendingActions.length;
+  const overviewServices = tab === "overview" ? buildClientServicesView({
+    services, agents,
+    assignedAgentIds: new Set([...assignments, ...projectAssignments].filter((item) => item.enabled).map((item) => item.agent_id)),
+  }) : null;
+  const serviceLines = overviewServices
+    ? await loadServiceLines(client.id, new Set(overviewServices.services.filter((service) => service.status !== "not-subscribed").map((service) => service.id as ServiceId))).catch(() => [])
+    : [];
   const href = (tabId: TabId) => tabId === "overview" ? `/clients/${client.id}` : `/clients/${client.id}?tab=${tabId}`;
 
   return (
@@ -156,14 +165,11 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
         { id: "information", label: "Informations", href: href("information") },
       ]} />
 
-      {tab === "overview" && (() => {
-        const servicesView = buildClientServicesView({
-          services, agents,
-          assignedAgentIds: new Set([...assignments, ...projectAssignments].filter((item) => item.enabled).map((item) => item.agent_id)),
-        });
+      {tab === "overview" && overviewServices && (() => {
+        const servicesView = overviewServices;
         return (
           <>
-            <ServicesAgentsSection clientId={client.id} services={servicesView.services} otherServices={servicesView.otherServices} />
+            <ServicesAgentsSection clientId={client.id} services={servicesView.services} otherServices={servicesView.otherServices} lines={serviceLines} />
             {toHandle > 0 && (
               <section aria-labelledby="client-work" className="mt-10">
                 <SectionHeader id="client-work" title="Travail à traiter" count={toHandle} action={<Link href="/work" className="text-sm text-accent hover:underline">Ouvrir Travail</Link>} />

@@ -68,3 +68,47 @@ export function planAutopilot(input: {
   }
   return candidates;
 }
+
+// Autonomie étendue (mode « extended », autorisation permanente de l'administrateur du 2026-12-03) : en plus des
+// négatifs, mise en pause des mots-clés coûteux qui ne convertissent pas. Garde-fous cumulatifs :
+// - la campagne a au moins MIN_CAMPAIGN_CONVERSIONS conversions sur 30 jours (mesure prouvée ; sinon « 0 conversion »
+//   peut venir d'un suivi cassé et rien n'est mis en pause) ;
+// - mot-clé sans conversion, au moins 10 clics, coût d'au moins trois fois le seuil de gaspillage ;
+// - jamais un mot-clé partageant un mot avec une recherche qui convertit ;
+// - au plus 2 pauses par campagne sur 7 jours glissants et jamais plus du quart des mots-clés actifs lus ;
+// - jamais un mot-clé déjà traité au journal (annulation humaine respectée). Budget et enchères : jamais.
+export const MIN_CAMPAIGN_CONVERSIONS = 3;
+export const MAX_PAUSES_PER_CAMPAIGN_WEEK = 2;
+export type PauseCandidate = { campaignId: string; adGroupId: string; criterionId: string; keyword: string; matchType: "EXACT" | "PHRASE" | "BROAD"; reason: "costly_no_conversion"; cost: number; clicks: number; detail: string };
+export type PauseJournalEntry = JournalEntry & { kind?: string; resourceName?: string | null };
+
+export function planKeywordPauses(input: { mode: AutopilotMode; rows: CampaignRow[]; signals: AdsExpertSignals | null; business: AdsBusinessContext | null; journal: PauseJournalEntry[]; now: Date }): PauseCandidate[] {
+  if (input.mode !== "extended" || !input.signals?.keywords?.length) return [];
+  const proven = new Map(input.rows.filter((row) => row.type === "SEARCH" && !row.localServices && row.status === "ENABLED" && (row.metrics.conversions ?? 0) >= MIN_CAMPAIGN_CONVERSIONS).map((row) => [row.id, row]));
+  if (!proven.size) return [];
+  const threshold = wasteThreshold([...proven.values()], input.business);
+  const convertingWords = new Set((input.signals.searchTerms ?? []).filter((term) => term.conversions > 0).flatMap((term) => words(term.term)));
+  const weekAgo = input.now.getTime() - 7 * 86_400_000;
+  const pausedKey = (campaignId: string, adGroupId: string, criterionId: string) => `${campaignId}|${adGroupId}~${criterionId}`;
+  const known = new Set(input.journal.filter((entry) => entry.kind === "keyword_pause").map((entry) => `${entry.campaignId}|${(entry.resourceName ?? "").split("/").pop() ?? ""}`));
+  const used = new Map<string, number>();
+  for (const entry of input.journal) if (entry.kind === "keyword_pause" && ["applied", "pending", "uncertain"].includes(entry.status) && Date.parse(entry.createdAt) >= weekAgo) used.set(entry.campaignId, (used.get(entry.campaignId) ?? 0) + 1);
+  const active = new Map<string, number>();
+  for (const keyword of input.signals.keywords) if (proven.has(keyword.campaignId) && keyword.clicks > 0) active.set(keyword.campaignId, (active.get(keyword.campaignId) ?? 0) + 1);
+  const out: PauseCandidate[] = [];
+  const keywords = [...input.signals.keywords].filter((k) => proven.has(k.campaignId) && k.conversions === 0 && k.clicks >= 10 && k.cost >= 3 * threshold).sort((a, b) => b.cost - a.cost);
+  for (const k of keywords) {
+    if (!/^\d{1,20}$/.test(k.adGroupId) || !/^\d{1,20}$/.test(k.criterionId)) continue;
+    const text = k.text.trim();
+    if (!text || text.length > 80) continue;
+    if (known.has(pausedKey(k.campaignId, k.adGroupId, k.criterionId))) continue;
+    if (words(text).some((word) => convertingWords.has(word))) continue;
+    const count = used.get(k.campaignId) ?? 0;
+    if (count >= MAX_PAUSES_PER_CAMPAIGN_WEEK || count + 1 > Math.floor((active.get(k.campaignId) ?? 0) / 4)) continue;
+    used.set(k.campaignId, count + 1);
+    const matchType = k.matchType === "EXACT" || k.matchType === "PHRASE" ? k.matchType : "BROAD";
+    out.push({ campaignId: k.campaignId, adGroupId: k.adGroupId, criterionId: k.criterionId, keyword: text, matchType, reason: "costly_no_conversion", cost: k.cost, clicks: k.clicks,
+      detail: `${k.clicks} clics et ${k.cost.toFixed(2).replace(".", ",")} € sans conversion sur 30 jours (seuil : ${(3 * threshold).toFixed(2).replace(".", ",")} €), alors que la campagne convertit` });
+  }
+  return out;
+}

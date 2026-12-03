@@ -104,9 +104,12 @@ test("buildWorkItems maps every source to a business section and an existing rou
 test("V2 navigation lists the daily-use entries and keeps legacy routes reachable", () => {
   const navigation = read("components/layout/navigation.tsx");
   const hrefs = [...navigation.matchAll(/href: "([^"]+)", label: "([^"]+)"/g)].map((match) => [match[1], match[2]]);
-  // 18 entrées, regroupées par usage (Pilotage, Clients, Contenus, Performance, Système).
-  assert.deepEqual(hrefs, [["/dashboard", "Accueil"], ["/agenda", "Agenda"], ["/validation", "À valider"], ["/lancer", "Lancer une action"], ["/work", "Travail"], ["/clients", "Clients"], ["/leads", "Demandes de devis"], ["/acquisition", "Acquisition"], ["/finance", "Prestations & Finance"], ["/publications", "Publications"], ["/studio", "Studio vidéo"], ["/emailing", "Newsletters"], ["/avis", "Avis Google"], ["/analytics", "Données et performances"], ["/performance", "Audits de sites"], ["/advertising", "Campagnes publicitaires"], ["/reports", "Rapports"], ["/agents", "Agents"], ["/settings", "Paramètres"]]);
-  assert.deepEqual([...navigation.matchAll(/group: "([^"]+)"/g)].map((m) => m[1]).filter((g, i, all) => all.indexOf(g) === i), ["Pilotage", "Clients", "Contenus", "Performance", "Système"]);
+  // V4 : 6 entrées essentielles (fiche client au centre), le reste replié sous « Tous les outils ».
+  assert.deepEqual(hrefs.slice(0, 6), [["/dashboard", "Accueil"], ["/clients", "Clients"], ["/validation", "À valider"], ["/lancer", "Lancer une action"], ["/reports", "Rapports"], ["/settings", "Paramètres"]]);
+  for (const route of ["/publications", "/agenda", "/leads", "/acquisition", "/advertising", "/avis", "/analytics", "/performance", "/studio", "/finance", "/agents", "/work"])
+    assert.ok(hrefs.some(([href]) => href === route), `${route} reste accessible`);
+  assert.deepEqual([...navigation.matchAll(/group: "([^"]+)"/g)].map((m) => m[1]).filter((g, i, all) => all.indexOf(g) === i), ["Essentiel", "Outils"]);
+  assert.match(navigation, /data-nav-tools/);
   // Téléphone : barre d'onglets fixe (Accueil, Clients, Calendrier, Lancer, Menu) au-dessus de laquelle restent le
   // Directeur IA et les messages ; le contenu garde une marge basse pour ne jamais passer dessous.
   assert.match(navigation, /export function MobileTabBar/);

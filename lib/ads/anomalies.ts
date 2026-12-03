@@ -2,19 +2,25 @@
 // peut être incomplet. Comparaison période courante / période précédente de même durée.
 import type { CampaignMetrics } from "@/lib/providers/google-ads";
 
-export const ADS_ANOMALY_RULES = ["spend_without_conversions", "cpa_spike", "cost_spike", "clicks_drop", "cpc_spike"] as const;
+export const ADS_ANOMALY_RULES = ["spend_without_conversions", "cpa_spike", "cost_spike", "clicks_drop", "cpc_spike", "cpc_above_cap"] as const;
 export type AdsAnomalyRule = (typeof ADS_ANOMALY_RULES)[number];
-export const adsAnomalyLabels: Record<AdsAnomalyRule, string> = { spend_without_conversions: "dépenses sans conversion", cpa_spike: "coût par conversion en hausse", cost_spike: "dépenses en forte hausse", clicks_drop: "clics en chute", cpc_spike: "peu de clics pour le budget (CPC en forte hausse)" };
+export const adsAnomalyLabels: Record<AdsAnomalyRule, string> = { spend_without_conversions: "dépenses sans conversion", cpa_spike: "coût par conversion en hausse", cost_spike: "dépenses en forte hausse", clicks_drop: "clics en chute", cpc_spike: "peu de clics pour le budget (CPC en forte hausse)", cpc_above_cap: "coût par clic au-dessus du plafond du client" };
 export type AdsAnomaly = { campaignId: string; campaign: string; rule: AdsAnomalyRule; severity: "medium" | "high"; detail: string };
 
 const cpa = (metrics: Pick<CampaignMetrics, "cost" | "conversions">) => (metrics.conversions > 0 ? metrics.cost / metrics.conversions : null);
 const euros = (value: number) => `${value.toFixed(2).replace(".", ",")} €`;
 
-export function detectAdsAnomalies(current: CampaignMetrics[], previous: CampaignMetrics[]): AdsAnomaly[] {
+/** options.maxCpc : plafond de coût par clic fixé pour le client (ex. 4 € pour Jrenov) ; au-delà, alerte indépendante des autres règles. */
+export function detectAdsAnomalies(current: CampaignMetrics[], previous: CampaignMetrics[], options: { maxCpc?: number | null } = {}): AdsAnomaly[] {
   const before = new Map(previous.map((item) => [item.id, item]));
   const anomalies: AdsAnomaly[] = [];
   for (const campaign of current.filter((item) => item.status === "ENABLED")) {
     const prior = before.get(campaign.id);
+    const cap = options.maxCpc && options.maxCpc > 0 ? options.maxCpc : null;
+    if (cap && campaign.clicks >= 5 && campaign.cost / campaign.clicks > cap * 1.1) {
+      const cpc = campaign.cost / campaign.clicks;
+      anomalies.push({ campaignId: campaign.id, campaign: campaign.name, rule: "cpc_above_cap", severity: cpc >= cap * 1.5 ? "high" : "medium", detail: `Coût par clic moyen de ${euros(cpc)} sur 7 jours, au-dessus du plafond du client (${euros(cap)}) : vérifier la stratégie d'enchères et sa limite de CPC.` });
+    }
     if (campaign.cost >= 50 && campaign.conversions === 0) {
       anomalies.push({ campaignId: campaign.id, campaign: campaign.name, rule: "spend_without_conversions", severity: campaign.cost >= 200 ? "high" : "medium", detail: `${euros(campaign.cost)} dépensés sans conversion sur la période.` });
       continue;

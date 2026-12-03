@@ -5,77 +5,70 @@ import { usePathname } from "next/navigation";
 import { Fragment, useRef } from "react";
 import { Icon, type IconName } from "@/components/ui/icon";
 
-// Navigation V3 : mêmes entrées qu'avant, regroupées par usage (moins de charge visuelle, aucune page retirée).
-// Les routes /projects, /tasks, /recommendations et /actions restent accessibles via les liens internes.
-type NavGroup = "Pilotage" | "Clients" | "Contenus" | "Performance" | "Système";
-const navigation: { href: string; label: string; icon: IconName; group: NavGroup; matches?: string[] }[] = [
-  { href: "/dashboard", label: "Accueil", icon: "home", group: "Pilotage" },
-  { href: "/agenda", label: "Agenda", icon: "calendar", group: "Pilotage" },
-  { href: "/validation", label: "À valider", icon: "check", group: "Pilotage" },
-  { href: "/lancer", label: "Lancer une action", icon: "send", group: "Pilotage" },
-  { href: "/work", label: "Travail", icon: "work", group: "Pilotage", matches: ["/tasks", "/recommendations", "/actions"] },
-  { href: "/clients", label: "Clients", icon: "clients", group: "Clients", matches: ["/projects"] },
-  { href: "/leads", label: "Demandes de devis", icon: "send", group: "Clients" },
-  { href: "/acquisition", label: "Acquisition", icon: "clients", group: "Clients" },
-  { href: "/finance", label: "Prestations & Finance", icon: "reports", group: "Clients" },
-  { href: "/publications", label: "Publications", icon: "publications", group: "Contenus" },
-  { href: "/studio", label: "Studio vidéo", icon: "monitor", group: "Contenus" },
-  { href: "/emailing", label: "Newsletters", icon: "publications", group: "Contenus" },
-  { href: "/avis", label: "Avis Google", icon: "check", group: "Contenus" },
-  { href: "/analytics", label: "Données et performances", icon: "analytics", group: "Performance" },
-  { href: "/performance", label: "Audits de sites", icon: "monitor", group: "Performance" },
-  { href: "/advertising", label: "Campagnes publicitaires", icon: "ads", group: "Performance" },
-  { href: "/reports", label: "Rapports", icon: "reports", group: "Performance" },
-  { href: "/agents", label: "Agents", icon: "agents", group: "Système" },
-  { href: "/settings", label: "Paramètres", icon: "settings", group: "Système" },
+// Navigation V4 : six entrées essentielles, la fiche client au centre (chaque client regroupe ses services, rapports
+// et réglages). Les autres outils restent à un clic, repliés sous « Tous les outils » ; aucune page retirée.
+type NavGroup = "Essentiel" | "Outils";
+type NavEntry = { href: string; label: string; icon: IconName; group: NavGroup; matches?: string[] };
+const navigation: NavEntry[] = [
+  { href: "/dashboard", label: "Accueil", icon: "home", group: "Essentiel", matches: ["/notifications"] },
+  { href: "/clients", label: "Clients", icon: "clients", group: "Essentiel", matches: ["/projects"] },
+  { href: "/validation", label: "À valider", icon: "check", group: "Essentiel", matches: ["/work", "/tasks", "/recommendations", "/actions"] },
+  { href: "/lancer", label: "Lancer une action", icon: "send", group: "Essentiel" },
+  { href: "/reports", label: "Rapports", icon: "reports", group: "Essentiel" },
+  { href: "/settings", label: "Paramètres", icon: "settings", group: "Essentiel", matches: ["/agents"] },
+  { href: "/publications", label: "Publications", icon: "publications", group: "Outils" },
+  { href: "/agenda", label: "Agenda", icon: "calendar", group: "Outils" },
+  { href: "/leads", label: "Demandes de devis", icon: "send", group: "Outils" },
+  { href: "/acquisition", label: "Prospection", icon: "clients", group: "Outils" },
+  { href: "/advertising", label: "Campagnes publicitaires", icon: "ads", group: "Outils" },
+  { href: "/avis", label: "Avis Google", icon: "check", group: "Outils" },
+  { href: "/analytics", label: "Données et performances", icon: "analytics", group: "Outils" },
+  { href: "/performance", label: "Audits de sites", icon: "monitor", group: "Outils" },
+  { href: "/studio", label: "Studio vidéo", icon: "monitor", group: "Outils" },
+  { href: "/finance", label: "Prestations & Finance", icon: "reports", group: "Outils" },
+  { href: "/agents", label: "Agents", icon: "agents", group: "Outils" },
+  { href: "/work", label: "Travail", icon: "work", group: "Outils" },
 ];
 
 const within = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
+const linkClass = (active: boolean) => `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${active ? "bg-accent/12 font-medium text-foreground ring-1 ring-accent/25 ring-inset" : "text-muted hover:bg-surface-raised hover:text-foreground"}`;
+const subClass = (active: boolean) => `ml-9 block rounded-lg px-3 py-1.5 text-xs transition-colors ${active ? "font-medium text-foreground" : "text-muted hover:bg-surface-raised hover:text-foreground"}`;
 
 function NavigationLinks({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
+  const isActive = ({ href, matches = [] }: NavEntry) => within(pathname, href) || matches.some((path) => within(pathname, path));
+  // Un outil n'est jamais signalé deux fois : /agents et /work allument l'entrée essentielle, pas l'outil.
+  const essentials = navigation.filter((entry) => entry.group === "Essentiel");
+  const tools = navigation.filter((entry) => entry.group === "Outils");
+  const toolOpen = tools.some((entry) => within(pathname, entry.href));
+  const entry = (item: NavEntry) => {
+    const active = item.group === "Outils" ? within(pathname, item.href) : isActive(item);
+    return (
+      <Fragment key={item.href}>
+        <Link href={item.href} onClick={onNavigate} aria-current={pathname === item.href ? "page" : active ? "location" : undefined} className={linkClass(active)}>
+          <Icon name={item.icon} width={18} height={18} className={active ? "text-accent-hover" : undefined} />
+          {item.label}
+        </Link>
+        {/* Raccourcis sous Publications : calendrier et supervision (validations, erreurs, comptes, photos, agent). */}
+        {item.href === "/publications" && (
+          <>
+            <Link href="/publications/published" onClick={onNavigate} aria-current={within(pathname, "/publications/published") ? "page" : undefined} data-published-shortcut="sidebar" className={subClass(within(pathname, "/publications/published"))}>Calendrier</Link>
+            <Link href="/publications/supervision" onClick={onNavigate} aria-current={within(pathname, "/publications/supervision") ? "page" : undefined} data-supervision-shortcut="sidebar" className={subClass(within(pathname, "/publications/supervision"))}>Supervision</Link>
+          </>
+        )}
+      </Fragment>
+    );
+  };
   return (
     <nav aria-label="Navigation principale" className="space-y-1">
-      {navigation.map(({ href, label, icon, group, matches = [] }, index) => {
-        const active = within(pathname, href) || matches.some((path) => within(pathname, path));
-        return (
-          <Fragment key={href}>
-          {index > 0 && navigation[index - 1].group !== group && <p className="px-3 pt-4 pb-1 text-[11px] font-semibold tracking-[0.14em] text-muted/80 uppercase" data-nav-group>{group}</p>}
-          <Link
-            href={href}
-            onClick={onNavigate}
-            aria-current={pathname === href ? "page" : active ? "location" : undefined}
-            className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${active ? "bg-accent/12 font-medium text-foreground ring-1 ring-accent/25 ring-inset" : "text-muted hover:bg-surface-raised hover:text-foreground"}`}
-          >
-            <Icon name={icon} width={18} height={18} className={active ? "text-accent-hover" : undefined} />
-            {label}
-          </Link>
-          {/* Raccourci sous Publications : supervision (validations, erreurs, comptes, photos, agent), pensée pour le téléphone. */}
-          {href === "/publications" && (
-            <Link
-              href="/publications/published"
-              onClick={onNavigate}
-              aria-current={within(pathname, "/publications/published") ? "page" : undefined}
-              data-published-shortcut="sidebar"
-              className={`ml-9 block rounded-lg px-3 py-1.5 text-xs transition-colors ${within(pathname, "/publications/published") ? "font-medium text-foreground" : "text-muted hover:bg-surface-raised hover:text-foreground"}`}
-            >
-              Calendrier
-            </Link>
-          )}
-          {href === "/publications" && (
-            <Link
-              href="/publications/supervision"
-              onClick={onNavigate}
-              aria-current={within(pathname, "/publications/supervision") ? "page" : undefined}
-              data-supervision-shortcut="sidebar"
-              className={`ml-9 block rounded-lg px-3 py-1.5 text-xs transition-colors ${within(pathname, "/publications/supervision") ? "font-medium text-foreground" : "text-muted hover:bg-surface-raised hover:text-foreground"}`}
-            >
-              Supervision
-            </Link>
-          )}
-          </Fragment>
-        );
-      })}
+      {essentials.map(entry)}
+      <details className="group pt-4" open={toolOpen || undefined} data-nav-tools>
+        <summary className="flex cursor-pointer list-none items-center justify-between rounded-lg px-3 py-2 text-[11px] font-semibold tracking-[0.14em] text-muted/80 uppercase hover:text-foreground" data-nav-group>
+          Tous les outils
+          <span aria-hidden className="transition-transform group-open:rotate-90">›</span>
+        </summary>
+        <div className="mt-1 space-y-1">{tools.map(entry)}</div>
+      </details>
     </nav>
   );
 }

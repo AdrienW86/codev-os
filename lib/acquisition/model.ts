@@ -20,6 +20,14 @@ export type AcquisitionWorkspace = {
   discovery_enabled: boolean; sending_enabled: boolean; emergency_stop: boolean;
   daily_send_limit: number; timezone: string;
   send_paused_reason?: string | null; send_paused_at?: string | null;
+  /** Cycle mensuel automatique (migration 20261240000000). */
+  autopilot_enabled?: boolean; autopilot_follow_up?: boolean;
+};
+/** Lot d'envoi d'une période de 30 jours (migration 20261240000000). */
+export type AcquisitionSendBatch = {
+  id: string; workspace_id: string; period_start: string; period_end: string;
+  status: "pending_review" | "approved" | "cancelled"; auto_approve_at: string;
+  approved_at: string | null; approved_by: string | null; follow_up: boolean; planned_count: number; created_at: string;
 };
 export type AcquisitionProspect = {
   id: string; workspace_id: string; company_name: string; website: string | null;
@@ -46,6 +54,7 @@ export type AcquisitionMessage = {
   scheduled_for?: string | null; sent_at?: string | null; approved_at?: string | null; last_error?: string | null; cancelled_reason?: string | null;
   step?: number; parent_message_id?: string | null; replied_at?: string | null; reply_kind?: string | null; reply_excerpt?: string | null; draft_source?: string;
   facts?: { label: string; statement: string; sourceUrl: string }[];
+  batch_id?: string | null;
 };
 export type AcquisitionSender = {
   id: string; workspace_id: string; address: string; provider: string;

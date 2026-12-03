@@ -5,6 +5,10 @@ import 'server-only';
 // « Valider l'image » attache l'image aux brouillons et les passe « À valider » ; « Valider et approuver » approuve
 // aussi la publication ; « Refuser » laisse l'agent proposer une autre image (3 propositions au plus).
 // Sans la migration 20261214000000 ou sans clé OpenAI, l'agent reste inactif : comportement d'avant.
+// Depuis le 2026-12-03 (choix de l'administrateur : pas de clé API de plus), l'image est demandée à ChatGPT par défaut :
+// Claude rédige le brief, la demande part dans publication_image_requests (lib/publications/photo-agent/requests.ts) et
+// l'image livrée dans le Drive est importée en attente de validation (request-service.ts). PHOTO_IMAGE_SOURCE=openai
+// revient à la génération par l'API OpenAI.
 import {createHash,randomUUID} from 'node:crypto';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {getSupabaseServerClient} from '@/lib/supabase/server';
@@ -12,7 +16,7 @@ import {requireAdmin} from '@/lib/require-admin';
 import {writeAudit} from '@/lib/core/audit';
 import {clientAiBudget,structuredResponse,withAiScope} from '@/lib/ai/metered';
 import {withCharter} from '@/lib/harness/charter';
-import {imageGenerationConfigured,openaiImageGenerator,type ImageGenerator} from '@/lib/integrations/publications-openai-images';
+import {imageGenerationConfigured,openaiImageGenerator,photoImageSource,type ImageGenerator} from '@/lib/integrations/publications-openai-images';
 import {IMAGE_BUCKET} from '../editor';
 import {adaptImage} from '../media/transform';
 import {parisToday} from '../calendar';
@@ -20,6 +24,7 @@ import {publicationPlatforms,type PublicationPlatform} from '../types';
 import {clientVisualBrief} from '@/lib/visual-agent/service';
 import {briefForPrompt,imageStyleSuffix,type VisualBrief} from '@/lib/visual-brief/model';
 import {visionPreview} from '../media/transform';
+import {IMAGE_REQUEST_CONSTRAINTS,IMAGE_REQUEST_FORMAT,isDriveId,requestBrief,requestFileName,requestPriority,requestsAsProposals} from './requests';
 import {
  IMAGE_ATTEMPTS,IMAGE_COST_EUR,IMAGE_QA_INSTRUCTIONS,IMAGE_QA_SCHEMA,MAX_IMAGES_PER_TICK,PHOTO_PROMPT_INSTRUCTIONS,PHOTO_PROMPT_SCHEMA,isUuid,photoCandidates,readImageQa,readPhotoPrompt,type ImageQa,
  type PhotoCandidatePublication,type PhotoCandidateRun,type ProposalRow,
@@ -32,11 +37,12 @@ const log=(step:string,code?:string)=>console.error('[photo-agent]',{step,...(co
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 const isPlatform=(value:unknown):value is PublicationPlatform=>(publicationPlatforms as readonly unknown[]).includes(value);
 
-export type PhotoAgentSummary={disabled?:'credential'|'migration';candidates:number;generated:number;skipped:number;failed:number;budget:number};
+export type PhotoAgentSummary={disabled?:'credential'|'migration';candidates:number;generated:number;requested:number;skipped:number;failed:number;budget:number};
+const REQUESTS='publication_image_requests';
 
 type PubRow={id:string;client_id:string;project_id:string|null;status:string;archived_at:string|null;target_date:string|null;editorial_week:string|null;slot:number|null;current_revision_id:string|null;subject:string|null};
 type VariantRow={revision_id:string;platform:string;text_content:string;metadata:unknown};
-async function publicationsWithTexts(ids:readonly string[]){
+export async function publicationsWithTexts(ids:readonly string[]){
  const pubs=await db().from('publications').select('id,client_id,project_id,status,archived_at,target_date,editorial_week,slot,current_revision_id,subject').in('id',[...ids]);
  if(pubs.error||!pubs.data)throw Error('publications read');
  const rows=pubs.data as PubRow[];
@@ -47,9 +53,9 @@ async function publicationsWithTexts(ids:readonly string[]){
 }
 
 /** Passage du planificateur : au plus MAX_IMAGES_PER_TICK images proposées, jamais attachées. */
-export async function runPhotoAgentTick(now=new Date(),generate:ImageGenerator=openaiImageGenerator):Promise<PhotoAgentSummary>{
- const summary:PhotoAgentSummary={candidates:0,generated:0,skipped:0,failed:0,budget:0};
- if(generate===openaiImageGenerator&&!imageGenerationConfigured())return {...summary,disabled:'credential'};
+export async function runPhotoAgentTick(now=new Date(),generate:ImageGenerator=openaiImageGenerator,source=photoImageSource()):Promise<PhotoAgentSummary>{
+ const summary:PhotoAgentSummary={candidates:0,generated:0,requested:0,skipped:0,failed:0,budget:0};
+ if(source==='openai'&&generate===openaiImageGenerator&&!imageGenerationConfigured())return {...summary,disabled:'credential'};
  const since=new Date(now.getTime()-45*86400000).toISOString();
  const runs=await db().from('publication_agent_v2_runs').select('id,client_id,status,media_status,media_attempts,created_at,publication_ids')
   .eq('status','completed').in('media_status',['none','needs_media']).gte('created_at',since).order('created_at',{ascending:true}).limit(100);
@@ -58,19 +64,24 @@ export async function runPhotoAgentTick(now=new Date(),generate:ImageGenerator=o
  if(!runRows.length)return summary;
  const proposals=await db().from(TABLE).select('run_id,status').in('run_id',runRows.map(run=>run.id));
  if(proposals.error){if(missingTable(proposals.error))return {...summary,disabled:'migration'};throw Error('proposals read');}
+ // Demandes à ChatGPT déjà faites pour ces préparations (ouvertes : on attend ; échouées : comptent comme un refus).
+ const requests=source==='chatgpt'?await db().from(REQUESTS).select('run_id,status').in('run_id',runRows.map(run=>run.id)):{data:[],error:null};
+ if(requests.error){if(missingTable(requests.error))return {...summary,disabled:'migration'};throw Error('requests read');}
  const pubIds=[...new Set(runRows.flatMap(run=>Array.isArray(run.publication_ids)?run.publication_ids.filter(isUuid):[]))];
  const pubs=pubIds.length?await db().from('publications').select('id,status,archived_at,target_date').in('id',pubIds):{data:[],error:null};
  if(pubs.error)throw Error('publications read');
- const candidates=photoCandidates(runRows,(pubs.data??[]) as PhotoCandidatePublication[],(proposals.data??[]) as ProposalRow[],now,parisToday(now));
+ const known=[...(proposals.data??[]) as ProposalRow[],...requestsAsProposals((requests.data??[]) as {run_id:string|null;status:string}[])];
+ const candidates=photoCandidates(runRows,(pubs.data??[]) as PhotoCandidatePublication[],known,now,parisToday(now));
  summary.candidates=candidates.length;
  for(const candidate of candidates.slice(0,MAX_IMAGES_PER_TICK)){
-  const outcome=await proposeImage(candidate,generate).catch(()=>'failed' as const);
+  const outcome=await proposeImage(candidate,source==='chatgpt'?null:generate,now).catch(()=>'failed' as const);
   summary[outcome]++;
  }
  return summary;
 }
 
-async function proposeImage(candidate:{runId:string;clientId:string;publicationIds:string[]},generate:ImageGenerator):Promise<'generated'|'skipped'|'failed'|'budget'>{
+/** generate=null : l'image est demandée à ChatGPT (brief de Claude déposé dans la file), sinon générée par l'API. */
+async function proposeImage(candidate:{runId:string;clientId:string;publicationIds:string[]},generate:ImageGenerator|null,now=new Date()):Promise<'generated'|'requested'|'skipped'|'failed'|'budget'>{
  const budget=await clientAiBudget(candidate.clientId).catch(()=>undefined);
  if(budget===undefined)return 'failed';
  if(budget&&(!budget.allowed||budget.remaining<IMAGE_COST_EUR+0.05))return 'budget';
@@ -88,12 +99,18 @@ async function proposeImage(candidate:{runId:string;clientId:string;publicationI
   return 'skipped' as const;
  };
  let refused:string|null=null,image:{bytes:Uint8Array;model:string}|null=null,prompt:{ok:true;prompt:string;reason:string}|null=null,qa:ImageQa|null=null,spent=0;
+ if(!generate){
+  // Image précédente de ChatGPT refusée (auto-contrôle ou livraison invalide) : le nouveau brief corrige ces défauts.
+  const last=await db().from(REQUESTS).select('error_message').eq('run_id',candidate.runId).eq('status','failed').order('updated_at',{ascending:false}).limit(1);
+  refused=((last.data??[]) as {error_message:string|null}[])[0]?.error_message??null;
+ }
  for(let attempt=0;attempt<IMAGE_ATTEMPTS;attempt++){
   if(attempt>0&&budget&&budget.remaining<spent+IMAGE_COST_EUR+0.05)break;
   const response=await withAiScope({agent:'publication-photo',clientId:candidate.clientId},()=>structuredResponse(withCharter('publication-photo',PHOTO_PROMPT_INSTRUCTIONS),
    JSON.stringify({activity_untrusted:activity,subject_untrusted:rows[0]?.subject??null,texts_untrusted:texts,...(brief?{brief_untrusted:briefForPrompt(brief)}:{}),...(refused?{previous_image_refused:refused}:{})}),PHOTO_PROMPT_SCHEMA,{maxOutputTokens:900,timeoutMs:60000}));
   const read=readPhotoPrompt(response.value);
   if(!read.ok){if(image)break;return skip(read.reason);}
+  if(!generate)return requestFromChatGPT(candidate,rows,`${read.prompt}${brief?imageStyleSuffix(brief):''}`,read.reason,brief?brief.trade.key:null,now);
   const generated=await generate(`${read.prompt}${brief?imageStyleSuffix(brief):''}`);
   spent+=IMAGE_COST_EUR;await recordImageCost(candidate.clientId,generated.model);
   image=generated;prompt=read;
@@ -115,13 +132,33 @@ async function proposeImage(candidate:{runId:string;clientId:string;publicationI
  return 'generated';
 }
 
+/** Dépose la demande d'image pour ChatGPT : brief de Claude, contraintes, format, dossier Drive du client, priorité. */
+async function requestFromChatGPT(candidate:{runId:string;clientId:string;publicationIds:string[]},rows:PubRow[],prompt:string,reason:string,trade:string|null,now:Date):Promise<'requested'|'skipped'|'failed'>{
+ const folder=await db().from('publication_agent_projects').select('drive_folder_id').eq('client_id',candidate.clientId).eq('enabled',true).limit(1);
+ if(folder.error){log('request','folder_read');return 'failed';}
+ const folderId=(folder.data as {drive_folder_id?:string}[]|null)?.[0]?.drive_folder_id;
+ const id=randomUUID();
+ if(!isDriveId(folderId)){
+  // Sans dossier Drive, ChatGPT ne peut rien livrer : préparation écartée (comme une description impossible).
+  const r=await db().from(TABLE).insert({id,client_id:candidate.clientId,run_id:candidate.runId,publication_ids:candidate.publicationIds,status:'skipped',prompt:'Aucun dossier Drive Publications actif pour ce client : image non demandée.',storage_path:null,model:'none'});
+  if(r.error)log('skip','not_recorded');
+  return 'skipped';
+ }
+ const inserted=await db().from(REQUESTS).insert({id,client_id:candidate.clientId,run_id:candidate.runId,publication_ids:candidate.publicationIds,
+  brief:requestBrief(prompt,''),purpose:reason.slice(0,300),constraints:IMAGE_REQUEST_CONSTRAINTS,format:IMAGE_REQUEST_FORMAT,drive_folder_id:folderId,file_name:requestFileName(id),
+  priority:requestPriority(rows.map(row=>row.target_date),parisToday(now)),status:'pending'});
+ if(inserted.error){log('request',inserted.error.code);return 'failed';}
+ await writeAudit({kind:'system',worker:'photo-agent'},{action:'publication_image.requested',resource_type:'publication_agent_v2_run',resource_id:candidate.runId,metadata:{client_id:candidate.clientId,request_id:id,brief:trade}}).catch(()=>undefined);
+ return 'requested';
+}
+
 /** Coût de chaque image générée compté dans le budget IA du client (journal ai_usage, absent = non mesuré). */
 async function recordImageCost(clientId:string,model:string){
  const usage=await db().from('ai_usage').insert({agent:'publication-photo',client_id:clientId,input_tokens:0,output_tokens:0,estimated_cost_eur:IMAGE_COST_EUR,model});
  if(usage.error&&!missingTable(usage.error))log('usage','not_recorded');
 }
 /** Auto-contrôle (vision) de l'image générée. null : contrôle impossible, l'image reste soumise à l'administrateur. */
-async function reviewImage(bytes:Uint8Array,brief:VisualBrief|null,texts:{platform:string;text:string}[]):Promise<ImageQa|null>{
+export async function reviewImage(bytes:Uint8Array,brief:VisualBrief|null,texts:{platform:string;text:string}[]):Promise<ImageQa|null>{
  try{
   const preview=await visionPreview(bytes);
   const response=await structuredResponse(withCharter('publication-photo',IMAGE_QA_INSTRUCTIONS),[{role:'user',content:[

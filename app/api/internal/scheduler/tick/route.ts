@@ -26,6 +26,7 @@ import { runHarnessControl } from "@/lib/harness/control-service";
 import { runAutoDecisions } from "@/lib/review/auto-decisions";
 import { runLighthouseTick } from "@/lib/performance/weekly";
 import { runPhotoAgentTick } from "@/lib/publications/photo-agent/service";
+import { runImageRequestsTick } from "@/lib/publications/photo-agent/request-service";
 import { collectPublicationStats } from "@/lib/publications/stats/service";
 import { runSiteHealthTick } from "@/lib/site-health/service";
 import { runLocalSeoTick } from "@/lib/local-seo/service";
@@ -44,7 +45,7 @@ export const maxDuration = 300;
 const MARGIN_MS = 15_000;
 const minimumMs: Record<SchedulerStepName, number> = {
   whatsapp_exports: 0, automations: 0, publication_auto_approval: 10_000, publication_delivery_prepare: 20_000, publication_delivery_send: 60_000, daily_audit: 20_000, push: 10_000, harness_control: 30_000, auto_decisions: 15_000, monthly_client_reports: 30_000, leads: 20_000, acquisition_send: 20_000, acquisition_writer: 55_000,
-  search_console: 60_000, google_analytics: 60_000, local_seo: 50_000, local_competition: 40_000, local_geogrid: 60_000, google_reviews: 60_000, competitor_watch: 70_000, lighthouse: 70_000, site_health: 110_000, whatsapp: 75_000, visual_agent: 60_000, media_intelligence: 60_000, publication_preparation: 120_000, publication_photo: 130_000, publication_stats: 45_000, blog_agent: 60_000, acquisition_discovery: 40_000, video_agent: 90_000,
+  search_console: 60_000, google_analytics: 60_000, local_seo: 50_000, local_competition: 40_000, local_geogrid: 60_000, google_reviews: 60_000, competitor_watch: 70_000, lighthouse: 70_000, site_health: 110_000, whatsapp: 75_000, visual_agent: 60_000, media_intelligence: 60_000, publication_preparation: 120_000, publication_photo: 130_000, image_requests: 60_000, publication_stats: 45_000, blog_agent: 60_000, acquisition_discovery: 40_000, video_agent: 90_000,
 };
 const AUTOMATIONS_BUDGET_MS = 120_000;
 const isDisabled = (value: unknown) => typeof value === "object" && value !== null && Boolean((value as { disabled?: unknown }).disabled);
@@ -138,6 +139,8 @@ async function handle(request: Request) {
   // Agent Photo : préparations restées sans photo réelle → au plus 2 images d'illustration générées, chacune soumise à la
   // validation de l'administrateur (Publications → Images à valider). Jamais attachée ni publiée sans son accord.
   const publicationPhoto = await step("publication_photo", () => runPhotoAgentTick(new Date()), "Agent Photo différé.");
+  // Images demandées à ChatGPT : celles livrées dans le Drive du client sont contrôlées puis rangées en attente de validation.
+  const imageRequests = await step("image_requests", () => runImageRequestsTick(new Date()), "Import des images ChatGPT différé.");
   // Agent Contrôle et diffusion : relevé des statistiques des posts diffusés (lecture seule, 15 posts au plus par passage).
   const publicationStats = await step("publication_stats", () => collectPublicationStats(), "Relevé des statistiques des publications différé.");
   // Agent Blog : publie les articles arrivés à échéance (et lance leur relais), puis rédige au plus un article.
@@ -151,7 +154,7 @@ async function handle(request: Request) {
   const siteHealth = await step("site_health", () => runSiteHealthTick(new Date()), "Contrôle de santé technique différé.");
   await finishSchedulerRun({ startedAt, finishedAt: new Date(), steps }).catch(() => false);
   const ok = !Object.values(steps).some((s) => s?.status === "failed");
-  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, googleReviews, competitorWatch, lighthouse, siteHealth, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
+  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, googleReviews, competitorWatch, lighthouse, siteHealth, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, imageRequests, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
     { status: steps.automations?.status === "failed" ? 500 : 200, headers });
 }
 

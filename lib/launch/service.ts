@@ -11,6 +11,7 @@ import { competitionSignals, geogridSignals, localSignals } from "@/lib/harness/
 import { runHarnessControl } from "@/lib/harness/control-service";
 import { runAutoDecisions } from "@/lib/review/auto-decisions";
 import { runPhotoAgentTick } from "@/lib/publications/photo-agent/service";
+import { runImageRequestsTick } from "@/lib/publications/photo-agent/request-service";
 import { collectPublicationStats } from "@/lib/publications/stats/service";
 import { generateBlogArticle } from "@/lib/blog-agent/service";
 import { generateVisual } from "@/lib/visual-agent/service";
@@ -86,7 +87,8 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
   switch (task.id) {
     case "harness-control": return { ok: true, message: count(await runHarnessControl(now, { force: true }), ["findings", "opened", "resolved", "failed"]) };
     case "auto-decisions": return { ok: true, message: count(await runAutoDecisions(now), ["approved", "archived", "failed"]) };
-    case "publication-photo": return { ok: true, message: count(await runPhotoAgentTick(now), ["candidates", "generated", "budget", "failed"]), href: "/publications/images" };
+    case "publication-photo": return { ok: true, message: count(await runPhotoAgentTick(now), ["candidates", "generated", "requested", "budget", "failed"]), href: "/publications/images" };
+    case "image-requests": return { ok: true, message: count(await runImageRequestsTick(now), ["imported", "refused", "released", "failed"]), href: "/publications/images" };
     case "publication-stats": return { ok: true, message: count(await collectPublicationStats(), ["due", "ok", "failed"]) };
     case "blog": { const r = await generateBlogArticle(need(), { trigger: "manual", actorId: actor.userId, now }); return r.ok ? { ok: true, message: `Article rédigé : « ${r.title} ».`, href: `/blog/${r.id}` } : { ok: false, message: r.message }; }
     case "visual": { const r = await generateVisual(need(), { trigger: "manual", actorId: actor.userId }); return r.ok ? { ok: true, message: `Visuel créé : « ${r.headline} ».`, href: `/clients/${clientId}?tab=media` } : { ok: false, message: r.message }; }

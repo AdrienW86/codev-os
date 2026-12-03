@@ -10,6 +10,8 @@ const PNG=[0x89,0x50,0x4e,0x47];
 
 const imageQuality=()=>{const q=(process.env.AI_IMAGE_QUALITY??'').trim();return ['low','medium','high'].includes(q)?q:'high';};
 export const imageGenerationConfigured=()=>Boolean(process.env.OPENAI_API_KEY);
+/** Source des images de l'Agent Photo : ChatGPT (file de demandes, défaut depuis 2026-12-03) ou l'API OpenAI Images (PHOTO_IMAGE_SOURCE=openai). */
+export const photoImageSource=():'chatgpt'|'openai'=>process.env.PHOTO_IMAGE_SOURCE?.trim().toLowerCase()==='openai'?'openai':'chatgpt';
 
 export const openaiImageGenerator:ImageGenerator=async(prompt)=>{
  const key=process.env.OPENAI_API_KEY;if(!key)throw Error('image credential unavailable');

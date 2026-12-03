@@ -16,6 +16,10 @@ const phrases: Record<string, Phrase> = {
   archived: ["rapport remplacé archivé", "rapports remplacés archivés"],
   candidates: ["publication sans image", "publications sans image"],
   generated: ["image générée (à valider)", "images générées (à valider)"],
+  requested: ["image demandée à ChatGPT", "images demandées à ChatGPT"],
+  imported: ["image de ChatGPT importée (à valider)", "images de ChatGPT importées (à valider)"],
+  refused: ["image de ChatGPT refusée par le contrôle", "images de ChatGPT refusées par le contrôle"],
+  released: ["demande ChatGPT relancée", "demandes ChatGPT relancées"],
   budget: ["image bloquée par le budget IA", "images bloquées par le budget IA"],
   due: ["publication à relever", "publications à relever"],
   ok: ["statistique relevée", "statistiques relevées"],
@@ -62,7 +66,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
   switch (taskId) {
     case "harness-control": return "/work?kind=incident";
     case "auto-decisions": return "/reports";
-    case "publication-photo": return "/publications/images";
+    case "publication-photo": case "image-requests": return "/publications/images";
     case "publication-stats": return "/publications/published";
     case "search-console": return q("/analytics?source=seo");
     case "google-analytics": return q("/analytics");

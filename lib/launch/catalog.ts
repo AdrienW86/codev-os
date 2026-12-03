@@ -54,4 +54,4 @@ export const launchTasks: readonly LaunchTask[] = [
 export const launchTask = (id: unknown): LaunchTask | null => (typeof id === "string" ? launchTasks.find((t) => t.id === id) ?? null : null);
 
 /** Étapes du planificateur volontairement absentes : la diffusion part à son créneau (« Publier maintenant » par publication). */
-export const NOT_LAUNCHABLE_STEPS: readonly string[] = ["publication_auto_approval", "publication_delivery_prepare", "publication_delivery_send", "push", "whatsapp", "whatsapp_exports", "automations"];
+export const NOT_LAUNCHABLE_STEPS: readonly string[] = ["publication_auto_approval", "publication_delivery_prepare", "publication_delivery_send", "daily_audit", "push", "whatsapp", "whatsapp_exports", "automations"];

@@ -63,7 +63,7 @@ const sub = (id) => ({ id, device_id: id, user_id: "test_admin", endpoint: "http
 const N = (n) => `aaaaaaaa-0000-4000-8000-00000000000${n}`, D = (n) => `dddddddd-0000-4000-8000-00000000000${n}`;
 
 test("Only publication failures, the monthly batch notice and negative Google reviews notify (bell, list, badge)", async () => {
-  assert.deepEqual([...schema.alertCategories], ["delivery_failed", "publication_review", "negative_review", "ads_alert", "site_performance", "local_rank"]);
+  assert.deepEqual([...schema.alertCategories], ["delivery_failed", "publication_review", "negative_review", "ads_alert", "site_performance", "local_rank", "daily_audit"]);
   for (const category of ["ads_alert", "site_performance", "local_rank"]) assert.equal(schema.isNotifiable({ category, event_key: `${category}:x` }), true);
   assert.equal(schema.safeNotificationHref(`/clients/${deviceId}?tab=ads`), `/clients/${deviceId}?tab=ads`);
   assert.equal(schema.safeNotificationHref(`/clients/${deviceId}?tab=evil`), "/notifications");

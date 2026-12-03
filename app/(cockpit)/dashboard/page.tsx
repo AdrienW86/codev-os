@@ -41,6 +41,7 @@ export default async function DashboardPage() {
           {waiting === null ? "Décisions momentanément illisibles." : waiting === 0 ? "Rien ne vous attend : l’agence tourne seule." : `${waiting} décision${waiting > 1 ? "s" : ""} cruciale${waiting > 1 ? "s" : ""} vous attend${waiting > 1 ? "ent" : ""}.`}
           {" "}Demandez n’importe quoi au directeur, en bas à droite.
         </p>
+        <Link href="/audit" className="mt-3 inline-block text-sm text-accent hover:underline" data-daily-audit-link>Audit du jour de tous les clients →</Link>
       </header>
       <DecisionsBlock cards={decisions} />
       <ActivityBlock activity={done} />

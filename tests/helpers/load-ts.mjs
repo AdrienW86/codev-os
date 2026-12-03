@@ -33,6 +33,8 @@ export function loadTs(path, mocks = {}, globals = {}) {
       if (name === "@/lib/dataforseo/ledger") return { dataForSeoMeter: () => undefined };
       // Notifications de défaillance par service : sans effet sauf si un test fournit la sienne.
       if (name === "@/lib/notifications/alerts") return { notifyServiceAlert: async () => true, serviceAlertHref: () => "/notifications" };
+      // Audit du jour : module pur (texte du push).
+      if (name === "@/lib/agency/daily-audit") return loadTs("lib/agency/daily-audit.ts");
       if (["zod", "react", "react/jsx-runtime", "node:crypto"].includes(name)) return require(name);
       throw new Error(`Unexpected import: ${name}`);
     },

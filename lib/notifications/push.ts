@@ -3,6 +3,7 @@ import webpush from "web-push";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { MONTHLY_REVIEW_PREFIX, isNotifiable, subscriptionSchema } from "./schema";
 import { deliveryIdOf, isUncertainAlert, withinUncertainGrace } from "./resolution";
+import { DAILY_AUDIT_PREFIX, dailyAuditText } from "@/lib/agency/daily-audit";
 type Env = Record<string, string | undefined>;
 export function pushConfiguration(env: Env = process.env) {
   const configured = Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT);
@@ -96,6 +97,7 @@ async function repeatedFailure(db: Db, eventKey: string | null | undefined, noti
 }
 /** Texte discret (aucun contenu client) : l'avis mensuel ou une publication en échec. */
 export function pushBody(notification: { event_key?: string | null }) {
+  if (notification.event_key?.startsWith(DAILY_AUDIT_PREFIX)) return dailyAuditText(notification.event_key);
   if (notification.event_key?.startsWith("negative-review:")) return "Nouvel avis Google négatif : une réponse est prête à relire.";
   if (notification.event_key?.startsWith("ads_alert:")) return "Une campagne Google Ads est en difficulté.";
   if (notification.event_key?.startsWith("site_performance:")) return "Le test de performance d'un site est mauvais.";

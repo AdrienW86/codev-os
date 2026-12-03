@@ -124,3 +124,46 @@ test("wiring: read-only fixed endpoints, keys only from server env, no migration
   assert.match(readFileSync("app/api/internal/scheduler/tick/route.ts", "utf8"), /step\("local_competition", \(\) => runLocalCompetitionTick\(new Date\(\)\)/);
   assert.match(readFileSync(".env.example", "utf8"), /DATAFORSEO_LOGIN=\nDATAFORSEO_PASSWORD=/);
 });
+
+test("service: listing found by its name → Maps search made from the listing on the trade alone, redone at once, Places unchanged", async () => {
+  const { createFakeSupabase } = await import("./helpers/fake-supabase.mjs");
+  const { loadTs: load } = await import("./helpers/load-ts.mjs");
+  const model = load("lib/local-competition/model.ts");
+  const svc = load("lib/local-competition/service.ts", {
+    "@/lib/supabase/server": { getSupabaseServerClient: () => null },
+    "@/lib/core/audit": { writeAudit: async () => {} },
+    "@/lib/agents/outputs": { getAgentByType: async () => ({ id: "a1", enabled: true, status: "Actif" }), clientContextDenied: async () => "x", openIncident: async () => ({ created: false }), recordRecommendation: async () => ({}), resolveIncident: async () => 0 },
+    "@/lib/integrations/local-competition": { localCompetitionTransport: () => ({}) },
+    "@/lib/local-geogrid/model": load("lib/local-geogrid/model.ts"),
+    "./model": model,
+  });
+  const now = new Date("2026-12-02T15:00:00Z");
+  const fake = createFakeSupabase({
+    clients: [{ id: "c1", name: "Jrenov", company_name: "Jrenov", activity: "Couvreur", geographic_area: "Lyon et périphérie", website: "https://www.jrenov.com/" }],
+    metric_snapshots: [
+      { client_id: "c1", provider: "local-competition", metric_key: "dataforseo-maps", period_end: "2026-12-01", fetched_at: "2026-12-01T14:45:00Z", data: { version: 1, source: "dataforseo-maps", keyword: "couvreur Lyon", checkedAt: "2026-12-01T14:45:00Z", depth: 20, rank: null, client: null, competitors: [], medianRating: null, medianReviews: null } },
+      { client_id: "c1", provider: "local-geogrid-listing", metric_key: "listing", period_end: "2026-12-02", fetched_at: "2026-12-02T13:30:00Z", data: { version: 1, query: "Jrenov Lyon", checkedAt: "2026-12-02T13:30:00Z", found: { name: "Jrenov", lat: 45.785, lng: 4.961 } } },
+    ],
+    audit_logs: [], incidents: [],
+  });
+  const searches = [];
+  const transport = { places: null, dataforseo: async (s) => { searches.push(s); return { status: 200, body: { status_code: 20000, tasks: [{ status_code: 20000, result: [{ items: [{ type: "maps_search", rank_group: 1, title: "Jrenov", domain: "jrenov.com" }, { type: "maps_search", rank_group: 2, title: "Matray", domain: "matray-couverture.fr" }] }] }] } }; } };
+  const s = await svc.runLocalCompetitionTick(now, { db: fake.client, transport });
+  assert.equal(s.collected, 1, "redone without waiting for the week");
+  assert.deepEqual(JSON.parse(JSON.stringify(searches)), [{ keyword: "couvreur", coordinate: { lat: 45.785, lng: 4.961 } }]);
+  const saved = fake.tables.metric_snapshots.filter((r) => r.provider === "local-competition").at(-1);
+  assert.equal(saved.data.keyword, "couvreur"); assert.equal(saved.data.rank, 1);
+  searches.length = 0;
+  await svc.runLocalCompetitionTick(new Date(now.getTime() + 900_000), { db: fake.client, transport });
+  assert.equal(searches.length, 0, "then back to the weekly cadence");
+});
+
+test("Rank change: a gained or lost place on the same keyword and source is reported, nothing else", () => {
+  const snap = (rank, keyword = "couvreur lyon", source = "dataforseo-maps") => ({ version: 1, source, keyword, checkedAt: "2026-12-01T00:00:00Z", depth: 20, rank, client: null, competitors: [], medianRating: null, medianReviews: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(m.rankChange(snap(2), snap(3)))), { from: 3, to: 2 });
+  assert.deepEqual(JSON.parse(JSON.stringify(m.rankChange(snap(null), snap(4)))), { from: 4, to: null });
+  assert.equal(m.rankChange(snap(3), snap(3)), null);
+  assert.equal(m.rankChange(snap(3), null), null);
+  assert.equal(m.rankChange(snap(3), snap(5, "couvreur villeurbanne")), null);
+  assert.equal(m.rankChange(snap(3), snap(5, "couvreur lyon", "google-places")), null);
+});

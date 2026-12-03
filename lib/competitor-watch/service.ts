@@ -118,7 +118,7 @@ async function gather(deps:CompetitorWatchDeps,target:LocalTarget,settings:Watch
   deps.db.from('metric_snapshots').select('data').eq('client_id',target.clientId).eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_WEEKLY).gte('fetched_at',since(10)).order('fetched_at',{ascending:false}).limit(1),
  ]);
  if(competition.error)throw Error('competition read');
- const {latest,previous}=pickCompetitionPair((competition.data??[]) as {metric_key:string;fetched_at:string;data:unknown}[],now);
+ const {latest,previous,roster}=pickCompetitionPair((competition.data??[]) as {metric_key:string;fetched_at:string;data:unknown}[],now);
  const queries=(searchConsole.data?.[0] as {data?:{queries?:unknown}}|undefined)?.data?.queries;
  // Relevé hebdomadaire des positions de moins de 10 jours : repris tel quel (aucun appel payant de plus).
  const ranks=weekly?.error?null:readRanksReport((weekly?.data?.[0] as {data?:unknown}|undefined)?.data);
@@ -134,11 +134,11 @@ async function gather(deps:CompetitorWatchDeps,target:LocalTarget,settings:Watch
   serp.push({keyword,result:response&&response.status===200?readOrganicSerp(response.body):null});
  }
  if(deps.meter&&spend.tasks)await deps.meter.record({agent:'competitor-watch',step:'competitor_watch',clientId:target.clientId,endpoint:'serp/google/organic/live/advanced',mode:'live',tasks:spend.tasks,costUsd:spend.usd,estimated:spend.estimated});
- const domains=[...new Set([target.domain,...trackedCompetitors(settings,latest).map(row=>row.domain)].filter((d):d is string=>Boolean(d)))];
+ const domains=[...new Set([target.domain,...trackedCompetitors(settings,latest??roster).map(row=>row.domain)].filter((d):d is string=>Boolean(d)))];
  const sites:Record<string,{url:string;lastmod:string|null}[]|null>={};
  await Promise.all(domains.map(async domain=>{sites[domain]=await readSite(deps,domain).catch(()=>null);}));
  return buildWatchReport({
-  target,now,settings,latest,previous,serp,serpConfigured:Boolean(deps.serp)||Boolean(ranks),serpCapped,sites,
+  target,now,settings,latest,previous,roster,serp,serpConfigured:Boolean(deps.serp)||Boolean(ranks),serpCapped,sites,
   blogPublished:blog.error?null:(blog.data??[]).length,socialPublished:social.error?null:(social.data??[]).length,hasGoogleAds:!ads.error&&Boolean(ads.data?.length),
  });
 }

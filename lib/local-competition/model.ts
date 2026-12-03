@@ -95,6 +95,23 @@ export function readDataForSeoResults(body: unknown): LocalResult[] | null {
   return out;
 }
 
+/**
+ * Annonces Google Maps (annonces locales Google Ads) de la même réponse DataForSEO : éléments dont le type commence par
+ * « maps_paid » (forme lue à la première réponse réelle ; aucune annonce lisible = liste vide, jamais d'annonce inventée).
+ */
+export function readMapsPaid(body: unknown): { name: string; domain: string | null }[] {
+  const task = rec(Array.isArray(rec(body).tasks) ? (rec(body).tasks as unknown[])[0] : null);
+  if (rec(body).status_code !== 20000 || task.status_code !== 20000) return [];
+  const result = rec(Array.isArray(task.result) ? (task.result as unknown[])[0] : null);
+  const out: { name: string; domain: string | null }[] = [];
+  for (const item of Array.isArray(result.items) ? (result.items as unknown[]).map(rec) : []) {
+    if (typeof item.type !== "string" || !item.type.startsWith("maps_paid")) continue;
+    const name = typeof item.title === "string" ? clean(item.title, 80) : "";
+    if (name && !out.some((row) => row.name === name)) out.push({ name, domain: hostOf(item.domain ?? item.url) });
+  }
+  return out.slice(0, 5);
+}
+
 /** Codes d'état DataForSEO (nombres seulement, jamais le texte du fournisseur) pour le journal d'échec. */
 export function dataForSeoCodes(httpStatus: number | null, body: unknown): { http: number | null; api: number | null; task: number | null } {
   const task = rec(Array.isArray(rec(body).tasks) ? (rec(body).tasks as unknown[])[0] : null);
@@ -145,6 +162,13 @@ export function readCompetition(value: unknown): CompetitionSnapshot | null {
     client: typeof client.name === "string" ? { name: clean(client.name, 80), rating: numOrNull(client.rating, 5), reviews: numOrNull(client.reviews, 10_000_000), lat: coordinate(client.lat, 90), lng: coordinate(client.lng, 180) } : null,
     competitors, medianRating: numOrNull(data.medianRating, 5), medianReviews: numOrNull(data.medianReviews, 10_000_000),
   };
+}
+
+/** Place gagnée ou perdue par la fiche du client entre deux relevés de même source (null : rien à signaler). */
+export function rankChange(snapshot: CompetitionSnapshot, previous: CompetitionSnapshot | null): { from: number | null; to: number | null } | null {
+  if (!previous || previous.source !== snapshot.source || previous.keyword !== snapshot.keyword) return null;
+  if (previous.rank === snapshot.rank) return null;
+  return { from: previous.rank, to: snapshot.rank };
 }
 
 const fr = (value: number) => String(value).replace(".", ",");

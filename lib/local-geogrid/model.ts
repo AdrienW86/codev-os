@@ -19,7 +19,21 @@ export type GeogridSnapshot = {
   /** Points dont le relevé a échoué (comptés à part, jamais comme « absent »). */
   failed: number[];
   found: number; top3: number; average: number | null;
+  /**
+   * Carte des concurrents (mêmes réponses DataForSEO, aucun appel en plus) : fiches qui occupent le top 3 des points
+   * (12 au plus, le client exclu) et, par point, les index de ces fiches dans l'ordre 1, 2, 3. Absent des grilles
+   * relevées avant cette version.
+   */
+  rivals?: GeogridRival[];
+  podium?: number[][];
+  /** Annonces Google Maps vues depuis les points : annonceurs et, par point, leurs index. */
+  advertisers?: { name: string; domain: string | null }[];
+  adCells?: number[][];
 };
+export type GeogridRival = { name: string; domain: string | null; rating: number | null; reviews: number | null; lat: number | null; lng: number | null };
+/** Résultats d'un point : fiches ordonnées (rang, nom, identifiant) et annonces Maps. */
+export type PointSerp = { listings: { rank: number; name: string; placeId: string | null; domain: string | null; rating: number | null; reviews: number | null; lat?: number | null; lng?: number | null }[]; paid: { name: string; domain: string | null }[] };
+export const GEOGRID_MAX_RIVALS = 12;
 
 const clean = (value: string, max: number) => value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const norm = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -48,11 +62,32 @@ export function geogridKeywords(input: { activity: string; company: string; quer
   return out;
 }
 
-/** Centre : coordonnées de la fiche (relevé DataForSEO), sinon barycentre des concurrents relevés ; null sinon. */
-export function geogridCenter(snapshot: unknown): (GeoPoint & { origin: "listing" | "competitors" }) | null {
+// ── Localisation de la fiche ──────────────────────────────────────────────────────────────────────────────────────
+// Quand la fiche n'apparaît pas sur « métier ville », la grille était centrée sur les concurrents (centre-ville), loin de
+// la zone réelle du client. Une recherche Google Maps sur le nom de l'entreprise + ville (une seule requête Live, ≈ 0,004 $)
+// retrouve la fiche et ses coordonnées ; résultat gardé 30 jours (provider à part, jamais lu comme une grille).
+export const LISTING_PROVIDER = "local-geogrid-listing";
+export const LISTING_KEY = "listing";
+export const LISTING_INTERVAL_DAYS = 30;
+export type ListingLocation = { version: 1; query: string; checkedAt: string; found: { name: string; lat: number; lng: number } | null };
+export const listingQuery = (target: { company: string; city: string }) => clean(`${target.company} ${target.city}`, 120);
+export function readListingLocation(value: unknown): ListingLocation | null {
+  const d = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  if (!d || d.version !== 1 || typeof d.query !== "string" || typeof d.checkedAt !== "string") return null;
+  const f = d.found && typeof d.found === "object" ? d.found as Record<string, unknown> : null;
+  const found = f && typeof f.name === "string" && finite(f.lat, 90) && finite(f.lng, 180) ? { name: clean(f.name, 80), lat: f.lat, lng: f.lng } : null;
+  return { version: 1, query: clean(d.query, 120), checkedAt: d.checkedAt, found };
+}
+
+/**
+ * Centre : coordonnées de la fiche (relevé DataForSEO « métier ville », sinon recherche sur le nom de l'entreprise),
+ * sinon barycentre des concurrents relevés ; null sinon.
+ */
+export function geogridCenter(snapshot: unknown, located: ListingLocation | null = null): (GeoPoint & { origin: "listing" | "competitors" }) | null {
   const data = snapshot && typeof snapshot === "object" ? snapshot as Record<string, unknown> : {};
   const client = data.client && typeof data.client === "object" ? data.client as Record<string, unknown> : {};
   if (finite(client.lat, 90) && finite(client.lng, 180)) return { lat: client.lat, lng: client.lng, origin: "listing" };
+  if (located?.found) return { lat: located.found.lat, lng: located.found.lng, origin: "listing" };
   const points = (Array.isArray(data.competitors) ? data.competitors : []).flatMap((row) => {
     const r = row && typeof row === "object" ? row as Record<string, unknown> : {};
     return finite(r.lat, 90) && finite(r.lng, 180) ? [{ lat: r.lat, lng: r.lng }] : [];
@@ -78,7 +113,9 @@ export function geogridDue(input: { lastAt: string | null; lastFailureAt: string
 }
 
 /** Synthèse : points où la fiche apparaît, points en top 3, position moyenne sur les points où elle apparaît. */
-export function buildGeogrid(input: { keyword: string; center: GeoPoint & { origin: "listing" | "competitors" }; ranks: (number | null | undefined)[]; now: Date }): GeogridSnapshot {
+export function buildGeogrid(input: { keyword: string; center: GeoPoint & { origin: "listing" | "competitors" }; ranks: (number | null | undefined)[]; now: Date;
+  /** Résultats par point (même ordre que ranks) et prédicat « cette fiche est le client » : alimentent la carte des concurrents. */
+  serps?: (PointSerp | null | undefined)[]; isClient?: (listing: PointSerp["listings"][number]) => boolean }): GeogridSnapshot {
   const cells: (number | null)[] = [], failed: number[] = [];
   input.ranks.forEach((rank, i) => {
     if (rank === undefined) { failed.push(i); cells.push(null); return; }
@@ -89,7 +126,57 @@ export function buildGeogrid(input: { keyword: string; center: GeoPoint & { orig
     version: 1, keyword: clean(input.keyword, 60), checkedAt: input.now.toISOString(), size: GEOGRID_SIZE, spacingKm: GEOGRID_SPACING_KM, depth: GEOGRID_DEPTH,
     center: input.center, cells, failed, found: ranked.length, top3: ranked.filter((rank) => rank <= 3).length,
     average: ranked.length ? Math.round((ranked.reduce((a, b) => a + b, 0) / ranked.length) * 10) / 10 : null,
+    ...(input.serps ? competitorLayer(input.serps, input.isClient ?? (() => false), cells.length, new Set(failed)) : {}),
   };
+}
+
+const listingId = (row: { placeId: string | null; name: string }) => row.placeId ?? `n:${norm(row.name)}`;
+
+/** Concurrents du top 3 sur l'ensemble des points (le plus souvent 1er, puis en top 3), et annonceurs Maps. */
+function competitorLayer(serps: (PointSerp | null | undefined)[], isClient: (listing: PointSerp["listings"][number]) => boolean, size: number, failed: Set<number>) {
+  // Top 3 d'un point hors client, une fiche une seule fois (sa meilleure place).
+  const top = (serp: PointSerp) => [...serp.listings].filter((r) => r.rank <= 3 && !isClient(r)).sort((a, b) => a.rank - b.rank).filter((r, i, all) => all.findIndex((o) => listingId(o) === listingId(r)) === i);
+  const stats = new Map<string, { row: PointSerp["listings"][number]; first: number; top3: number }>();
+  const ads = new Map<string, { row: { name: string; domain: string | null }; seen: number }>();
+  for (let i = 0; i < size; i++) {
+    const serp = failed.has(i) ? null : serps[i];
+    if (!serp) continue;
+    for (const row of top(serp)) {
+      const id = listingId(row), s = stats.get(id) ?? { row, first: 0, top3: 0 };
+      s.top3++; if (row.rank === 1) s.first++; stats.set(id, s);
+    }
+    for (const ad of serp.paid) { const id = ad.domain ?? `n:${norm(ad.name)}`, a = ads.get(id) ?? { row: ad, seen: 0 }; a.seen++; ads.set(id, a); }
+  }
+  const order = [...stats.entries()].sort((a, b) => b[1].first - a[1].first || b[1].top3 - a[1].top3).slice(0, GEOGRID_MAX_RIVALS);
+  const index = new Map(order.map(([id], i) => [id, i]));
+  const adOrder = [...ads.entries()].sort((a, b) => b[1].seen - a[1].seen).slice(0, 8);
+  const adIndex = new Map(adOrder.map(([id], i) => [id, i]));
+  const podium: number[][] = [], adCells: number[][] = [];
+  for (let i = 0; i < size; i++) {
+    const serp = failed.has(i) ? null : serps[i];
+    podium.push(serp ? top(serp).flatMap((r) => { const at = index.get(listingId(r)); return at === undefined ? [] : [at]; }) : []);
+    adCells.push(serp ? serp.paid.flatMap((ad) => { const at = adIndex.get(ad.domain ?? `n:${norm(ad.name)}`); return at === undefined ? [] : [at]; }) : []);
+  }
+  const round = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1e6) / 1e6 : null);
+  return {
+    rivals: order.map(([, s]) => ({ name: clean(s.row.name, 80), domain: s.row.domain, rating: s.row.rating, reviews: s.row.reviews, lat: round(s.row.lat), lng: round(s.row.lng) })),
+    podium, advertisers: adOrder.map(([, a]) => ({ name: clean(a.row.name, 80), domain: a.row.domain })), adCells,
+  };
+}
+
+/** Synthèse par concurrent : points où il est 1er, points où il est dans le top 3 (sur les points relevés). */
+export function rivalStats(grid: GeogridSnapshot): { name: string; domain: string | null; rating: number | null; reviews: number | null; first: number; top3: number; distanceKm: number | null }[] {
+  if (!grid.rivals || !grid.podium) return [];
+  return grid.rivals.map((rival, i) => ({
+    name: rival.name, domain: rival.domain, rating: rival.rating, reviews: rival.reviews, first: grid.podium!.filter((cell) => cell[0] === i).length, top3: grid.podium!.filter((cell) => cell.includes(i)).length,
+    distanceKm: rival.lat === null || rival.lng === null ? null : Math.round(Math.hypot((rival.lat - grid.center.lat) * 111.32, (rival.lng - grid.center.lng) * 111.32 * Math.cos((grid.center.lat * Math.PI) / 180)) * 10) / 10,
+  }));
+}
+
+/** Annonceurs Maps et nombre de points où leur annonce est apparue. */
+export function advertiserStats(grid: GeogridSnapshot): { name: string; domain: string | null; points: number }[] {
+  if (!grid.advertisers || !grid.adCells) return [];
+  return grid.advertisers.map((ad, i) => ({ ...ad, points: grid.adCells!.filter((cell) => cell.includes(i)).length }));
 }
 
 /** Relecture d'un instantané archivé ; null si la forme n'est pas la bonne. */
@@ -107,7 +194,25 @@ export function readGeogrid(value: unknown): GeogridSnapshot | null {
     version: 1, keyword: clean(d.keyword, 60), checkedAt: d.checkedAt, size, spacingKm: finite(d.spacingKm, 50) ? d.spacingKm : GEOGRID_SPACING_KM, depth: typeof d.depth === "number" ? d.depth : GEOGRID_DEPTH,
     center: { lat: c.lat, lng: c.lng, origin: c.origin === "listing" ? "listing" : "competitors" }, cells, failed,
     found: ranked.length, top3: ranked.filter((rank) => rank <= 3).length, average: ranked.length ? Math.round((ranked.reduce((a, b) => a + b, 0) / ranked.length) * 10) / 10 : null,
+    ...readLayer(d, cells.length),
   };
+}
+
+function readLayer(d: Record<string, unknown>, size: number): Pick<GeogridSnapshot, "rivals" | "podium" | "advertisers" | "adCells"> {
+  const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? clean(v, max) : null);
+  const num = (v: unknown, max: number) => (finite(v, max) ? v : null);
+  const rivals = (Array.isArray(d.rivals) ? d.rivals : []).slice(0, GEOGRID_MAX_RIVALS).flatMap((raw) => {
+    const r = raw && typeof raw === "object" ? raw as Record<string, unknown> : {}, name = str(r.name, 80);
+    return name ? [{ name, domain: str(r.domain, 120), rating: num(r.rating, 5), reviews: num(r.reviews, 10_000_000), lat: num(r.lat, 90), lng: num(r.lng, 180) }] : [];
+  });
+  const advertisers = (Array.isArray(d.advertisers) ? d.advertisers : []).slice(0, 8).flatMap((raw) => {
+    const r = raw && typeof raw === "object" ? raw as Record<string, unknown> : {}, name = str(r.name, 80);
+    return name ? [{ name, domain: str(r.domain, 120) }] : [];
+  });
+  const cellsOf = (v: unknown, max: number) => Array.isArray(v) && v.length === size ? v.map((cell) => (Array.isArray(cell) ? cell.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < max).slice(0, 3) : [])) : null;
+  const podium = rivals.length ? cellsOf(d.podium, rivals.length) : null;
+  const adCells = advertisers.length ? cellsOf(d.adCells, advertisers.length) : null;
+  return { ...(podium ? { rivals, podium } : {}), ...(adCells ? { advertisers, adCells } : {}) };
 }
 
 /** Classe de couleur d'une case : top 3, 4 à 10, 11 à 20, absente, non relevée. */

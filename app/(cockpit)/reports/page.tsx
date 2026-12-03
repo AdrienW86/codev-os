@@ -17,6 +17,8 @@ import { isReportKind, isReportStatus, reportKindLabels, reportStatusLabels } fr
 import { periodLabel } from "@/lib/reports/build";
 import { formatDate } from "@/lib/format-date";
 import { generateReportAction } from "./actions";
+import { REPORT_SERVICE_CHOICES } from "@/lib/reports/choice";
+import { reportDocumentLabels } from "@/lib/reports/documents/model";
 
 export const metadata: Metadata = { title: "Rapports" };
 
@@ -47,7 +49,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
 
       <Panel className="mb-8 p-5">
         <h2 className="font-semibold">Générer un rapport</h2>
-        <p className="mt-1 text-sm text-muted">Période close précédente (semaine lundi→dimanche ou mois civil). Les rapports sont aussi générés automatiquement par les automatisations. Un rapport Google Ads se prépare depuis la fiche client → Campagnes, pour une période et des campagnes explicites.</p>
+        <p className="mt-1 text-sm text-muted">Sans action de votre part, chaque client reçoit son rapport global du mois écoulé par e-mail le 1er du mois (adresse de sa fiche). Ici, un rapport à la demande : choisissez une période (du / au) et un service, ou laissez vide pour la période close précédente et tous les services. Il s’envoie ensuite à l’adresse du client depuis sa page.</p>
         {clients.data.length ? (
           <MutationForm action={generateReportAction} label="Générer" pendingLabel="Génération…" variant="primary" className="mt-4 grid items-end gap-3 sm:flex sm:flex-wrap">
             <label className="min-w-0 text-xs text-muted sm:w-64">Client
@@ -60,6 +62,14 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
               <select name="kind" defaultValue="weekly" className={selectClass}>
                 <option value="weekly">Hebdomadaire</option>
                 <option value="monthly">Mensuel</option>
+              </select>
+            </label>
+            <label className="min-w-0 text-xs text-muted sm:w-40">Du<input type="date" name="from" className={selectClass} /></label>
+            <label className="min-w-0 text-xs text-muted sm:w-40">Au<input type="date" name="to" className={selectClass} /></label>
+            <label className="min-w-0 text-xs text-muted sm:w-52">Service
+              <select name="service" defaultValue="all" className={selectClass}>
+                <option value="all">Tous les services (rapport global)</option>
+                {REPORT_SERVICE_CHOICES.map((key) => <option key={key} value={key}>{reportDocumentLabels[key]}</option>)}
               </select>
             </label>
           </MutationForm>

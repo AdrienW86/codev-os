@@ -25,12 +25,24 @@ async function receivedContent(emailId: string | null): Promise<{ text: string |
 
 export type ReplyOutcome = { matched: false } | { matched: true; kind: ReplyKind };
 
-/** Traite une réponse. `provided` : texte déjà lu (boîte IMAP) ; sinon il est lu par l'API Resend. */
-export async function handleProspectingReply(inbound: InboundEmail, now = new Date(), provided?: { text: string | null; autoSubmitted: string | null }): Promise<ReplyOutcome> {
+/**
+ * Traite une réponse. `provided` : texte déjà lu (boîte IMAP) ; sinon il est lu par l'API Resend. `mailbox` : adresse
+ * de la boîte qui l'a reçue ; la réponse n'est alors rattachée qu'aux messages partis de cette adresse (chaque client
+ * a sa boîte : une réponse reçue par l'un n'arrête jamais la séquence d'un autre).
+ */
+export async function handleProspectingReply(inbound: InboundEmail, now = new Date(), provided?: { text: string | null; autoSubmitted: string | null }, mailbox?: string): Promise<ReplyOutcome> {
   if (!inbound.from) return { matched: false };
   const since = new Date(now.getTime() - 120 * 86_400_000).toISOString();
-  const { data, error } = await db().from("acquisition_messages").select("id,workspace_id,prospect_id,replied_at")
-    .eq("recipient_email", inbound.from).eq("state", "sent").gte("sent_at", since).order("sent_at", { ascending: false }).limit(1);
+  let query = db().from("acquisition_messages").select("id,workspace_id,prospect_id,replied_at")
+    .eq("recipient_email", inbound.from).eq("state", "sent").gte("sent_at", since);
+  if (mailbox) {
+    const senders = await db().from("acquisition_senders").select("id").eq("address", mailbox);
+    if (senders.error) throw new Error("acquisition_senders_unavailable");
+    const ids = ((senders.data ?? []) as { id: string }[]).map((row) => row.id);
+    if (!ids.length) return { matched: false };
+    query = query.in("sender_id", ids);
+  }
+  const { data, error } = await query.order("sent_at", { ascending: false }).limit(1);
   if (error) throw new Error("acquisition_messages_unavailable");
   const message = (data ?? [])[0] as { id: string; workspace_id: string; prospect_id: string; replied_at: string | null } | undefined;
   if (!message) return { matched: false };

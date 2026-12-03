@@ -2,7 +2,7 @@ import "server-only";
 import { requireAdmin } from "@/lib/require-admin";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { alertCategories, isAlertCategory, isNotifiable, preferencesSchema, subscriptionSchema } from "./schema";
-import { deliveryIdOf, resolvedDeliveryNotifications } from "./resolution";
+import { deliveryIdOf, resolvedDeliveryNotifications, withinUncertainGrace } from "./resolution";
 const db = () => getSupabaseServerClient();
 const defaults = { categories: [...alertCategories], push_enabled: false, push_categories: [...alertCategories] };
 export async function notificationPreferences() {
@@ -21,7 +21,7 @@ export async function listNotifications() {
   const seen = new Set(reads.data?.map((row) => row.notification_id));
   const dismissed = new Set(reads.data?.filter((row) => row.dismissed_at).map((row) => row.notification_id));
   const resolved = await resolvedDeliveryAlerts(events.data ?? [], seen);
-  return (events.data ?? []).filter(isNotifiable).filter((row) => !dismissed.has(row.id)).filter((row) => !resolved.has(row.id)).slice(0, 100)
+  return (events.data ?? []).filter(isNotifiable).filter((row) => !dismissed.has(row.id)).filter((row) => !resolved.has(row.id)).filter((row) => !withinUncertainGrace(row)).slice(0, 100)
     .map(({ event_key: _key, ...row }) => { void _key; return { ...row, read: seen.has(row.id) }; });
 }
 /**

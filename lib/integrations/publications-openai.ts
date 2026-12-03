@@ -11,7 +11,7 @@ export type StructuredOptions={maxOutputTokens?:number;timeoutMs?:number;/** Age
  /** Client concerné : Claude seulement s'il est activé pour lui (fiche client → Agents). */clientId?:string};
 const MAX_INPUT_TOKENS=80000;
 export async function structuredResponse(instructions:string,input:unknown,schema:unknown,options:StructuredOptions={}):Promise<{value:unknown;usage:Usage}>{
- const choice=modelForAgent(options.agent,process.env,{claudeAllowed:options.agent?await claudeEnabledFor(options.clientId):false});
+ const choice=modelForAgent(options.agent,process.env,{claudeAllowed:await claudeEnabledFor(options.clientId)});
  return choice.provider==='anthropic'?anthropicStructured(choice,instructions,input,schema,options):openaiStructured(instructions,input,schema,options,choice.model);
 }
 function parsed(text:string,usage:Usage){let value:unknown;try{value=JSON.parse(text);}catch{throw Object.assign(Error('AI invalid output'),{usage});}return {value,usage};}

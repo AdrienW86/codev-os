@@ -60,10 +60,12 @@ export async function runCompetitorRanksTick(now:Date,deps:CompetitorRanksDeps,c
  const summary:CompetitorRanksSummary={posted:0,searches:0,collected:0,waiting:0,failed:0};
  if(!deps.transport)return {...summary,disabled:'provider'};
  const since=(days:number)=>new Date(now.getTime()-days*86_400_000).toISOString();
- const [pending,history,failures]=await Promise.all([
+ const [pending,history,failures,grids]=await Promise.all([
   deps.db.from('metric_snapshots').select('id,client_id,data').eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_PENDING).order('fetched_at',{ascending:true}).limit(50),
-  deps.db.from('metric_snapshots').select('client_id,fetched_at').eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_WEEKLY).gte('fetched_at',since(30)).order('fetched_at',{ascending:false}).limit(1000),
+  deps.db.from('metric_snapshots').select('client_id,fetched_at,localized:data->localized').eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_WEEKLY).gte('fetched_at',since(30)).order('fetched_at',{ascending:false}).limit(1000),
   deps.db.from('audit_logs').select('resource_id,created_at').eq('action',RANKS_FAILURE_ACTION).gte('created_at',since(2)).limit(500),
+  // Clients dont la zone est connue (carte Google Maps récente) : leurs recherches partent de cette zone.
+  deps.db.from('metric_snapshots').select('client_id').eq('provider','local-geogrid').gte('fetched_at',since(30)).limit(2000),
  ]);
  if(pending.error||history.error)throw Error('competitor ranks read');
  const targetOf=new Map(context.targets.map(t=>[t.clientId,t]));
@@ -76,12 +78,15 @@ export async function runCompetitorRanksTick(now:Date,deps:CompetitorRanksDeps,c
   else{summary.failed++;summary.problem??=outcome.problem;await writeAudit(ACTOR,{action:RANKS_FAILURE_ACTION,resource_type:'client',resource_id:row.client_id,metadata:{kind:outcome.problem,stage:'collect'}}).catch(()=>undefined);}
  }
  // 2) Dépôt d'un client dû (un seul par passage).
- const lastAt=new Map<string,string>(),batches=new Map<string,number>(),lastFailure=new Map<string,string>();
- for(const row of (history.data??[]) as {client_id:string;fetched_at:string}[]){if(!lastAt.has(row.client_id))lastAt.set(row.client_id,row.fetched_at);batches.set(row.client_id,(batches.get(row.client_id)??0)+1);}
+ const lastAt=new Map<string,string>(),batches=new Map<string,number>(),lastFailure=new Map<string,string>(),lastLocalized=new Map<string,boolean|null>();
+ for(const row of (history.data??[]) as {client_id:string;fetched_at:string;localized?:unknown}[]){if(!lastAt.has(row.client_id)){lastAt.set(row.client_id,row.fetched_at);lastLocalized.set(row.client_id,typeof row.localized==='boolean'?row.localized:null);}batches.set(row.client_id,(batches.get(row.client_id)??0)+1);}
+ // Relevé antérieur à la recherche par zone (champ absent) : refait une fois depuis la zone. Un relevé « France » après
+ // refus du point (localized false) n'est pas relancé avant la semaine.
+ const zoned=new Set(((grids.error?[]:grids.data??[]) as {client_id:string}[]).map(row=>row.client_id));
  for(const row of (failures.data??[]) as {resource_id:string|null;created_at:string}[])if(row.resource_id&&(!lastFailure.has(row.resource_id)||lastFailure.get(row.resource_id)!<row.created_at))lastFailure.set(row.resource_id,row.created_at);
  const busy=new Set(pendingRows.map(row=>row.client_id));
  const due=context.targets.filter(t=>!busy.has(t.clientId)&&context.settingsOf(t.clientId).enabled&&(!context.clientId||t.clientId===context.clientId))
-  .filter(t=>context.clientId?(batches.get(t.clientId)??0)<RANKS_MAX_BATCHES_30D:ranksDue({lastAt:lastAt.get(t.clientId)??null,lastFailureAt:lastFailure.get(t.clientId)??null,batches30d:batches.get(t.clientId)??0},now))
+  .filter(t=>context.clientId?(batches.get(t.clientId)??0)<RANKS_MAX_BATCHES_30D:ranksDue({lastAt:lastAt.get(t.clientId)??null,lastFailureAt:lastFailure.get(t.clientId)??null,batches30d:batches.get(t.clientId)??0,relocate:zoned.has(t.clientId)&&lastAt.has(t.clientId)&&lastLocalized.get(t.clientId)===null},now))
   .sort((a,b)=>(lastAt.get(a.clientId)??'').localeCompare(lastAt.get(b.clientId)??''));
  const [target]=due;
  if(!target)return summary;
@@ -106,12 +111,19 @@ async function post(deps:CompetitorRanksDeps,target:LocalTarget,now:Date):Promis
  if(!keywords.length)return {ok:false,problem:'failed'};
  // Plafond mensuel commun : le relevé doit tenir dans le budget restant, sinon il est reporté (le garde-fou l'audite).
  if(deps.meter&&!(await deps.meter.reserve({agent:'competitor-watch',step:'competitor_watch',clientId:target.clientId,estimateUsd:TASK_USD*keywords.length})))return {ok:true,searches:0,capped:true};
- const response=await deps.transport!.post(keywords);
- const read=readPostResponse(response.status,response.body,keywords);
+ // Recherches faites depuis la zone du client (centre de sa dernière carte Google Maps : la fiche, sinon le cœur de la
+ // concurrence locale) : les annonces ciblées sur sa zone apparaissent. Si DataForSEO refuse ce point, la recherche
+ // repart à l'échelle de la France.
+ const centers=((grids.error?[]:grids.data??[]) as {data?:{center?:{lat?:unknown;lng?:unknown;origin?:unknown}}}[]).map(row=>row.data?.center).filter(c=>typeof c?.lat==='number'&&typeof c.lng==='number') as {lat:number;lng:number;origin?:unknown}[];
+ const near=centers.find(c=>c.origin==='listing')??centers[0];
+ let response=await deps.transport!.post(keywords,near?{lat:near.lat,lng:near.lng}:null);
+ let read=readPostResponse(response.status,response.body,keywords);
+ let localized=Boolean(near);
+ if(near&&!read.ok&&read.problem==='failed'){response=await deps.transport!.post(keywords,null);read=readPostResponse(response.status,response.body,keywords);localized=false;}
  if(!read.ok)return read;
  if(deps.meter)await deps.meter.record({agent:'competitor-watch',step:'competitor_watch',clientId:target.clientId,endpoint:'serp/google/organic/task_post',mode:'standard',tasks:read.tasks.length,costUsd:responseCostUsd(response.body)??TASK_USD*read.tasks.length,estimated:responseCostUsd(response.body)===null}).catch(()=>undefined);
  const saved=await deps.db.from('metric_snapshots').upsert({client_id:target.clientId,provider:RANKS_PROVIDER,metric_key:RANKS_PENDING,period_start:day(now),period_end:day(now),
-  data:{version:1,postedAt:now.toISOString(),tasks:read.tasks,rejected:read.rejected},fetched_at:now.toISOString()},{onConflict:'client_id,provider,metric_key,period_start,period_end'});
+  data:{version:1,postedAt:now.toISOString(),tasks:read.tasks,rejected:read.rejected,localized},fetched_at:now.toISOString()},{onConflict:'client_id,provider,metric_key,period_start,period_end'});
  if(saved.error)throw Error('competitor ranks pending write');
  return {ok:true,searches:read.tasks.length};
 }
@@ -141,12 +153,12 @@ async function collect(deps:CompetitorRanksDeps,row:{id:string;client_id:string;
   deps.db.from('metric_snapshots').select('data').eq('client_id',target.clientId).eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_WEEKLY).order('fetched_at',{ascending:false}).limit(1),
   deps.db.from('metric_snapshots').select('metric_key,fetched_at,data').eq('client_id',target.clientId).eq('provider',COMPETITION_PROVIDER).gte('fetched_at',new Date(now.getTime()-45*86_400_000).toISOString()).order('fetched_at',{ascending:false}).limit(20),
  ]);
- const {latest}=pickCompetitionPair(competition.error?[]:(competition.data??[]) as {metric_key:string;fetched_at:string;data:unknown}[],now);
+ const {latest,roster}=pickCompetitionPair(competition.error?[]:(competition.data??[]) as {metric_key:string;fetched_at:string;data:unknown}[],now);
  const auction=await deps.auction(target.clientId,now).catch(():AuctionInsights=>({status:'failed',periodStart:null,periodEnd:null,rows:[]}));
  const report=buildRanksReport({
-  now,postedAt:batch.postedAt,clientDomain:target.domain,competitors:trackedCompetitors(context.settingsOf(target.clientId),latest),
+  now,postedAt:batch.postedAt,clientDomain:target.domain,competitors:trackedCompetitors(context.settingsOf(target.clientId),latest??roster),
   results:[...batch.tasks.map(task=>({keyword:task.keyword,serp:results.get(task.keyword)??null})),...batch.rejected.map(keyword=>({keyword,serp:null}))],
-  previous:previousRows.error?null:readRanksReport((previousRows.data?.[0] as {data?:unknown}|undefined)?.data),auction,
+  previous:previousRows.error?null:readRanksReport((previousRows.data?.[0] as {data?:unknown}|undefined)?.data),auction,localized:batch.localized,
  });
  const postedDay=batch.postedAt.slice(0,10);
  const saved=await deps.db.from('metric_snapshots').upsert({client_id:target.clientId,provider:RANKS_PROVIDER,metric_key:RANKS_WEEKLY,period_start:postedDay,period_end:postedDay,data:report,fetched_at:now.toISOString()},{onConflict:'client_id,provider,metric_key,period_start,period_end'});

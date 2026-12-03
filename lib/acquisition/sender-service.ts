@@ -6,8 +6,8 @@ import type { Actor } from "@/lib/core/actor";
 import { ProviderError } from "@/lib/providers/errors";
 import { ensureResendDomain, getResendDomain, verifyResendDomain } from "@/lib/providers/resend-domains";
 import { verifySmtp } from "@/lib/providers/smtp";
-import { checkProspectingDomain, PROSPECTING_PROVIDERS, PROSPECTING_SENDER_COLUMNS, prospectingSenderFromRow, prospectingSenderSchema, protectedDomains, type ProspectingSender } from "./prospecting-sender";
-import { imapServer, infomaniakDnsRecords, prospectingTransport, smtpMailbox, spfAllowsInfomaniak } from "./mailbox";
+import { checkProspectingDomain, PROSPECTING_PROVIDERS, PROSPECTING_SENDER_COLUMNS, prospectingSenderFromRow, prospectingSenderSchema, protectedDomains, SIGNATURE_COLUMNS, signatureSchema, type ProspectingSender } from "./prospecting-sender";
+import { infomaniakDnsRecords, mailboxEnvNames, mailboxForDomain, prospectingTransport, spfAllowsInfomaniak } from "./mailbox";
 import { verifyImap } from "./mailbox-sync";
 
 // Expéditeur de prospection d'un espace Acquisition (migration 20261218000000_acquisition_prospecting_sender.sql) :
@@ -36,19 +36,27 @@ export async function workspaceProtectedDomains(workspaceId: string): Promise<st
 /** Expéditeur de prospection de l'espace (Resend ou boîte Infomaniak) ; undefined si la migration n'est pas appliquée. */
 export async function readProspectingSender(workspaceId: string): Promise<ProspectingSender | null | undefined> {
   if (!UUID.test(workspaceId)) return null;
-  const { data, error } = await db().from("acquisition_senders").select(PROSPECTING_SENDER_COLUMNS).eq("workspace_id", workspaceId).in("provider", PROSPECTING_PROVIDERS).order("updated_at", { ascending: false }).limit(1);
+  const query = (columns: string) => db().from("acquisition_senders").select(columns).eq("workspace_id", workspaceId).in("provider", PROSPECTING_PROVIDERS).order("updated_at", { ascending: false }).limit(1);
+  // Signature : migration 20261232000000 ; sans elle, l'expéditeur reste lisible (signature vide).
+  const full = await query(PROSPECTING_SENDER_COLUMNS + SIGNATURE_COLUMNS);
+  const { data, error } = full.error ? await query(PROSPECTING_SENDER_COLUMNS) : full;
   if (error) return undefined;
-  return prospectingSenderFromRow(((data ?? [])[0] ?? null) as Record<string, unknown> | null);
+  return prospectingSenderFromRow(((data ?? [])[0] ?? null) as unknown as Record<string, unknown> | null);
 }
 
-/** Fournisseur actif et adresse de la boîte SMTP (passés à resolveProspectingSender). */
-export const activeTransport = () => ({ kind: prospectingTransport(), mailbox: smtpMailbox() });
+/**
+ * Fournisseur actif et boîte SMTP d'un domaine d'envoi (passés à resolveProspectingSender) : chaque client prospecte
+ * depuis la boîte de SON domaine dédié (variables suffixées par le domaine, voir mailbox.ts).
+ */
+export const activeTransport = (domain: string | null | undefined) => ({ kind: prospectingTransport(), mailbox: mailboxForDomain(domain)?.address ?? null });
 
 /** Tous les expéditeurs de prospection (écran Acquisition) ; null si la migration n'est pas appliquée. */
 export async function listProspectingSenders(): Promise<ProspectingSender[] | null> {
-  const { data, error } = await db().from("acquisition_senders").select(PROSPECTING_SENDER_COLUMNS).in("provider", PROSPECTING_PROVIDERS).limit(100);
+  const query = (columns: string) => db().from("acquisition_senders").select(columns).in("provider", PROSPECTING_PROVIDERS).limit(100);
+  const full = await query(PROSPECTING_SENDER_COLUMNS + SIGNATURE_COLUMNS);
+  const { data, error } = full.error ? await query(PROSPECTING_SENDER_COLUMNS) : full;
   if (error) return null;
-  return ((data ?? []) as Record<string, unknown>[]).map(prospectingSenderFromRow).filter((value): value is ProspectingSender => value !== null);
+  return ((data ?? []) as unknown as Record<string, unknown>[]).map(prospectingSenderFromRow).filter((value): value is ProspectingSender => value !== null);
 }
 
 function providerMessage(error: unknown): string {
@@ -65,6 +73,8 @@ export async function saveProspectingSender(actor: Admin, workspaceId: string, i
   if (!UUID.test(workspaceId)) return { ok: false, message: "Espace invalide." };
   const parsed = prospectingSenderSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Expéditeur invalide." };
+  const signature = signatureSchema.safeParse({ signature_name: input.signature_name ?? "", signature_phone: input.signature_phone ?? "", signature_website: input.signature_website ?? "" });
+  if (!signature.success) return { ok: false, message: signature.error.issues[0]?.message ?? "Signature invalide." };
   const check = checkProspectingDomain(parsed.data.sending_domain, await workspaceProtectedDomains(workspaceId));
   if (!check.ok) return { ok: false, message: check.reason };
   const current = await readProspectingSender(workspaceId);
@@ -81,8 +91,13 @@ export async function saveProspectingSender(actor: Admin, workspaceId: string, i
     ? await db().from("acquisition_senders").update(row).eq("id", current.id).eq("workspace_id", workspaceId)
     : await db().from("acquisition_senders").insert({ ...row, workspace_id: workspaceId, provider, daily_limit: 0 });
   if (error) return { ok: false, message: error.code === "23505" ? "Ce domaine d'envoi est déjà utilisé par un autre espace." : "Enregistrement impossible." };
+  // Signature enregistrée à part : sans la migration 20261232000000, l'expéditeur est gardé et l'écran le signale.
+  const saved = await readProspectingSender(workspaceId);
+  const signatureSaved = saved ? !(await db().from("acquisition_senders").update(signature.data).eq("id", saved.id).eq("workspace_id", workspaceId)).error : false;
+  const hasSignature = Boolean(signature.data.signature_name || signature.data.signature_phone || signature.data.signature_website);
   await writeAudit(actor, { action: "acquisition_sender.saved", resource_type: "acquisition_workspace", resource_id: workspaceId, metadata: { sending_domain: parsed.data.sending_domain, domain_changed: domainChanged, kind: check.kind } });
-  const base = domainChanged ? "Expéditeur enregistré. Lancez la vérification du domaine pour obtenir les enregistrements DNS." : "Expéditeur enregistré.";
+  const base = (domainChanged ? "Expéditeur enregistré. Lancez la vérification du domaine pour obtenir les enregistrements DNS." : "Expéditeur enregistré.")
+    + (hasSignature && !signatureSaved ? " Signature non enregistrée : migration 20261232000000_acquisition_sender_signature à appliquer." : "");
   return { ok: true, message: check.kind === "subdomain" ? `${base} ${check.warning}` : base };
 }
 
@@ -119,13 +134,16 @@ const records = (lookup: Promise<string[][]>) => lookup.then((rows) => rows.map(
  * DKIM (à activer dans le Manager Infomaniak) et DMARC sont affichés comme recommandations.
  */
 async function checkMailboxSender(actor: Admin, workspaceId: string, sender: ProspectingSender, domain: string): Promise<Outcome> {
-  const mailbox = smtpMailbox();
+  const box = mailboxForDomain(domain);
+  const names = mailboxEnvNames(domain);
   if (sender.provider !== "infomaniak") return { ok: false, message: "Enregistrez à nouveau l'expéditeur : il passe sur la boîte Infomaniak (SMTP)." };
-  if (!mailbox || sender.address !== mailbox) return { ok: false, message: `L'adresse d'envoi (${sender.address}) doit être exactement la boîte configurée côté serveur (${mailbox ?? "ACQUISITION_SMTP_USERNAME"}). Corrigez le domaine ou la partie avant @.` };
-  if (!imapServer()) return { ok: false, message: "Lecture des réponses non configurée (ACQUISITION_IMAP_HOST, _PORT, _USERNAME, _PASSWORD) : sans elle, un « STOP » ne serait pas appliqué." };
-  const [smtp, imap] = await Promise.all([verifySmtp(), verifyImap()]);
-  if (!smtp.ok) return { ok: false, message: smtp.kind === "unauthorized" ? "Connexion SMTP refusée : identifiant ou mot de passe de la boîte incorrect." : "Serveur SMTP injoignable : vérifiez ACQUISITION_SMTP_HOST et ACQUISITION_SMTP_PORT (Infomaniak : mail.infomaniak.com, 465)." };
-  if (!imap.ok) return { ok: false, message: imap.kind === "unauthorized" ? "Connexion IMAP refusée : identifiant ou mot de passe de la boîte incorrect." : "Serveur IMAP injoignable : vérifiez ACQUISITION_IMAP_HOST et ACQUISITION_IMAP_PORT (Infomaniak : mail.infomaniak.com, 993)." };
+  if (!box) return { ok: false, message: `Aucune boîte configurée pour ${domain} : créez la boîte ${sender.address} chez Infomaniak puis, dans Vercel, ${names?.required.join(" et ") ?? "les variables de la boîte"} (et redéployez).` };
+  if (sender.address !== box.address) return { ok: false, message: `L'adresse d'envoi (${sender.address}) doit être exactement la boîte configurée côté serveur (${box.address}). Corrigez la partie avant @.` };
+  if (!box.imap) return { ok: false, message: "Lecture des réponses non configurée (IMAP) : sans elle, un « STOP » ne serait pas appliqué." };
+  const [smtp, imap] = await Promise.all([verifySmtp(box.smtp), verifyImap(box.imap)]);
+  if (!smtp.ok) return { ok: false, message: smtp.kind === "unauthorized" ? "Connexion SMTP refusée : identifiant ou mot de passe de la boîte incorrect." : `Serveur SMTP injoignable (${box.smtp.host}:${box.smtp.port}) : vérifiez l'hôte et le port (Infomaniak : mail.infomaniak.com, 465).` };
+  if (!imap.ok) return { ok: false, message: imap.kind === "unauthorized" ? "Connexion IMAP refusée : identifiant ou mot de passe de la boîte incorrect." : `Serveur IMAP injoignable (${box.imap.host}:${box.imap.port}) : vérifiez l'hôte et le port (Infomaniak : mail.infomaniak.com, 993).` };
+  const mailbox = box.address;
   const { promises: dns } = await import("node:dns");
   const [txt, dmarc, mx] = await Promise.all([records(dns.resolveTxt(domain)), records(dns.resolveTxt(`_dmarc.${domain}`)), dns.resolveMx(domain).then((rows) => rows.map((r) => r.exchange)).catch(() => [] as string[])]);
   const dnsRecords = infomaniakDnsRecords(domain, { txt, mx, dmarc });

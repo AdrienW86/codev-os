@@ -77,6 +77,35 @@ test("envoi et lecture : verrous et garde-fous dans le code", () => {
   assert.doesNotMatch(src("components/acquisition/prospecting-sender-panel.tsx"), /PASSWORD/);
 });
 
+test("boîte par client : variables suffixées par le domaine dédié, défauts Infomaniak, jamais la boîte d'un autre domaine", () => {
+  assert.equal(mailbox.mailboxEnvSuffix("Jrenov-Pro.fr"), "JRENOV_PRO_FR");
+  assert.equal(mailbox.mailboxEnvSuffix("pas un domaine"), null);
+  assert.deepEqual(json(mailbox.mailboxEnvNames("jrenov-pro.fr").required), ["ACQUISITION_SMTP_USERNAME_JRENOV_PRO_FR", "ACQUISITION_SMTP_PASSWORD_JRENOV_PRO_FR"]);
+  const jrenov = { ACQUISITION_SMTP_USERNAME_JRENOV_PRO_FR: "Contact@Jrenov-Pro.fr", ACQUISITION_SMTP_PASSWORD_JRENOV_PRO_FR: "y" };
+  const both = { ...env, ...jrenov };
+  const box = mailbox.mailboxForDomain("jrenov-pro.fr", both);
+  assert.equal(box.address, "contact@jrenov-pro.fr");
+  assert.deepEqual(json([box.smtp.host, box.smtp.port, box.smtp.secure, box.imap.port, box.imap.username, box.imap.password]), ["mail.infomaniak.com", 465, true, 993, "Contact@Jrenov-Pro.fr", "y"], "IMAP reprend les identifiants SMTP");
+  assert.equal(mailbox.mailboxForDomain("agence-codev.fr", both).address, "contact@agence-codev.fr", "boîte commune pour son propre domaine");
+  assert.equal(mailbox.mailboxForDomain("jrenov.com", both), null, "aucune boîte pour un autre domaine");
+  assert.equal(mailbox.mailboxForDomain("jrenov-pro.fr", env), null, "la boîte commune ne sert jamais un autre domaine");
+  assert.equal(mailbox.mailboxForDomain("jrenov-pro.fr", { ACQUISITION_SMTP_USERNAME_JRENOV_PRO_FR: "contact@autre.fr", ACQUISITION_SMTP_PASSWORD_JRENOV_PRO_FR: "y" }), null, "variables mal recopiées : ignorées");
+  assert.equal(mailbox.mailboxForDomain("jrenov-pro.fr", { ACQUISITION_SMTP_USERNAME_JRENOV_PRO_FR: "contact@jrenov-pro.fr" }), null, "mot de passe requis");
+  assert.deepEqual(json(mailbox.listMailboxes(both).map((b) => b.address)), ["contact@agence-codev.fr", "contact@jrenov-pro.fr"]);
+  assert.equal(mailbox.prospectingTransport(jrenov), "smtp", "une boîte de client suffit");
+  assert.equal(mailbox.smtpSendingStatus({ ...jrenov, EMAIL_SENDING_ENABLED: "true" }).enabled, true);
+  const row = { id: "s", workspace_id: "w", provider: "infomaniak", address: "contact@jrenov-pro.fr", status: "ready", daily_limit: 10, sending_domain: "jrenov-pro.fr", from_name: "Jrenov", legal_name: "Jrenov", legal_address: "Lyon", domain_status: "verified", dns_records: [] };
+  const parsed = sender.prospectingSenderFromRow(row);
+  const protectedList = ["code-v.fr", "jrenov.com"];
+  assert.equal(sender.resolveProspectingSender(parsed, protectedList, { kind: "smtp", mailbox: box.address }).from, "Jrenov <contact@jrenov-pro.fr>");
+  assert.equal(sender.resolveProspectingSender(parsed, protectedList, { kind: "smtp", mailbox: null }), null, "sans boîte branchée : aucun envoi");
+  assert.equal(sender.resolveProspectingSender(sender.prospectingSenderFromRow({ ...row, address: "contact@jrenov.com", sending_domain: "jrenov.com" }), protectedList, { kind: "smtp", mailbox: "contact@jrenov.com" }), null, "jamais depuis le domaine principal du client");
+  const sync = src("lib/acquisition/mailbox-sync.ts");
+  assert.match(sync, /listMailboxes\(env\)/, "toutes les boîtes sont lues");
+  assert.match(sync, /handleProspectingReply\([^;]*, own\)/, "réponse rattachée à la boîte qui l'a reçue");
+  assert.match(src("lib/acquisition/reply-service.ts"), /in\("sender_id", ids\)/);
+});
+
 test("avis de non-remise réel analysé par mailparser : destinataire, code et Message-ID d'origine retrouvés", async () => {
   const { simpleParser } = await import("mailparser");
   const raw = ["From: MAILER-DAEMON@mta.infomaniak.ch", "To: contact@agence-codev.fr", "Subject: Undelivered Mail Returned to Sender", "Message-ID: <dsn1@mta>",

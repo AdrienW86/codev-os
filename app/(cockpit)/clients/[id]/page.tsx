@@ -9,6 +9,8 @@ import { ClientAgentAssignments } from "@/components/agents/client-agent-assignm
 import { ClientAgenticActivity } from "@/components/clients/client-agentic-activity";
 import { ClientServicesPanel } from "@/components/clients/client-services-panel";
 import { ServicesAgentsSection } from "@/components/clients/services-agents-section";
+import { loadServiceLines } from "@/lib/agency/service-lines-service";
+import type { ServiceId } from "@/lib/services/catalog";
 import { GoogleAdsPanel } from "@/components/clients/google-ads-panel";
 import { CampaignDashboard } from "@/components/google-ads/campaign-dashboard";
 import { parseFilters } from "@/lib/integrations/google-ads/dashboard";
@@ -137,33 +139,41 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
   const pendingRecommendations = recommendations.filter((item) => item.status === "pending");
   const pendingActions = actions.filter((item) => item.status === "pending_approval");
   const toHandle = openTasks.length + pendingRecommendations.length + pendingActions.length;
+  const allServices = buildClientServicesView({
+    services, agents,
+    assignedAgentIds: new Set([...assignments, ...projectAssignments].filter((item) => item.enabled).map((item) => item.agent_id)),
+  });
+  const overviewServices = tab === "overview" ? allServices : null;
+  // Onglets : seulement ceux des services du client (l'onglet ouvert reste toujours visible).
+  const subscribedIds = new Set(allServices.services.filter((service) => service.status !== "not-subscribed").map((service) => service.id as string));
+  const shown = (id: TabId, needed: boolean) => needed || tab === id;
+  const serviceLines = overviewServices
+    ? await loadServiceLines(client.id, new Set(overviewServices.services.filter((service) => service.status !== "not-subscribed").map((service) => service.id as ServiceId))).catch(() => [])
+    : [];
   const href = (tabId: TabId) => tabId === "overview" ? `/clients/${client.id}` : `/clients/${client.id}?tab=${tabId}`;
 
   return (
     <>
       <Link href="/clients" className="mb-6 inline-block text-xs text-accent hover:underline">← Tous les clients</Link>
       <PageHeading eyebrow="Dossier client" title={client.name} description={[client.activity, client.geographic_area].filter(Boolean).join(" · ") || "Informations enregistrées dans votre portefeuille."} action={<><Action href={`/acquisition?client=${client.id}#prescriber-title`}>Prescripteurs</Action><Action href={`/clients/${client.id}/edit`}>Modifier</Action></>} />
-      <p className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-sm"><Link href={`/finance?client=${client.id}`} className="text-accent">Prestations & tarifs →</Link><Link href={`/advertising?client=${client.id}`} className="text-accent">Campagnes publicitaires →</Link><Link href={`/analytics?client=${client.id}`} className="text-accent">Voir les performances →</Link></p>
+      <p className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-sm"><Link href={`/finance?client=${client.id}`} className="text-accent">Prestations & tarifs →</Link>{subscribedIds.has("google-ads") && <Link href={`/advertising?client=${client.id}`} className="text-accent">Campagnes publicitaires →</Link>}<Link href={`/analytics?client=${client.id}`} className="text-accent">Voir les performances →</Link></p>
       <Tabs label="Sections du dossier client" current={tab} items={[
-        { id: "overview", label: "Vue d’ensemble", href: href("overview") },
-        { id: "projects", label: "Projets & tâches", href: href("projects"), count: projects.length },
-        { id: "publications", label: "Publications", href: href("publications") },
-        { id: "media", label: "Photothèque", href: href("media") },
-        { id: "ads", label: "Campagnes", href: href("ads") },
+        { id: "overview", label: "Services", href: href("overview") },
+        ...(shown("publications", subscribedIds.has("social")) ? [{ id: "publications", label: "Publications", href: href("publications") }] : []),
+        ...(shown("media", subscribedIds.has("social") || subscribedIds.has("website")) ? [{ id: "media", label: "Photothèque", href: href("media") }] : []),
+        ...(shown("ads", subscribedIds.has("google-ads")) ? [{ id: "ads", label: "Campagnes", href: href("ads") }] : []),
         { id: "health", label: "Données & performance", href: href("health") },
-        { id: "agents", label: "Agents", href: href("agents") },
+        ...(shown("projects", projects.length > 0) ? [{ id: "projects", label: "Projets & tâches", href: href("projects"), count: projects.length }] : []),
         { id: "activity", label: "Activité", href: href("activity") },
+        { id: "agents", label: "Agents et réglages", href: href("agents") },
         { id: "information", label: "Informations", href: href("information") },
       ]} />
 
-      {tab === "overview" && (() => {
-        const servicesView = buildClientServicesView({
-          services, agents,
-          assignedAgentIds: new Set([...assignments, ...projectAssignments].filter((item) => item.enabled).map((item) => item.agent_id)),
-        });
+      {tab === "overview" && overviewServices && (() => {
+        const servicesView = overviewServices;
         return (
           <>
-            <ServicesAgentsSection clientId={client.id} services={servicesView.services} otherServices={servicesView.otherServices} />
+            <ServicesAgentsSection clientId={client.id} services={servicesView.services} otherServices={servicesView.otherServices} lines={serviceLines} />
             {toHandle > 0 && (
               <section aria-labelledby="client-work" className="mt-10">
                 <SectionHeader id="client-work" title="Travail à traiter" count={toHandle} action={<Link href="/work" className="text-sm text-accent hover:underline">Ouvrir Travail</Link>} />

@@ -31,6 +31,10 @@ export function loadTs(path, mocks = {}, globals = {}) {
       // DataForSEO : règles pures du budget ; le journal (base) n'est fourni réel que si un test le demande.
       if (name === "@/lib/dataforseo/budget") return loadTs("lib/dataforseo/budget.ts", { "@/lib/ai/budget": loadTs("lib/ai/budget.ts", { "@/lib/scheduler/recurrence": loadTs("lib/scheduler/recurrence.ts") }) });
       if (name === "@/lib/dataforseo/ledger") return { dataForSeoMeter: () => undefined };
+      // Notifications de défaillance par service : sans effet sauf si un test fournit la sienne.
+      if (name === "@/lib/notifications/alerts") return { notifyServiceAlert: async () => true, serviceAlertHref: () => "/notifications" };
+      // Audit du jour : module pur (texte du push).
+      if (name === "@/lib/agency/daily-audit") return loadTs("lib/agency/daily-audit.ts");
       if (["zod", "react", "react/jsx-runtime", "node:crypto"].includes(name)) return require(name);
       throw new Error(`Unexpected import: ${name}`);
     },

@@ -152,3 +152,30 @@ Mise en service :
    `EMAIL_SENDING_ENABLED=true` et `PUBLICATIONS_OAUTH_BASE_URL` (déjà présents). Redéployer.
 3. Appliquer la migration `20261230000000_email_events_imap`.
 4. Onglet Expéditeur : enregistrer, « Vérifier la boîte et le DNS », puis activer les envois à 10/jour.
+
+## 8. Une boîte par client (prospection pour le compte d'un client, ex. Jrenov)
+
+Chaque client prospecte depuis **sa** boîte, sur **son** domaine dédié, jamais depuis le domaine de son site
+(`jrenov.com` est protégé automatiquement : site du client) ni depuis la boîte de CODE-V. Rien n'est en base : la boîte
+est décrite par des variables Vercel suffixées par le domaine d'envoi (majuscules, tout caractère hors lettre ou chiffre
+devient `_`). Pour `jrenov-pro.fr` :
+
+- obligatoires : `ACQUISITION_SMTP_USERNAME_JRENOV_PRO_FR` (adresse de la boîte), `ACQUISITION_SMTP_PASSWORD_JRENOV_PRO_FR` ;
+- facultatives : `ACQUISITION_SMTP_HOST_…`, `_PORT_…`, `ACQUISITION_IMAP_HOST_…`, `_PORT_…`, `_USERNAME_…`, `_PASSWORD_…`
+  (par défaut : `mail.infomaniak.com`, 465 et 993, mêmes identifiants en IMAP).
+
+La boîte commune (variables sans suffixe) ne sert que son propre domaine. L'onglet Expéditeur de l'espace du client
+affiche les noms exacts des variables manquantes dès que le domaine est enregistré. Chaque boîte est lue en IMAP à chaque
+passage ; une réponse n'est rattachée qu'aux messages partis de la boîte qui l'a reçue. Le reste est déjà propre à
+l'espace du client : cibles (prescripteurs selon l'activité et la zone du client), modèle et rédaction avec ses faits,
+exclusions (« STOP » et désinscription valent pour ce client), mention légale à son nom, préchauffage 10/20/35/50 par
+jour, approbation humaine de chaque message, relance unique à J+5 ouvrés, arrêt d'urgence sur rebonds ou plainte.
+
+Mise en service pour un client :
+1. Acheter le domaine dédié, créer la boîte (ex. `contact@jrenov-pro.fr`) chez Infomaniak, activer DKIM, vérifier SPF
+   et MX, ajouter `_dmarc` TXT `v=DMARC1; p=none; adkim=s; aspf=s;`.
+2. Vercel (Production) : les deux variables obligatoires ci-dessus, puis redéployer.
+3. `/acquisition?client=<id>` : créer l'espace du client, chercher les prescripteurs, transmettre une liste.
+4. Onglet Expéditeur : nom affiché, domaine dédié, partie avant @, raison sociale et adresse du client, enregistrer,
+   « Vérifier la boîte et le DNS ».
+5. Relire et approuver les brouillons, puis activer les envois à 10/jour.

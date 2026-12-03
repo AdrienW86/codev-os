@@ -9,8 +9,8 @@ import { buildExpertDiagnosis } from "@/lib/integrations/google-ads/expert";
 import { adsBusinessSchema } from "@/lib/integrations/google-ads/business-context";
 import { withKeywordSources } from "@/lib/integrations/google-ads/keyword-sources";
 import { openIncident, recordRecommendation } from "@/lib/agents/outputs";
-import { planAutopilot } from "@/lib/ads/autopilot";
-import { applyAutopilot, autopilotJournal, readAutopilotSettings } from "@/lib/ads/autopilot-service";
+import { planAutopilot, planKeywordPauses } from "@/lib/ads/autopilot";
+import { applyAutopilot, applyKeywordPauses, autopilotJournal, readAutopilotSettings } from "@/lib/ads/autopilot-service";
 import type { RunContext } from "@/lib/runs/types";
 
 const day = (date: Date, offset: number) => { const value = new Date(date); value.setUTCDate(value.getUTCDate() + offset); return value.toISOString().slice(0, 10); };
@@ -55,12 +55,20 @@ export async function runExpertAndAutopilot(context: Pick<RunContext, "job" | "a
 
   // Pilote automatique : uniquement si le client l'a activé ET si le serveur l'autorise (sinon aucun appel d'écriture).
   const settings = await readAutopilotSettings(clientId);
-  let autopilot: { mode: string; planned: number; applied: number; uncertain: number; skipped: number } | null = null;
+  let autopilot: { mode: string; planned: number; applied: number; uncertain: number; skipped: number; paused?: number } | null = null;
   if (settings.available && settings.mode !== "off") {
-    const candidates = planAutopilot({ mode: settings.mode, rows, signals, business, clientName: client?.name ?? "", journal: await autopilotJournal(clientId), now, maxPerCampaignWeek: settings.maxPerCampaignWeek });
+    const journal = await autopilotJournal(clientId);
+    const candidates = planAutopilot({ mode: settings.mode, rows, signals, business, clientName: client?.name ?? "", journal, now, maxPerCampaignWeek: settings.maxPerCampaignWeek });
     await authorize();
     const applied = await applyAutopilot(actor, { clientId, account, managerId: manager ?? null, candidates, jobId: job.id });
     autopilot = { mode: settings.mode, planned: candidates.length, ...applied };
+    // Autonomie étendue : pause des mots-clés coûteux sans conversion (jamais budget ni enchères).
+    const pauses = planKeywordPauses({ mode: settings.mode, rows, signals, business, journal, now });
+    if (pauses.length) {
+      await authorize();
+      const paused = await applyKeywordPauses(actor, { clientId, account, managerId: manager ?? null, candidates: pauses, jobId: job.id });
+      autopilot = { ...autopilot, planned: autopilot.planned + pauses.length, uncertain: autopilot.uncertain + paused.uncertain, skipped: autopilot.skipped + paused.skipped, paused: paused.applied };
+    }
   }
   return { findings: findings.length, recommendations, autopilot };
 }

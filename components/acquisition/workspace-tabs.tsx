@@ -13,10 +13,10 @@ import { ProspectingSenderPanel } from "./prospecting-sender-panel";
 import { ADDRESS_CHECK_LABELS, type AddressCheckStatus } from "@/lib/emailing/address-check";
 
 type Tab = "prospects"|"emails"|"senders"|"templates";
-export function AcquisitionWorkspaceTabs({ workspaces, prospects, messages, senders, templates, placesReady = false, prescribersReady = false, prospectingSenders = null, transport = { kind: "resend", mailbox: null }, initialWorkspace, initialTab, sendingReady = false, stats = null }: {
+export function AcquisitionWorkspaceTabs({ workspaces, prospects, messages, senders, templates, placesReady = false, prescribersReady = false, prospectingSenders = null, transportKind = "resend", mailboxes = {}, initialWorkspace, initialTab, sendingReady = false, stats = null }: {
   placesReady?: boolean; prescribersReady?: boolean;
   /** Expéditeurs de prospection (null : migration 20261218000000 non appliquée). */
-  prospectingSenders?: ProspectingSender[] | null; transport?: { kind: "smtp" | "resend"; mailbox: string | null }; initialWorkspace?: string; initialTab?: Tab; sendingReady?: boolean; stats?: Record<string, ProspectingStats> | null;
+  prospectingSenders?: ProspectingSender[] | null; transportKind?: "smtp" | "resend"; mailboxes?: Record<string, string | null>; initialWorkspace?: string; initialTab?: Tab; sendingReady?: boolean; stats?: Record<string, ProspectingStats> | null;
   workspaces: AcquisitionWorkspace[]; prospects: AcquisitionProspect[];
   messages: AcquisitionMessage[]; senders: AcquisitionSender[]; templates: AcquisitionTemplate[];
 }) {
@@ -106,7 +106,7 @@ export function AcquisitionWorkspaceTabs({ workspaces, prospects, messages, send
       {tab==="emails" && active && <EmailsPanel workspace={active} messages={scopedMessages} companyOf={companyOf} sendingReady={sendingReady} stats={stats?.[active.id] ?? null}
         senderReady={Boolean(prospectingSenders?.some(s=>s.workspace_id===active.id&&s.status==="ready"&&s.domain_status==="verified"))} />}
       {tab==="senders" && active && <>
-        <ProspectingSenderPanel workspaceId={active.id} label={active.label} transport={transport} ready={prospectingSenders!==null} sender={prospectingSenders?.find(s=>s.workspace_id===active.id) ?? null} />
+        <ProspectingSenderPanel workspaceId={active.id} label={active.label} transport={{ kind: transportKind, mailbox: mailboxes[active.id] ?? null }} ready={prospectingSenders!==null} sender={prospectingSenders?.find(s=>s.workspace_id===active.id) ?? null} />
         {senders.filter(s=>s.workspace_id===workspace&&s.provider!=="resend").map(s=><p key={s.id} className="mt-2 rounded-lg border border-border p-3 text-sm text-muted">Ancien connecteur : {s.address} · {s.provider} · {s.status} (non utilisé pour la prospection)</p>)}
       </>}
       {tab==="templates" && (templates.filter(t=>t.workspace_id===workspace).length===0?<p className="py-8 text-sm text-muted">Aucun modèle enregistré. Cinq catégories sont prévues et chaque texte devra être contrôlé avant utilisation.</p>:

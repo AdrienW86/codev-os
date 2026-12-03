@@ -10,6 +10,13 @@ const zone = loadTs("lib/acquisition/zone-scan.ts", { "./naf": naf, "./sirene": 
 const website = loadTs("lib/acquisition/website.ts");
 const osm = loadTs("lib/acquisition/osm.ts", { "./prescribers": prescribers, "./website": website });
 const bodacc = loadTs("lib/acquisition/bodacc.ts");
+const maps = loadTs("lib/acquisition/maps.ts", { "./osm": osm });
+const budget = loadTs("lib/dataforseo/budget.ts", { "@/lib/ai/budget": { monthStart: (d) => d } });
+const meterLog = [];
+const dataforseoStubs = {
+  "@/lib/dataforseo/budget": budget,
+  "@/lib/dataforseo/ledger": { dataForSeoMeter: () => ({ reserve: async () => meterLog.length < 1000, record: async (line) => { meterLog.push(line); } }) },
+};
 const csv = loadTs("lib/acquisition/csv.ts", { "./prescribers": prescribers });
 const json = (v) => JSON.parse(JSON.stringify(v));
 
@@ -69,6 +76,8 @@ test("OpenStreetMap : requête bornée, URL et e-mails filtrés, rapprochement S
   const q = osm.buildOverpassQuery({ lat: 48.57, lon: 7.76, radiusKm: 99 });
   assert.match(q, /around:50000,48.57,7.76/);
   assert.match(q, /\[out:json\]/);
+  assert.equal((q.match(/nwr\(/g) ?? []).length, 1, "une seule instruction (requête légère)");
+  assert.match(q, /\[~"\^\(shop\|office\|craft/);
   const places = osm.parseOverpass({ elements: [
     { type: "node", id: 1, tags: { name: "Cabinet Martin", office: "accountant", "ref:FR:SIRET": "123 456 789 00011", website: "cabinet-martin.fr", email: "jean.martin@cabinet-martin.fr" } },
     { type: "way", id: 2, tags: { name: "Boulangerie Dupont SARL", shop: "bakery", "addr:postcode": "67000", phone: "03 88 00 00 00", website: "javascript:alert(1)", email: "contact@boulangerie-dupont.fr" } },
@@ -170,9 +179,11 @@ test("migration additive, une seule recherche active par client, garde-fous serv
 test("enchaînement des phases selon les sources choisies", () => {
   const background = loadTs("lib/acquisition/background.ts", {
     "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
-    "./osm": osm, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null },
+    "./osm": osm, "./maps": maps, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null }, ...dataforseoStubs,
   });
   assert.equal(background.nextPhase("sirene_zone"), "osm");
+  assert.equal(background.nextPhase("osm"), "maps");
+  assert.equal(background.nextPhase("osm", ["osm", "websites"]), "websites");
   assert.equal(background.nextPhase("sirene_zone", ["websites"]), "websites");
   assert.equal(background.nextPhase("osm", ["osm", "bodacc"]), "bodacc");
   assert.equal(background.nextPhase("bodacc", ["osm", "bodacc"]), "done");
@@ -197,6 +208,36 @@ test("balayage par cœur de métier : secteurs, métiers et codes NAF, sans doub
   assert.ok(urls[0].includes("activite_principale=71.11Z") && !urls[0].includes("section_activite_principale"));
 });
 
+test("balayage de zone : un refus temporaire de l'API garde la position atteinte (pas de retour au début)", async () => {
+  const background = loadTs("lib/acquisition/background.ts", {
+    "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
+    "./osm": osm, "./maps": maps, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null }, ...dataforseoStubs,
+  }, { fetch: (...args) => globalThis.fetch(...args), Response });
+  const saves = [];
+  const client = { from: () => ({
+    upsert: (rows) => ({ select: async () => ({ data: rows.map((_, i) => ({ id: String(i) })), error: null }) }),
+    update: (patch) => ({ eq: async () => { saves.push(patch); return { error: null }; } }),
+  }) };
+  const run = { id: "r", workspace_id: "w", phase: "sirene_zone", status: "queued", lat: 45.76, lon: 4.84, radius_km: 20, inserted_count: 0, found_count: 0, api_requests: 0, cursor: {}, progress: {},
+    options: { maxCompanies: 5000, sections: [], nafCodes: ["66.21Z", "71.11Z"] } };
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return calls === 1
+    ? new Response(JSON.stringify({ total_results: 1, total_pages: 1, results: [company("123456789", "66.21Z")] }), { status: 200 })
+    : new Response("{}", { status: 429 }); };
+  try { await background.phaseSireneZone(client, run, Date.now() + 1500); } finally { globalThis.fetch = realFetch; }
+  const last = saves.at(-1);
+  assert.equal(last.status, "running", "passage interrompu sans échec");
+  assert.deepEqual(json(last.cursor.zone.queue.map((p) => p.value)), ["71.11Z"], "66.21Z fait, reprise sur 71.11Z");
+  assert.equal(last.inserted_count, 1);
+});
+
+test("Overpass : requête identifiée (agent nommé), sinon refus HTTP 406", () => {
+  const src = readFileSync("lib/acquisition/background.ts", "utf8");
+  assert.match(src, /fetchJson\(url, \{[\s\S]{0,300}"User-Agent": BOT_USER_AGENT/);
+  assert.match(src, /OVERPASS_MIRRORS/);
+});
+
 test("cœur de métier : formulaire, action et tâche de fond câblés", () => {
   const action = readFileSync("app/(cockpit)/acquisition/actions.ts", "utf8");
   assert.match(action, /resolveZoneScope\(\{ sections: data\.getAll\("zone_sections"\), segments: data\.getAll\("zone_segments"\), nafCodes: parseNafList/);
@@ -204,4 +245,103 @@ test("cœur de métier : formulaire, action et tâche de fond câblés", () => {
   assert.match(readFileSync("lib/acquisition/discovery.ts", "utf8"), /sections: scope\.sections, nafCodes: scope\.nafCodes/);
   const ui = readFileSync("components/acquisition/prescriber-discovery.tsx", "utf8");
   for (const name of ["zone_segments", "zone_sections", "zone_naf"]) assert.ok(ui.includes(`name="${name}"`), name);
+});
+
+test("OpenStreetMap par carreaux : Lyon 20 km découpé en requêtes légères bornées", () => {
+  const tiles = osm.osmTiles({ lat: 45.758, lon: 4.8351, radiusKm: 20 });
+  assert.ok(tiles.length >= 60 && tiles.length <= 100, `carreaux : ${tiles.length}`);
+  for (const [s, w, n, e] of tiles) assert.ok(s < n && w < e && n - s < 0.04);
+  // Le centre est couvert.
+  assert.ok(tiles.some(([s, w, n, e]) => s <= 45.758 && n >= 45.758 && w <= 4.8351 && e >= 4.8351));
+  const q = osm.buildOverpassTileQuery(tiles[0]);
+  assert.match(q, /\[timeout:25\]/);
+  assert.match(q, /nwr\(\d+\.\d{5},\d+\.\d{5},\d+\.\d{5},\d+\.\d{5}\)\["name"\]/);
+});
+
+test("OpenStreetMap par carreaux : instance de secours, carreau en échec sauté, position gardée", async () => {
+  const background = loadTs("lib/acquisition/background.ts", {
+    "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
+    "./osm": osm, "./maps": maps, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null }, ...dataforseoStubs,
+  }, { fetch: (...args) => globalThis.fetch(...args), Response });
+  const saves = [], updates = [];
+  const chain = { eq: () => chain, order: () => chain, range: async () => ({ data: [{ id: "p1", siren: "123456789", siret: "12345678900011", company_name: "Cabinet Martin", postal_code: "69003" }], error: null }) };
+  const client = { from: () => ({
+    select: () => chain,
+    update: (patch) => ({ eq: async (_c, id) => { (id === "r" ? saves : updates).push(patch); return { error: null }; } }),
+  }) };
+  const run = { id: "r", workspace_id: "w", phase: "osm", status: "enriching", lat: 45.758, lon: 4.8351, radius_km: 4, cursor: {}, progress: {}, options: {} };
+  const realFetch = globalThis.fetch;
+  const hosts = [];
+  const place = { elements: [{ type: "node", id: 9, tags: { name: "Cabinet Martin", "ref:FR:SIRET": "12345678900011", website: "cabinet-martin.fr" } }] };
+  const replies = [502, place, 502, 502];
+  globalThis.fetch = async (url) => {
+    hosts.push(new URL(url).host);
+    const r = replies.length ? replies.shift() : { elements: [] };
+    return typeof r === "number" ? new Response("", { status: r }) : new Response(JSON.stringify(r), { status: 200 });
+  };
+  try { await background.phaseOsm(client, run, Date.now() + 60_000); } finally { globalThis.fetch = realFetch; }
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].osm_website, "https://cabinet-martin.fr/");
+  assert.notEqual(hosts[0], hosts[1], "instance de secours après un refus");
+  const last = saves.at(-1);
+  assert.equal(last.progress.osm_tiles, 4);
+  assert.equal(last.progress.osm_tiles_done, 4);
+  assert.equal(last.progress.osm_failed_tiles, 1);
+  assert.equal(last.progress.osm_matched, 1);
+  assert.equal(last.phase, "maps");
+});
+
+test("Google Maps : recherches par métier et code postal, plafonnées, rapprochement prudent", () => {
+  const t = (id, name, postalCode, segment, city = "LYON 3EME") => ({ id, siren: null, siret: null, name, postalCode, segment, city });
+  const targets = [
+    t("a", "CABINET DUPONT IMMOBILIER", "69003", "property_managers"), t("b", "SYNDIC MARTIN", "69003", "property_managers"), t("c", "REGIE X", "69003", "property_managers"),
+    t("d", "ARCHI Y", "69100", "architects", "VILLEURBANNE"), t("e", "COMPTA Z", "69003", "accountants"),
+  ];
+  const plan = maps.planMapsQueries(targets);
+  assert.deepEqual(json(plan), [{ segment: "property_managers", postcode: "69003", city: "LYON 3EME", keyword: "syndic de copropriété 69003 Lyon" }]);
+  assert.equal(maps.planMapsQueries(Array.from({ length: 900 }, (_, i) => t(String(i), "N" + i, String(69000 + (i % 300)), "architects")), 250).length, 250);
+  const places = maps.parseMapsResults({ tasks: [{ status_code: 20000, result: [{ items: [
+    { type: "maps_search", title: "Dupont Immobilier", place_id: "P1", address_info: { zip: "69003", city: "Lyon" }, url: "https://dupont-immo.fr/", phone: "+33 4 00" },
+    { type: "maps_search", title: "Syndic Martin", place_id: "P2", address: "1 rue X, 69003 Lyon", url: "syndic-martin.fr" },
+    { type: "maps_search", title: "Régie sans site", place_id: "P3", address_info: { zip: "69003" } },
+    { type: "maps_search", title: "Cabinet Dupont", place_id: "P4", address_info: { zip: "69007" }, url: "https://autre.fr" },
+  ] }] }] });
+  assert.equal(places.length, 4);
+  const m = maps.matchMaps(targets, places);
+  assert.equal(m.get("a")?.website, "https://dupont-immo.fr/", "nom contenu, même code postal");
+  assert.equal(m.get("b")?.website, "https://syndic-martin.fr/", "nom identique");
+  assert.equal(m.size, 2, "sans site ou autre code postal : écartés");
+});
+
+test("Google Maps : phase en tâche de fond, coût journalisé, sans identifiants on passe à la suite", async () => {
+  const background = loadTs("lib/acquisition/background.ts", {
+    "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) }, "./prescribers": prescribers, "./sirene": sirene, "./zone-scan": zone,
+    "./osm": osm, "./maps": maps, "./bodacc": bodacc, "./website": website, "./safe-fetch": { safeFetchPage: async () => null }, ...dataforseoStubs,
+  }, { fetch: (...args) => globalThis.fetch(...args), Response, Buffer });
+  const saves = [], updates = [];
+  const rows = ["DUPONT IMMOBILIER", "SYNDIC MARTIN", "REGIE X"].map((n, i) => ({ id: "p" + i, siren: "12345678" + i, siret: null, company_name: n, postal_code: "69003", segment: "property_managers", city: "LYON" }));
+  const chain = { eq: () => chain, order: () => chain, range: async () => ({ data: rows, error: null }) };
+  const client = { from: () => ({ select: () => chain, update: (patch) => ({ eq: async (_c, id) => { (id === "r" ? saves : updates).push(patch); return { error: null }; } }) }) };
+  const run = () => ({ id: "r", workspace_id: "w", phase: "maps", status: "enriching", lat: 45.76, lon: 4.84, radius_km: 20, cursor: {}, progress: {}, options: {} });
+  await background.phaseMaps(client, run(), Date.now() + 60_000, {});
+  assert.equal(saves.at(-1).phase, "bodacc");
+  assert.equal(saves.at(-1).progress.maps_error, "DataForSEO non configuré");
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init) => { sent.push({ url, body: JSON.parse(init.body), auth: init.headers.Authorization });
+    return new Response(JSON.stringify({ cost: 0.004, tasks: [{ status_code: 20000, result: [{ items: [{ type: "maps_search", title: "Dupont Immobilier", place_id: "P1", address_info: { zip: "69003" }, url: "https://dupont-immo.fr" }] }] }] }), { status: 200 }); };
+  meterLog.length = 0;
+  try { await background.phaseMaps(client, run(), Date.now() + 60_000, { DATAFORSEO_LOGIN: "l", DATAFORSEO_PASSWORD: "p" }); } finally { globalThis.fetch = realFetch; }
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, "https://api.dataforseo.com/v3/serp/google/maps/live/advanced");
+  assert.equal(sent[0].body[0].keyword, "syndic de copropriété 69003 Lyon");
+  assert.match(sent[0].auth, /^Basic /);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].places_website, "https://dupont-immo.fr/");
+  assert.equal(meterLog.length, 1);
+  assert.equal(meterLog[0].costUsd, 0.004);
+  const last = saves.at(-1);
+  assert.equal(last.phase, "bodacc");
+  assert.equal(last.progress.maps_matched, 1);
+  assert.equal(last.progress.maps_cost_usd, 0.004);
 });

@@ -13,7 +13,7 @@ import { evaluateAcquisitionDispatch } from "./connector-gates";
 import { resolveProspectingSender } from "./prospecting-sender";
 import { activeTransport, readProspectingSender, workspaceProtectedDomains } from "./sender-service";
 import { sendSmtpEmail } from "@/lib/providers/smtp";
-import { prospectingMessageId, prospectingTransport, smtpSendingStatus } from "./mailbox";
+import { mailboxForDomain, prospectingMessageId, prospectingTransport, smtpSendingStatus } from "./mailbox";
 import { syncProspectingMailbox, type MailboxSyncResult } from "./mailbox-sync";
 import { FOLLOW_UP_BUSINESS_DAYS, composeProspectingText, followUpMessage, unsubscribeLink } from "./outreach-mail";
 import { auditOutreachDraft } from "./outreach";
@@ -166,7 +166,7 @@ export async function saveSendingSettings(actor: Admin, workspaceId: string, inp
   const dailyLimit = Number.isSafeInteger(input.dailyLimit) ? Math.max(0, Math.min(50, input.dailyLimit)) : 0;
   if (input.enabled) {
     const sender = await readProspectingSender(workspace.id);
-    if (!resolveProspectingSender(sender ?? null, await workspaceProtectedDomains(workspace.id), activeTransport())) return { ok: false, message: "Expéditeur non prêt : configurez et vérifiez l'expéditeur (onglet Expéditeur)." };
+    if (!resolveProspectingSender(sender ?? null, await workspaceProtectedDomains(workspace.id), activeTransport(sender?.sending_domain))) return { ok: false, message: "Expéditeur non prêt : configurez et vérifiez l'expéditeur (onglet Expéditeur)." };
     const status = serverSendingStatus();
     if (!status.enabled) return { ok: false, message: status.reason };
     if (!oauthBaseUrl()) return { ok: false, message: "URL publique manquante (PUBLICATIONS_OAUTH_BASE_URL) : lien de désinscription impossible." };
@@ -220,7 +220,7 @@ export async function runProspectingSendTick(now = new Date()): Promise<TickResu
     if (!inSendWindow(now, workspace.timezone)) continue;
     result.workspaces++;
     const sender = await readProspectingSender(workspace.id);
-    const resolved = resolveProspectingSender(sender ?? null, await workspaceProtectedDomains(workspace.id), activeTransport());
+    const resolved = resolveProspectingSender(sender ?? null, await workspaceProtectedDomains(workspace.id), activeTransport(sender?.sending_domain));
     if (!sender || !resolved) { result.skipped++; continue; }
     const health = await reputation(workspace.id, now);
     if (!health) { result.skipped++; continue; }
@@ -291,7 +291,7 @@ async function sendOne(
   try {
     const text = composeProspectingText(m.body_text, sender, link, prospect.contact_email_source);
     const sent = sender.provider === "infomaniak"
-      ? await sendSmtpEmail({ to: email, subject: m.subject, text, headers, from: sender.from, replyTo: sender.replyTo, messageId: prospectingMessageId(m.id, sender.domain) })
+      ? await sendSmtpEmail({ to: email, subject: m.subject, text, headers, from: sender.from, replyTo: sender.replyTo, messageId: prospectingMessageId(m.id, sender.domain) }, mailboxForDomain(sender.domain)?.smtp ?? null)
       : await sendEmail({ to: email, subject: m.subject, text, headers, idempotencyKey: m.idempotency_key ?? `acq:${m.id}`, from: sender.from, replyTo: sender.replyTo });
     await db().from("acquisition_messages").update({ state: "sent", sent_at: now.toISOString(), provider_message_id: sent.id, sender_id: senderId, last_error: null }).eq("id", m.id);
     // Relance éventuelle : programmée à J+5 ouvrés (envoyée dans les créneaux suivants, mêmes verrous).

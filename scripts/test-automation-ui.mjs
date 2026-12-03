@@ -160,7 +160,7 @@ try {
     // Exercise the real admin navigation, including the mobile menu.
     await page.goto(base + "/reports/" + ids.report);
     await page.getByRole("heading", { level: 1, name: "Protection Nuisibles — fixture", exact: true }).waitFor();
-    if (name === "mobile") await page.locator("details > summary").click();
+    if (name === "mobile") await page.locator("#mobile-menu > summary").click();
     const navigation = page.getByRole("navigation", { name: "Navigation principale" }).filter({ visible: true });
     await navigation.getByRole("link", { name: "Paramètres", exact: true }).click();
     await page.getByRole("heading", { name: "Paramètres", exact: true }).waitFor();

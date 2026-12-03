@@ -77,3 +77,15 @@ test("transmission câblée : administrateur, brouillons uniquement, exclusions 
   assert.match(action, /export async function handoffToEmailAction\(data: FormData\) \{\n  await requireAdmin\(\);/);
   assert.match(readFileSync("components/acquisition/workspace-tabs.tsx", "utf8"), /action=\{handoffToEmailAction\}/);
 });
+
+test("nom d'usage : enseignes et forme juridique retirées, contrôle de personnalisation sur ce nom", () => {
+  assert.equal(outreach.displayCompanyName("ASSUREMENT VOTRE (ASSUREMENT VOTRE)"), "Assurement Votre");
+  assert.equal(outreach.displayCompanyName("SARL ACROPOLE TRANSACTIONS"), "Acropole Transactions");
+  assert.equal(outreach.displayCompanyName("OBA ARCHITECTE SELARL (OBAA)"), "Oba Architecte");
+  assert.equal(outreach.displayCompanyName("M&O IMMOBILIER (MALOY'S IMMOBILIER - MALO IMMOBILIER)"), "M&O Immobilier");
+  assert.equal(outreach.displayCompanyName("Atelier Dupont"), "Atelier Dupont");
+  assert.equal(outreach.displayCompanyName("(X)"), "(X)");
+  const body = "Bonjour,\n\nAssurement Votre conseille ses assurés à Lyon. Auriez-vous 10 minutes pour en parler ?";
+  const audit = outreach.auditOutreachDraft({ subject: "Assurement Votre et Jrenov", body }, "ASSUREMENT VOTRE (ASSUREMENT VOTRE)");
+  assert.ok(!audit.issues.some((i) => i.code === "not_personal"));
+});

@@ -16,7 +16,7 @@ export type AdsWorkspaceTables = {
   admin_notification_reads: Table<{ notification_id: string; user_id: string; read_at: string; dismissed_at: string | null }, { notification_id: string; user_id: string; dismissed_at?: string | null }>;
   admin_notification_preferences: Table<{ user_id: string; categories: string[]; push_enabled: boolean; push_categories: string[] }, { user_id: string; categories: string[]; push_enabled: boolean; push_categories: string[] }>;
   admin_push_subscriptions: Table<{ id: string; user_id: string; device_id: string; endpoint: string; keys: Json; created_at: string }, { user_id: string; device_id: string; endpoint: string; keys: Json }>;
-  admin_push_deliveries: Table<PushDelivery, { notification_id: string; subscription_id: string; state?: string; token?: string | null; updated_at?: string }>;
+  admin_push_deliveries: Table<PushDelivery, { notification_id: string; subscription_id: string; state?: string; token?: string | null; created_at?: string; updated_at?: string }>;
 };
 export type AdsWorkspaceFunctions = {
   codev_record_ads_report_outcome: { Args: { p_occurrence: string; p_job: string; p_worker: string; p_phase: string; p_state: string; p_reason: string | null }; Returns: boolean };

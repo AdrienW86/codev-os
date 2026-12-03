@@ -164,6 +164,13 @@ export function readCompetition(value: unknown): CompetitionSnapshot | null {
   };
 }
 
+/** Place gagnée ou perdue par la fiche du client entre deux relevés de même source (null : rien à signaler). */
+export function rankChange(snapshot: CompetitionSnapshot, previous: CompetitionSnapshot | null): { from: number | null; to: number | null } | null {
+  if (!previous || previous.source !== snapshot.source || previous.keyword !== snapshot.keyword) return null;
+  if (previous.rank === snapshot.rank) return null;
+  return { from: previous.rank, to: snapshot.rank };
+}
+
 const fr = (value: number) => String(value).replace(".", ",");
 export function evaluateCompetition(snapshot: CompetitionSnapshot, previous: CompetitionSnapshot | null): CompetitionFinding[] {
   const out: CompetitionFinding[] = [];

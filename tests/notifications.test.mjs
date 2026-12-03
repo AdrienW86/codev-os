@@ -63,7 +63,10 @@ const sub = (id) => ({ id, device_id: id, user_id: "test_admin", endpoint: "http
 const N = (n) => `aaaaaaaa-0000-4000-8000-00000000000${n}`, D = (n) => `dddddddd-0000-4000-8000-00000000000${n}`;
 
 test("Only publication failures, the monthly batch notice and negative Google reviews notify (bell, list, badge)", async () => {
-  assert.deepEqual([...schema.alertCategories], ["delivery_failed", "publication_review", "negative_review"]);
+  assert.deepEqual([...schema.alertCategories], ["delivery_failed", "publication_review", "negative_review", "ads_alert", "site_performance", "local_rank"]);
+  for (const category of ["ads_alert", "site_performance", "local_rank"]) assert.equal(schema.isNotifiable({ category, event_key: `${category}:x` }), true);
+  assert.equal(schema.safeNotificationHref(`/clients/${deviceId}?tab=ads`), `/clients/${deviceId}?tab=ads`);
+  assert.equal(schema.safeNotificationHref(`/clients/${deviceId}?tab=evil`), "/notifications");
   assert.equal(schema.isNotifiable({ category: "negative_review", event_key: "negative-review:abc" }), true);
   for (const row of [{ category: "publication_review", event_key: "publication-review:day:2026-11-20" }, { category: "media_missing", event_key: "media-missing:x:2026-11-20" }, { category: "incident", event_key: "incident:x" }, { category: "analysis_failed", event_key: "analysis:x:failed" }, { category: "analysis_completed", event_key: "analysis:x:completed" }, { category: "report_ready", event_key: "report:x" }, { category: "blog_scheduled", event_key: "blog-scheduled:x" }, { category: "media_received", event_key: "x" }])
     assert.equal(schema.isNotifiable(row), false, row.event_key);
@@ -140,4 +143,15 @@ test("Bell list hides an uncertain alert during its 2 h grace period only", () =
   assert.equal(resolution.withinUncertainGrace({ event_key: key, created_at: "2026-12-03T09:00:00Z" }, now), true);
   assert.equal(resolution.withinUncertainGrace({ event_key: key, created_at: "2026-12-03T07:30:00Z" }, now), false);
   assert.equal(resolution.withinUncertainGrace({ event_key: `publication-delivery:${D(1)}:failed`, created_at: "2026-12-03T09:59:00Z" }, now), false);
+});
+
+test("Service alert migration allows the new categories and client tabs the code writes", () => {
+  const sql = readFileSync("supabase/migrations/20261235000000_service_alert_notifications.sql", "utf8");
+  for (const category of ["ads_alert", "site_performance", "local_rank"]) assert.equal((sql.match(new RegExp(`'${category}'`, "g")) ?? []).length >= 5, true, category);
+  assert.match(sql, /\?tab=\(media\|ads\|health\|overview\)/);
+  const alerts = loadTs("lib/notifications/alerts.ts", { "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) } });
+  for (const [category, tab] of [["ads_alert", "ads"], ["site_performance", "health"], ["local_rank", "overview"]]) {
+    const href = alerts.serviceAlertHref(category, deviceId);
+    assert.equal(href, `/clients/${deviceId}?tab=${tab}`); assert.equal(schema.safeNotificationHref(href), href);
+  }
 });

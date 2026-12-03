@@ -97,5 +97,8 @@ async function repeatedFailure(db: Db, eventKey: string | null | undefined, noti
 /** Texte discret (aucun contenu client) : l'avis mensuel ou une publication en échec. */
 export function pushBody(notification: { event_key?: string | null }) {
   if (notification.event_key?.startsWith("negative-review:")) return "Nouvel avis Google négatif : une réponse est prête à relire.";
+  if (notification.event_key?.startsWith("ads_alert:")) return "Une campagne Google Ads est en difficulté.";
+  if (notification.event_key?.startsWith("site_performance:")) return "Le test de performance d'un site est mauvais.";
+  if (notification.event_key?.startsWith("local_rank:")) return "Une fiche Google a changé de place dans le classement local.";
   return notification.event_key?.startsWith(MONTHLY_REVIEW_PREFIX) ? "Les publications du mois sont prêtes : validez-les par lot." : "Une publication ou un envoi a échoué.";
 }

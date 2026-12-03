@@ -12,7 +12,7 @@ test("Scheduled monitor uses persisted client tracking, freezes scope and exclud
   const monitor = loadTs("lib/ads/run.ts", {
     "@/lib/connections/sync": { recordSync: async () => {} }, "@/lib/supabase/server": { getSupabaseServerClient: () => fake.client },
     "@/lib/providers/google-ads": { campaignMetrics: async () => [row("tracked", "SEARCH", 10), row("untracked", "SEARCH", 999), row("lsa", "LOCAL_SERVICES", 999)] },
-    "@/lib/providers/errors": errors, "@/lib/ads/anomalies": anomalies, "@/lib/agents/outputs": {}, "@/lib/runs/types": types, "@/lib/ads/daily-reading-service": { readAdsAnomalies: async () => ({ readings: null, reason: "test" }) },
+    "@/lib/providers/errors": errors, "@/lib/ads/anomalies": anomalies, "@/lib/agents/outputs": { resolveIncident: async () => 0 }, "@/lib/runs/types": types, "@/lib/ads/daily-reading-service": { readAdsAnomalies: async () => ({ readings: null, reason: "test" }) },
     "@/lib/ads/expert-run": { runExpertAndAutopilot: async () => ({ findings: 2, recommendations: 1, autopilot: null }) }, "@/lib/integrations/google-ads/tracking-store": { readCampaignTracking: async () => ({ available: true, ids: ["tracked", "lsa"], revision: 3 }) },
   });
   const result = await monitor.monitorAdsRun({ job: { client_id: "client-a" }, agent: { id: "agent" }, actor: {}, now: new Date("2026-10-10T12:00:00Z"), runId: "run" });
@@ -37,7 +37,7 @@ test("Monitor: AI reading enriches only new anomalies; fixed text kept when the 
       "@/lib/connections/sync": { recordSync: async () => {} }, "@/lib/supabase/server": { getSupabaseServerClient: () => fake.client },
       "@/lib/providers/google-ads": { campaignMetrics: async () => [{ id: "c1", type: "SEARCH", name: "Dératisation", status: "ENABLED", impressions: 900, clicks: 41, cost: 84.5, conversions: 0, budget: 15 }] },
       "@/lib/providers/errors": errors, "@/lib/ads/anomalies": anomalies, "@/lib/runs/types": types,
-      "@/lib/agents/outputs": { openIncident: async () => ({ id: "inc", created }), recordRecommendation: async (_a, rec) => { recs.push(rec); return { id: "rec" }; }, prepareAction: async (_a, action) => { actions.push(action); } },
+      "@/lib/agents/outputs": { resolveIncident: async () => 0, openIncident: async () => ({ id: "inc", created }), recordRecommendation: async (_a, rec) => { recs.push(rec); return { id: "rec" }; }, prepareAction: async (_a, action) => { actions.push(action); } },
       "@/lib/ads/daily-reading-service": { readAdsAnomalies: async (...args) => { asked.push(args); return readAdsAnomalies(); } },
       "@/lib/ads/expert-run": { runExpertAndAutopilot: async () => null }, "@/lib/integrations/google-ads/tracking-store": { readCampaignTracking: async () => ({ available: true, ids: null, revision: 1 }) },
     });
@@ -51,4 +51,12 @@ test("Monitor: AI reading enriches only new anomalies; fixed text kept when the 
   assert.match(failed.recs[0].reason, /Vérifier les conversions principales/); assert.match(failed.result.summary, /Lecture IA non ajoutée \(IA indisponible\)/);
   const known = await run(() => { throw new Error("should not be called"); }, false);
   assert.equal(known.asked.length, 0); assert.equal(known.recs.length, 0);
+});
+
+test("Anomalies: clicks collapsing or CPC jumping (fewer clicks for the budget) are flagged", () => {
+  const row = (id, clicks, cost, conversions = 2) => ({ id, name: id, status: "ENABLED", impressions: 1000, clicks, cost, conversions, budget: 40 });
+  const found = anomalies.detectAdsAnomalies([row("drop", 4, 30), row("cpc", 15, 105), row("ok", 90, 300)], [row("drop", 90, 300), row("cpc", 30, 105), row("ok", 85, 290)]);
+  assert.deepEqual([...found.map((a) => `${a.campaignId}:${a.rule}`)], ["drop:clicks_drop", "cpc:cpc_spike"]);
+  assert.match(found[1].detail, /3,50 € à 7,00 €/);
+  for (const rule of anomalies.ADS_ANOMALY_RULES) assert.equal(typeof anomalies.adsAnomalyLabels[rule], "string");
 });

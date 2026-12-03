@@ -13,7 +13,8 @@ import {localCompetitionTransport,type LocalCompetitionTransport} from '@/lib/in
 import {dataForSeoMeter,type DataForSeoMeter} from '@/lib/dataforseo/ledger';
 import {estimateTaskUsd,responseCostUsd} from '@/lib/dataforseo/budget';
 import {LISTING_KEY,LISTING_PROVIDER,readListingLocation} from '@/lib/local-geogrid/model';
-import {COMPETITION_CODES,COMPETITION_PROVIDER,LOCAL_SOURCES,PLACES_RETENTION_DAYS,buildCompetition,competitionDue,competitionFingerprint,competitionKeyword,competitionTarget,evaluateCompetition,readCompetition,readDataForSeoResults,readPlacesResults,type CompetitionSnapshot,type LocalSource,type LocalTarget} from './model';
+import {notifyServiceAlert} from '@/lib/notifications/alerts';
+import {rankChange,COMPETITION_CODES,COMPETITION_PROVIDER,LOCAL_SOURCES,PLACES_RETENTION_DAYS,buildCompetition,competitionDue,competitionFingerprint,competitionKeyword,competitionTarget,evaluateCompetition,readCompetition,readDataForSeoResults,readPlacesResults,type CompetitionSnapshot,type LocalSource,type LocalTarget} from './model';
 
 const ACTOR:Actor={kind:'system',worker:'local-competition-weekly'};
 const FAILURE_ACTION='local_competition.collect_failed';
@@ -90,7 +91,10 @@ export async function runLocalCompetitionTick(now=new Date(),deps:LocalCompetiti
   // Constats sur la meilleure source relevée (Google Maps si DataForSEO, sinon Places), comparée à son relevé précédent.
   const primary=snapshots[0];
   const previousRow=rows.find(row=>row.client_id===target.clientId&&row.metric_key===primary.source&&row.period_end<today);
-  const findings=evaluateCompetition(primary,previousRow?readCompetition(previousRow.data):null);
+  const previousSnapshot=previousRow?readCompetition(previousRow.data):null;
+  const findings=evaluateCompetition(primary,previousSnapshot);
+  // Fiche qui gagne ou perd une place (règle du 2026-12-03) : une notification par relevé.
+  if(rankChange(primary,previousSnapshot))await notifyServiceAlert('local_rank',target.clientId,`${target.clientId}:${today}`);
   const canRecommend=(await clientContextDenied(agent,target.clientId))===null;
   const open=new Set<string>();
   for(const finding of findings){

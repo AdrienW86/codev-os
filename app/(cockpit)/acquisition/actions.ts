@@ -15,7 +15,8 @@ import { handoffToEmailProspecting } from "@/lib/acquisition/handoff";
 import { HANDOFF_MAX } from "@/lib/acquisition/outreach";
 import { requireAdminWriter } from "@/lib/core/guards";
 import { checkProspectingSenderDomain, saveProspectingSender } from "@/lib/acquisition/sender-service";
-import { APPROVE_MAX, approveMessages, cancelMessage, saveSendingSettings, updateDraft } from "@/lib/acquisition/send-service";
+import { APPROVE_MAX, cancelMessage, saveSendingSettings, updateDraft } from "@/lib/acquisition/send-service";
+import { excludeSelection, setAutopilot, validateSelection } from "@/lib/acquisition/plan-service";
 
 const sourcesFrom = (data: FormData) => data.getAll("sources").filter((v): v is EnrichmentSource => typeof v === "string" && (ENRICHMENT_SOURCES as string[]).includes(v));
 
@@ -229,13 +230,22 @@ export async function updateDraftAction(data: FormData) {
   await emailsOutcome(workspaceId, (actor) => updateDraft(actor, workspaceId, id, { subject: text(data, "subject", 240), body: text(data, "body", 8000) }));
 }
 
-/** Confirmation cruciale : case cochée et nombre d'e-mails retapé. */
-export async function approveMessagesAction(data: FormData) {
+/** Boîte d'envoi : valider ou exclure les e-mails cochés (aucun envoi immédiat, le plan fixe le jour). */
+export async function inboxSelectionAction(data: FormData) {
   const workspaceId = text(data, "workspace_id", 36);
-  const ids = data.getAll("ids").filter((v): v is string => typeof v === "string" && uuid.test(v)).slice(0, APPROVE_MAX);
-  if (data.get("confirm") !== "on" || text(data, "confirm_count", 4) !== String(ids.length))
-    await emailsOutcome(workspaceId, async () => ({ ok: false, message: "Confirmation requise : cochez la case et indiquez le nombre exact d'e-mails sélectionnés." }));
-  await emailsOutcome(workspaceId, (actor) => approveMessages(actor, workspaceId, ids, { followUp: data.get("follow_up") === "on" }));
+  const ids = data.getAll("ids").filter((v): v is string => typeof v === "string" && uuid.test(v)).slice(0, 500);
+  const intent = text(data, "intent", 10);
+  if (intent === "exclude") await emailsOutcome(workspaceId, (actor) => excludeSelection(actor, workspaceId, ids));
+  await emailsOutcome(workspaceId, (actor) => validateSelection(actor, workspaceId, ids.slice(0, APPROVE_MAX)));
+}
+
+/** Cycle mensuel automatique : l'activer vaut accord pour la validation sans réponse sous 5 jours (case à cocher). */
+export async function autopilotAction(data: FormData) {
+  const workspaceId = text(data, "workspace_id", 36);
+  const enabled = text(data, "mode", 10) === "enable";
+  if (enabled && data.get("confirm") !== "on")
+    await emailsOutcome(workspaceId, async () => ({ ok: false, message: "Cochez la case pour activer le cycle automatique." }));
+  await emailsOutcome(workspaceId, (actor) => setAutopilot(actor, workspaceId, { enabled, followUp: !enabled || data.get("follow_up") === "on" }));
 }
 
 export async function cancelMessageAction(data: FormData) {

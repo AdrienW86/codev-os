@@ -19,7 +19,7 @@ import type { ReportKind, ReportRow, ReportStatus } from "@/lib/supabase/core.ty
 import { syncVercelAnalytics } from "@/lib/vercel-analytics/sync";
 import { addDays, dayCount, normalizeProperty } from "@/lib/integrations/search-console/model";
 import { gatherReportDocuments, type DocumentAccess } from "@/lib/reports/documents/gather";
-import { clientDocuments, reportDocumentLabels } from "@/lib/reports/documents/model";
+import { clientDocuments, reportDocumentLabels, type ReportDocumentKey } from "@/lib/reports/documents/model";
 import { documentPdfFilename, renderReportDocumentPdf } from "@/lib/reports/documents/pdf";
 import { documentsSummary } from "@/lib/reports/documents/build";
 import { gatherReportExtras } from "@/lib/reports/extras-service";
@@ -84,7 +84,7 @@ async function gatherSearchConsoleHistory(clientId: string, period: Period): Pro
 export type GenerateResult = { status: "created" | "updated" | "frozen"; id: string; version: number };
 
 /** Génère (ou régénère en nouvelle version) le rapport d'une période. Un rapport envoyé ou archivé n'est jamais modifié. */
-export async function generateReport(actor: Actor, input: { clientId: string; kind: RecurringReportKind; today: string; period?: Period; lease?: { jobId: string; worker: string } }): Promise<GenerateResult> {
+export async function generateReport(actor: Actor, input: { clientId: string; kind: RecurringReportKind; today: string; period?: Period; lease?: { jobId: string; worker: string }; service?: ReportDocumentKey | null; custom?: boolean }): Promise<GenerateResult> {
   if (!uuid.test(input.clientId)) fail("client");
   await requireReportVersionStorage();
   const period = input.period ?? previousPeriod(input.kind, input.today);
@@ -94,6 +94,8 @@ export async function generateReport(actor: Actor, input: { clientId: string; ki
   // administrateur ou le bail du job de génération ; sans l'un ni l'autre, il est signalé comme non inclus.
   const access: DocumentAccess | null = actor.kind === "admin" ? { kind: "admin" } : input.lease ? { kind: "system", lease: input.lease } : null;
   const gathered = await gatherReportDocuments(input.clientId, period, data, access ?? { kind: "system", lease: { jobId: "", worker: "" } });
+  // Rapport d'un seul service (envoi manuel) : seul le document de ce service est joint.
+  if (input.service) gathered.documents = gathered.documents.filter((document) => document.key === input.service);
   if (gathered.documents.length) {
     (built.client as typeof built.client & { documents?: unknown }).documents = gathered.documents;
     built.client.empty = false;
@@ -102,6 +104,7 @@ export async function generateReport(actor: Actor, input: { clientId: string; ki
   }
   // Rapport mensuel : synthèse rédigée par l'Agent Rapport à partir des seules lignes du rapport client (chiffres
   // vérifiés). Refusée ou indisponible : le résumé calculé reste. Le rapport reste « à valider » avant tout envoi.
+  if (input.custom) built.title = `${input.service ? `Rapport ${reportDocumentLabels[input.service]}` : "Rapport global"} — ${data.client?.name ?? ""} — ${periodLabel("custom", period)}`.slice(0, 200);
   if (input.kind === "monthly" && !built.client.empty) {
     const computed = built.client.summary;
     const synthesis = await synthesizeReport(input.clientId, { clientName: data.client?.name ?? "", kind: input.kind, period, highlights: built.client.highlights,
@@ -110,7 +113,7 @@ export async function generateReport(actor: Actor, input: { clientId: string; ki
     else built.internal.sections.push({ title: "Synthèse IA", lines: [`Non utilisée : ${synthesis.reason}. Résumé calculé conservé.`] });
     // Agent Bilan client : le bilan du mois, premier document joint et corps de l'e-mail d'envoi. Il ne reprend que le
     // travail enregistré et les chiffres déjà calculés ; il suit la même approbation et le même envoi confirmé.
-    const bilan = buildClientBilan({ clientName: data.client?.name ?? "", period, input: data, client: built.client, documents: gathered.documents });
+    const bilan = input.service ? null : buildClientBilan({ clientName: data.client?.name ?? "", period, input: data, client: built.client, documents: gathered.documents });
     if (bilan) {
       (built.client as typeof built.client & { documents?: unknown }).documents = [bilan, ...gathered.documents];
       built.internal.sections.push({ title: "Bilan client (à relire avant envoi)", lines: [bilan.summary, ...bilan.tables.flatMap((table) => table.rows.map((row) => row.join(" · "))), ...bilan.notes] });
@@ -121,7 +124,8 @@ export async function generateReport(actor: Actor, input: { clientId: string; ki
     ...gathered.warnings,
   ] });
   const supabase = db();
-  const { data: existing, error } = await supabase.from("reports").select("id,status,version,client_content").eq("client_id", input.clientId).eq("kind", input.kind).eq("period_start", period.start).maybeSingle();
+  // Rapport à la demande (période ou service choisis) : toujours un nouveau rapport, jamais celui du mois ou de la semaine.
+  const { data: existing, error } = input.custom ? { data: null, error: null } : await supabase.from("reports").select("id,status,version,client_content").eq("client_id", input.clientId).eq("kind", input.kind).eq("period_start", period.start).maybeSingle();
   if (error) fail("read");
   const now = new Date().toISOString();
   const content = { internal_content: built.internal as unknown as Json, client_content: built.client as unknown as Json, summary: built.client.summary.slice(0, 4000), title: built.title.slice(0, 200) };
@@ -134,9 +138,9 @@ export async function generateReport(actor: Actor, input: { clientId: string; ki
     await writeAudit(actor, { action: "report.regenerated", resource_type: "report", resource_id: existing.id, metadata: { version } });
     return { status: "updated", id: existing.id, version };
   }
-  const { data: created, error: insertError } = await supabase.from("reports").insert({ client_id: input.clientId, kind: input.kind, period_start: period.start, period_end: period.end, status: "ready_for_review", version: 1, generated_at: now, ...content }).select("id").single();
+  const { data: created, error: insertError } = await supabase.from("reports").insert({ client_id: input.clientId, kind: input.custom ? "custom" : input.kind, period_start: period.start, period_end: period.end, status: "ready_for_review", version: 1, generated_at: now, ...content, ...(input.custom ? { scope: { service: input.service ?? "all", start: period.start, end: period.end } as Json } : {}) }).select("id").single();
   if (insertError || !created) fail("insert");
-  await writeAudit(actor, { action: "report.generated", resource_type: "report", resource_id: created!.id, metadata: { client_id: input.clientId, kind: input.kind, period_start: period.start } });
+  await writeAudit(actor, { action: "report.generated", resource_type: "report", resource_id: created!.id, metadata: { client_id: input.clientId, kind: input.custom ? "custom" : input.kind, period_start: period.start, ...(input.custom ? { service: input.service ?? "all" } : {}) } });
   return { status: "created", id: created!.id, version: 1 };
 }
 
@@ -247,8 +251,9 @@ export async function sendReport(actor: Actor & { kind: "admin" }, id: string, m
 }
 
 /** Server-only transport shared with the scheduler. System sends require a transactional occurrence authorization. */
-export async function transportApprovedReport(actor: Actor, id: string, mode: "email" | "manual", preview: { version: number; recipient?: string; digest?: string; confirmed?: boolean }, occurrenceId?: string, lease?: { jobId: string; worker: string }): Promise<Outcome> {
-  if (actor.kind === "system" && (mode !== "email" || !occurrenceId || !lease)) return { ok: false, message: "Autorisation d’échéance requise." };
+export async function transportApprovedReport(actor: Actor, id: string, mode: "email" | "manual", preview: { version: number; recipient?: string; digest?: string; confirmed?: boolean }, occurrenceId?: string, lease?: { jobId: string; worker: string }, monthlyAuto = false): Promise<Outcome> {
+  if (actor.kind === "system" && !monthlyAuto && (mode !== "email" || !occurrenceId || !lease)) return { ok: false, message: "Autorisation d’échéance requise." };
+  if (monthlyAuto && (actor.kind !== "system" || mode !== "email")) return { ok: false, message: "Envoi mensuel automatique : transport système par e-mail seulement." };
   const report = await getReport(id);
   if (!report || report.status !== "approved" || report.approved_version !== report.version || report.version !== preview.version) return { ok: false, message: "Seule la version approuvée et prévisualisée d’un rapport peut être envoyée." };
   const delivery: Record<string, unknown> = { mode: "manual", recorded_by: actor.kind === "system" ? "scheduler" : actor.userId };
@@ -267,7 +272,7 @@ export async function transportApprovedReport(actor: Actor, id: string, mode: "e
       return { ok: false, message: "PDF client indisponible : aucun e-mail envoyé. Vérifiez le contenu du rapport." };
     }
     const token = crypto.randomUUID();
-    const { data: claimed, error: claimError } = await (actor.kind === "system" && occurrenceId
+    const { data: claimed, error: claimError } = await (actor.kind === "system" && occurrenceId && !monthlyAuto
       ? db().rpc("codev_claim_recurring_delivery", { p_occurrence: occurrenceId, p_job: lease!.jobId, p_worker: lease!.worker, p_report_id: id, p_version: report.version, p_token: token, p_recipient: parsed.data, p_subject: email.subject, p_body: email.text, p_content: report.client_content })
       : db().rpc("codev_claim_report_delivery", { p_report_id: id, p_version: report.version, p_token: token, p_recipient: parsed.data, p_subject: email.subject, p_body: email.text, p_content: report.client_content }));
     if (claimError) return { ok: false, message: "Envoi indisponible : vérifiez la migration locale de suivi des envois." };
@@ -291,4 +296,25 @@ export async function transportApprovedReport(actor: Actor, id: string, mode: "e
   if (!data?.length) return { ok: false, message: "Le rapport a changé entre-temps : rechargez-le." };
   await writeAudit(actor, { action: "report.marked_sent", resource_type: "report", resource_id: id, metadata: { version: report.version, mode } });
   return { ok: true };
+}
+
+/**
+ * Envoi automatique du rapport global du mois au client (demande de l'administrateur, 2026-12-03) : seulement un rapport
+ * MENSUEL couvrant un mois civil entier, APPROUVÉ, envoyé à l'adresse e-mail de la fiche client (jamais une adresse
+ * fournie par l'appelant). Une seule tentative par version (claim en base), comme l'envoi manuel.
+ */
+export async function sendMonthlyReportToClient(id: string): Promise<Outcome & { skipped?: "no_email" | "not_eligible" }> {
+  const report = await getReport(id);
+  if (!report || report.kind !== "monthly" || report.status !== "approved" || report.approved_version !== report.version || !report.client_id) return { ok: false, message: "Rapport non éligible.", skipped: "not_eligible" };
+  if (!isCalendarMonth(report.period_start, report.period_end)) return { ok: false, message: "Période hors mois civil.", skipped: "not_eligible" };
+  const recipient = recipientSchema.safeParse(report.client?.email ?? "");
+  if (!recipient.success) return { ok: false, message: "Adresse e-mail du client absente ou invalide.", skipped: "no_email" };
+  return transportApprovedReport({ kind: "system", worker: "monthly-client-report" }, id, "email", { version: report.version, recipient: recipient.data, digest: reportEmailPreview(report).digest, confirmed: true }, undefined, undefined, true);
+}
+
+/** Vrai si [start, end] est exactement un mois civil (du 1er au dernier jour). */
+export function isCalendarMonth(start: string | null | undefined, end: string | null | undefined): boolean {
+  if (!start || !end || !/^\d{4}-\d{2}-01$/.test(start)) return false;
+  const next = new Date(`${start}T00:00:00Z`); next.setUTCMonth(next.getUTCMonth() + 1); next.setUTCDate(0);
+  return next.toISOString().slice(0, 10) === end;
 }

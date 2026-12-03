@@ -6,6 +6,7 @@ import { claimSchedulerRun, finishSchedulerRun, stepCounts, type SchedulerStep, 
 import { ensureGlobalAgents } from "@/lib/services/domain";
 import { flushPushNotifications } from "@/lib/notifications/push";
 import { runDailyAuditNotice } from "@/lib/agency/daily-audit-service";
+import { runMonthlyClientReports } from "@/lib/reports/monthly-send";
 import { syncDueSearchConsole } from "@/lib/integrations/search-console/sync";
 import { syncDueGoogleAnalytics } from "@/lib/integrations/google-analytics/sync";
 import { ingestionEnabled, processMediaBatch, purgeExpiredPersonalData } from "@/lib/whatsapp/service";
@@ -42,7 +43,7 @@ export const maxDuration = 300;
 // moins, elle est sautée (« skipped ») plutôt que coupée par la plateforme. Marge pour répondre et écrire le battement.
 const MARGIN_MS = 15_000;
 const minimumMs: Record<SchedulerStepName, number> = {
-  whatsapp_exports: 0, automations: 0, publication_auto_approval: 10_000, publication_delivery_prepare: 20_000, publication_delivery_send: 60_000, daily_audit: 20_000, push: 10_000, harness_control: 30_000, auto_decisions: 15_000, leads: 20_000, acquisition_send: 20_000, acquisition_writer: 55_000,
+  whatsapp_exports: 0, automations: 0, publication_auto_approval: 10_000, publication_delivery_prepare: 20_000, publication_delivery_send: 60_000, daily_audit: 20_000, push: 10_000, harness_control: 30_000, auto_decisions: 15_000, monthly_client_reports: 30_000, leads: 20_000, acquisition_send: 20_000, acquisition_writer: 55_000,
   search_console: 60_000, google_analytics: 60_000, local_seo: 50_000, local_competition: 40_000, local_geogrid: 60_000, google_reviews: 60_000, competitor_watch: 70_000, lighthouse: 70_000, site_health: 110_000, whatsapp: 75_000, visual_agent: 60_000, media_intelligence: 60_000, publication_preparation: 120_000, publication_photo: 130_000, publication_stats: 45_000, blog_agent: 60_000, acquisition_discovery: 40_000, video_agent: 90_000,
 };
 const AUTOMATIONS_BUDGET_MS = 120_000;
@@ -98,6 +99,8 @@ async function handle(request: Request) {
   const harnessControl = await step("harness_control", () => runHarnessControl(new Date()), "Contrôle du chef de projet différé.");
   // Décisions automatiques : ce qui n'est pas crucial (rapports internes à relire) n'attend plus l'administrateur. Rien n'est envoyé.
   const autoDecisions = await step("auto_decisions", () => runAutoDecisions(new Date()), "Décisions automatiques différées.");
+  // Rapport global du mois envoyé seul à chaque client (le 1er dès 9 h, rattrapage jusqu'au 5), après l'approbation automatique.
+  const monthlyClientReports = await step("monthly_client_reports", () => runMonthlyClientReports(new Date()), "Envoi des rapports mensuels différé.");
   // Agent Leads, tôt dans le passage (la rapidité fait gagner le chantier) : demandes reçues non encore traitées,
   // relances dues (lundi-samedi, 9 h-19 h), clôture sans réponse et purge des demandes de plus de 3 ans.
   const leads = await step("leads", () => runLeadsTick(new Date(), { deadline: Math.min(deadline, Date.now() + 50_000) }), "Agent Leads différé.");
@@ -148,7 +151,7 @@ async function handle(request: Request) {
   const siteHealth = await step("site_health", () => runSiteHealthTick(new Date()), "Contrôle de santé technique différé.");
   await finishSchedulerRun({ startedAt, finishedAt: new Date(), steps }).catch(() => false);
   const ok = !Object.values(steps).some((s) => s?.status === "failed");
-  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, googleReviews, competitorWatch, lighthouse, siteHealth, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, leads, steps },
+  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, googleReviews, competitorWatch, lighthouse, siteHealth, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
     { status: steps.automations?.status === "failed" ? 500 : 200, headers });
 }
 

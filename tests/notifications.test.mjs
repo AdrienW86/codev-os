@@ -63,7 +63,10 @@ const sub = (id) => ({ id, device_id: id, user_id: "test_admin", endpoint: "http
 const N = (n) => `aaaaaaaa-0000-4000-8000-00000000000${n}`, D = (n) => `dddddddd-0000-4000-8000-00000000000${n}`;
 
 test("Only publication failures, the monthly batch notice and negative Google reviews notify (bell, list, badge)", async () => {
-  assert.deepEqual([...schema.alertCategories], ["delivery_failed", "publication_review", "negative_review"]);
+  assert.deepEqual([...schema.alertCategories], ["delivery_failed", "publication_review", "negative_review", "ads_alert", "site_performance", "local_rank"]);
+  for (const category of ["ads_alert", "site_performance", "local_rank"]) assert.equal(schema.isNotifiable({ category, event_key: `${category}:x` }), true);
+  assert.equal(schema.safeNotificationHref(`/clients/${deviceId}?tab=ads`), `/clients/${deviceId}?tab=ads`);
+  assert.equal(schema.safeNotificationHref(`/clients/${deviceId}?tab=evil`), "/notifications");
   assert.equal(schema.isNotifiable({ category: "negative_review", event_key: "negative-review:abc" }), true);
   for (const row of [{ category: "publication_review", event_key: "publication-review:day:2026-11-20" }, { category: "media_missing", event_key: "media-missing:x:2026-11-20" }, { category: "incident", event_key: "incident:x" }, { category: "analysis_failed", event_key: "analysis:x:failed" }, { category: "analysis_completed", event_key: "analysis:x:completed" }, { category: "report_ready", event_key: "report:x" }, { category: "blog_scheduled", event_key: "blog-scheduled:x" }, { category: "media_received", event_key: "x" }])
     assert.equal(schema.isNotifiable(row), false, row.event_key);
@@ -110,4 +113,45 @@ test("Push: routine events never pushed; a repeated failure (same network, same 
   // Seuls les échecs Instagram (dernier push de cette cause il y a 2 jours) et Facebook (cause jamais poussée) partent.
   assert.deepEqual(sent, [N(3), N(4)]);
   assert.equal(result.accepted, 2);
+});
+
+test("Push: an uncertain Google post waits 2 h and is never pushed once reconciliation confirms it published", async () => {
+  const fresh = new Date(Date.now() - 15 * 60000).toISOString(), old = new Date(Date.now() - 3 * 3600000).toISOString();
+  const fake = createFakeSupabase({ admin_push_subscriptions: [sub(deviceId)], admin_notification_preferences: [{ user_id: "test_admin", push_enabled: true, push_categories: ["delivery_failed"] }],
+    admin_notifications: [
+      { id: N(1), category: "delivery_failed", event_key: `publication-delivery:${D(1)}:uncertain`, created_at: fresh },
+      { id: N(2), category: "delivery_failed", event_key: `publication-delivery:${D(2)}:uncertain`, created_at: fresh },
+      { id: N(3), category: "delivery_failed", event_key: `publication-delivery:${D(3)}:uncertain`, created_at: old }],
+    publication_deliveries: [
+      { id: D(1), platform: "google_business_profile", status: "uncertain", last_error_code: "post_processing", blocked_reason: null },
+      { id: D(2), platform: "google_business_profile", status: "published", last_error_code: null, blocked_reason: null },
+      { id: D(3), platform: "google_business_profile", status: "uncertain", last_error_code: "post_processing", blocked_reason: null }],
+    admin_push_deliveries: [1, 2, 3].map((n) => ({ notification_id: N(n), subscription_id: deviceId, state: "sending", token: null, created_at: new Date().toISOString() })) },
+  { rpc: { codev_claim_push: (args) => { const rows = fake.tables.admin_push_deliveries; rows.forEach((row) => { row.token = args.p_token; row.state = "sending"; }); return rows.map((row) => ({ ...row })); } } });
+  const push = loadTs("lib/notifications/push.ts", { "web-push": { default: {} }, "@/lib/supabase/server": { getSupabaseServerClient: () => fake.client }, "./schema": schema, "./resolution": resolution });
+  const sent = [];
+  await push.flushPushNotifications(env, async (_, payload) => { sent.push(JSON.parse(payload).url.split("focus=")[1]); });
+  assert.deepEqual(sent, [N(3)]);
+  const state = Object.fromEntries(fake.tables.admin_push_deliveries.map((row) => [row.notification_id, row.state]));
+  assert.deepEqual(state, { [N(1)]: "pending", [N(2)]: "skipped", [N(3)]: "accepted" });
+  assert.equal(push.uncertainPushDecision({ event_key: `publication-delivery:${D(1)}:failed`, created_at: fresh }, "failed"), "push");
+});
+
+test("Bell list hides an uncertain alert during its 2 h grace period only", () => {
+  const now = Date.parse("2026-12-03T10:00:00Z");
+  const key = `publication-delivery:${D(1)}:uncertain`;
+  assert.equal(resolution.withinUncertainGrace({ event_key: key, created_at: "2026-12-03T09:00:00Z" }, now), true);
+  assert.equal(resolution.withinUncertainGrace({ event_key: key, created_at: "2026-12-03T07:30:00Z" }, now), false);
+  assert.equal(resolution.withinUncertainGrace({ event_key: `publication-delivery:${D(1)}:failed`, created_at: "2026-12-03T09:59:00Z" }, now), false);
+});
+
+test("Service alert migration allows the new categories and client tabs the code writes", () => {
+  const sql = readFileSync("supabase/migrations/20261235000000_service_alert_notifications.sql", "utf8");
+  for (const category of ["ads_alert", "site_performance", "local_rank"]) assert.equal((sql.match(new RegExp(`'${category}'`, "g")) ?? []).length >= 5, true, category);
+  assert.match(sql, /\?tab=\(media\|ads\|health\|overview\)/);
+  const alerts = loadTs("lib/notifications/alerts.ts", { "@/lib/supabase/server": { getSupabaseServerClient: () => ({}) } });
+  for (const [category, tab] of [["ads_alert", "ads"], ["site_performance", "health"], ["local_rank", "overview"]]) {
+    const href = alerts.serviceAlertHref(category, deviceId);
+    assert.equal(href, `/clients/${deviceId}?tab=${tab}`); assert.equal(schema.safeNotificationHref(href), href);
+  }
 });

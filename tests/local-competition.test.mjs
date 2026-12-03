@@ -157,3 +157,13 @@ test("service: listing found by its name → Maps search made from the listing o
   await svc.runLocalCompetitionTick(new Date(now.getTime() + 900_000), { db: fake.client, transport });
   assert.equal(searches.length, 0, "then back to the weekly cadence");
 });
+
+test("Rank change: a gained or lost place on the same keyword and source is reported, nothing else", () => {
+  const snap = (rank, keyword = "couvreur lyon", source = "dataforseo-maps") => ({ version: 1, source, keyword, checkedAt: "2026-12-01T00:00:00Z", depth: 20, rank, client: null, competitors: [], medianRating: null, medianReviews: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(m.rankChange(snap(2), snap(3)))), { from: 3, to: 2 });
+  assert.deepEqual(JSON.parse(JSON.stringify(m.rankChange(snap(null), snap(4)))), { from: 4, to: null });
+  assert.equal(m.rankChange(snap(3), snap(3)), null);
+  assert.equal(m.rankChange(snap(3), null), null);
+  assert.equal(m.rankChange(snap(3), snap(5, "couvreur villeurbanne")), null);
+  assert.equal(m.rankChange(snap(3), snap(5, "couvreur lyon", "google-places")), null);
+});

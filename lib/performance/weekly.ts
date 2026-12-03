@@ -9,6 +9,7 @@ import { writeAudit } from "@/lib/core/audit";
 import type { Actor } from "@/lib/core/actor";
 import { clientContextDenied, getAgentByType, openIncident, recordRecommendation, resolveIncident } from "@/lib/agents/outputs";
 import { siteUrl } from "@/lib/monitoring/evaluate";
+import { notifyServiceAlert } from "@/lib/notifications/alerts";
 import { EngineError, engineConfig, runEngineAudit, saveAudit, type EngineReport } from "@/lib/performance/engine";
 import {
   BASELINE_AUDITS, BASELINE_DAYS, STRATEGIES, allFingerprints, auditDue, auditOrder, evaluateAudit, findingFingerprint, findingTitle,
@@ -92,6 +93,8 @@ async function evaluateReport(db: ReturnType<typeof getSupabaseServerClient>, ag
     });
     if (!incident.created) continue;
     alerts++;
+    // Test mauvais (score faible ou baisse nette) : une notification par incident ouvert (règle du 2026-12-03).
+    await notifyServiceAlert("site_performance", site.id, incident.id);
     if (!canRecommend) continue;
     const measured = finding.kind === "low" ? `Score Lighthouse ${finding.label} ${strategyLabel[strategy]} : ${finding.score}/100.` : `Score Lighthouse ${finding.label} ${strategyLabel[strategy]} passé de ${finding.baseline} (médiane des audits précédents) à ${finding.score}/100.`;
     const recommendation = await recordRecommendation(ACTOR, {

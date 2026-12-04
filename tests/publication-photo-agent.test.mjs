@@ -172,3 +172,25 @@ test("photo agent: brief-guided prompt, portrait high quality, self-check before
   assert.match(transport, /size:'1024x1536'/);
   assert.match(transport, /AI_IMAGE_QUALITY/);
 });
+
+test("photo backoff: a failed preparation waits 24 h, a failed image generation pauses the agent 6 h", () => {
+  const OTHER = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const fail = (minutes, stage = "other", id = RUN) => ({ resource_id: id, created_at: ago(minutes), metadata: { client_id: CLIENT, stage } });
+  let r = m.photoBackoff([fail(60)], now);
+  assert.ok(r.blockedRuns.has(RUN));
+  assert.equal(r.paused, false, "an AI or record failure only holds back its own preparation");
+  assert.equal(m.photoBackoff([fail(25 * 60)], now).blockedRuns.size, 0, "retried after 24 h");
+  r = m.photoBackoff([fail(30, "generation", OTHER)], now);
+  assert.equal(r.paused, true, "image service down: no AI spent on the next preparations");
+  assert.equal(m.photoBackoff([fail(7 * 60, "generation")], now).paused, false, "pause lifted after 6 h");
+  assert.equal(m.photoBackoff([{ resource_id: "x", created_at: "bad", metadata: null }], now).blockedRuns.size, 0);
+  assert.equal(m.photoBackoff([], now).paused, false);
+});
+
+test("photo agent service: failures are journaled and the scheduled tick honours the backoff; manual launch bypasses it", () => {
+  const src = readFileSync("lib/publications/photo-agent/service.ts", "utf8");
+  assert.match(src, /action:'publication_image\.failed'/);
+  assert.match(src, /if\(!options\.manual\)/);
+  assert.match(src, /class ImageGenerationError/);
+  assert.match(readFileSync("lib/launch/service.ts", "utf8"), /runPhotoAgentTick\(now, undefined, \{ manual: true \}\)/);
+});

@@ -9,7 +9,9 @@ export type ImageGenerator=(prompt:string)=>Promise<{bytes:Uint8Array;model:stri
 const PNG=[0x89,0x50,0x4e,0x47];
 
 const imageQuality=()=>{const q=(process.env.AI_IMAGE_QUALITY??'').trim();return ['low','medium','high'].includes(q)?q:'high';};
-export const imageGenerationConfigured=()=>Boolean(process.env.OPENAI_API_KEY);
+// Génération d'images IA désactivée par défaut (décision du 4 décembre 2026 : les images sont créées par l'administrateur et
+// déposées dans le Drive du client). Réactivation explicite : AI_IMAGE_GENERATION=on (Vercel) en plus de la clé OpenAI.
+export const imageGenerationConfigured=()=>Boolean(process.env.OPENAI_API_KEY)&&(process.env.AI_IMAGE_GENERATION??'').trim().toLowerCase()==='on';
 
 export const openaiImageGenerator:ImageGenerator=async(prompt)=>{
  const key=process.env.OPENAI_API_KEY;if(!key)throw Error('image credential unavailable');

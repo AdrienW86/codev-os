@@ -28,3 +28,20 @@ export async function saveAdsContextAction(clientId: unknown, context: unknown, 
     return result;
   } catch { return { ok: false, message: "Contexte non enregistré. Rechargez la page." }; }
 }
+
+/** Crée (ou retrouve) les actions de conversion « site » du compte Google Ads client et lit leurs étiquettes. */
+export async function setupSiteConversionsAction(clientId: unknown) {
+  await requireAdmin();
+  if (typeof clientId !== "string") return { ok: false as const, message: "Client invalide." };
+  try {
+    const actor = await requireAdminWriter();
+    const { setupSiteConversionActions } = await import("@/lib/ads/conversion-setup");
+    const tags = await setupSiteConversionActions(actor, clientId);
+    revalidatePath("/advertising");
+    return { ok: true as const, tags };
+  } catch (error) {
+    const message = error instanceof Error && /^[A-ZÉ]/.test(error.message) && error.message.length < 120
+      ? error.message : "Création impossible pour le moment. Aucune modification supposée : rechargez la page pour vérifier.";
+    return { ok: false as const, message };
+  }
+}

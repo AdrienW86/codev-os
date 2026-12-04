@@ -84,7 +84,8 @@ export function createAnthropicProvider(apiKey: string, model: string, fetchImpl
       ]);
       // Réflexion adaptative toujours active sur les modèles récents : la sortie couvre réflexion + réponse.
       const maxOutput = Math.min(budget * 4, 32000);
-      const data = await providerJson<{ stop_reason?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown; cache_read_input_tokens?: unknown; cache_creation_input_tokens?: unknown }; content?: { type?: unknown; text?: unknown; id?: unknown; name?: unknown; input?: unknown }[] }>("anthropic", "https://api.anthropic.com/v1/messages", {
+      type AnthropicResponse = { stop_reason?: unknown; usage?: { input_tokens?: unknown; output_tokens?: unknown; cache_read_input_tokens?: unknown; cache_creation_input_tokens?: unknown }; content?: { type?: unknown; text?: unknown; id?: unknown; name?: unknown; input?: unknown }[] };
+      const send = (strictTools: boolean) => providerJson<AnthropicResponse>("anthropic", "https://api.anthropic.com/v1/messages", {
         method: "POST", fetchImpl, signal, timeoutMs: Math.min(180_000, timeoutFor(maxOutput)),
         headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", ...(fallbacks ? { "anthropic-beta": "server-side-fallback-2026-07-01" } : {}), "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -96,12 +97,22 @@ export function createAnthropicProvider(apiKey: string, model: string, fetchImpl
           ...(fallbacks ? { fallbacks: "default" } : {}),
           messages: [...messages, ...pending],
           ...(tools.length ? {
-            tools: tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters, ...(tool.strict ? { strict: true } : {}) })),
+            tools: tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters, ...(tool.strict && strictTools ? { strict: true } : {}) })),
             // Appel forcé refusé par Opus 5.5 / Sonnet 5.5 / Fable 5.x : « auto » + consigne ; un seul appel par tour.
             tool_choice: { type: toolChoice === "required" && !forcedToolRejected ? "any" : "auto", disable_parallel_tool_use: true },
           } : {}),
         }),
       });
+      const strict = tools.some((tool) => tool.strict);
+      let data: AnthropicResponse;
+      try { data = await send(true); }
+      catch (error) {
+        // Schéma strict refusé (400 invalid_request) : un seul nouvel essai sans « strict ». La forme de la sortie reste
+        // vérifiée par l'appelant (validation Zod / domaine), jamais acceptée telle quelle.
+        if (!strict || !(error instanceof ProviderError) || error.kind !== "rejected" || error.status !== 400) throw error;
+        console.warn("[anthropic] strict tool schema rejected, retrying without strict", { model, code: error.code });
+        data = await send(false);
+      }
       if (!Array.isArray(data.content)) throw new ProviderError("anthropic", "malformed");
       // Refus de sécurité final (après repli) ou sortie coupée : un appel d'outil tronqué ne doit jamais être lu.
       if (data.stop_reason === "refusal") throw new ProviderError("anthropic", "rejected", 200, "refusal");

@@ -53,6 +53,13 @@ export function sendToFromSnippets(snippets: unknown): string | null {
   return null;
 }
 
+/** Le compte suit ses conversions via le compte administrateur : rien n'est créé. */
+export class CrossAccountTrackingError extends Error {
+  constructor(readonly tagId: string) {
+    super(`Ce compte utilise le suivi des conversions du compte administrateur (${tagId}). Aucune action créée : elles se gèrent dans le compte administrateur.`);
+  }
+}
+
 type Row = { conversionAction?: { id?: string | number; name?: string; status?: string; tagSnippets?: unknown } };
 
 export async function setupSiteConversionActions(
@@ -83,6 +90,19 @@ export async function setupSiteConversionActions(
   const base = `https://googleads.googleapis.com/v25/customers/${account}`;
   const search = async (query: string) => (await providerJson<{ results?: Row[] }>("google-ads", `${base}/googleAds:search`,
     { method: "POST", headers, body: JSON.stringify({ query }) })).results ?? [];
+
+  // Suivi des conversions du compte administrateur (multicompte) : les actions du client sont alors
+  // ignorées par Google. Ne rien créer, l'étiquette à poser est celle du compte administrateur.
+  const setting = (await providerJson<{ results?: { customer?: { conversionTrackingSetting?: { conversionTrackingId?: string | number; crossAccountConversionTrackingId?: string | number } } }[] }>(
+    "google-ads", `${base}/googleAds:search`, { method: "POST", headers, body: JSON.stringify({
+      query: "SELECT customer.conversion_tracking_setting.conversion_tracking_id, customer.conversion_tracking_setting.cross_account_conversion_tracking_id FROM customer LIMIT 1",
+    }) })).results?.[0]?.customer?.conversionTrackingSetting;
+  const crossAccount = setting?.crossAccountConversionTrackingId ? String(setting.crossAccountConversionTrackingId) : null;
+  if (crossAccount && /^\d+$/.test(crossAccount)) {
+    await writeAudit(actor, { action: "ads.conversion_actions.cross_account", resource_type: "client", resource_id: clientId,
+      metadata: { account, crossAccount } });
+    throw new CrossAccountTrackingError(`AW-${crossAccount}`);
+  }
 
   const names = SITE_CONVERSION_TEMPLATES.map((t) => `'${t.name}'`).join(", ");
   const existing = await search(`SELECT conversion_action.id, conversion_action.name, conversion_action.status FROM conversion_action WHERE conversion_action.name IN (${names}) AND conversion_action.status != 'REMOVED'`);

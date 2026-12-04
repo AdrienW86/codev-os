@@ -40,7 +40,7 @@ export async function setupSiteConversionsAction(clientId: unknown) {
     revalidatePath("/advertising");
     return { ok: true as const, tags };
   } catch (error) {
-    const message = error instanceof Error && /^[A-ZÉ]/.test(error.message) && error.message.length < 120
+    const message = error instanceof Error && /^[A-ZÉ]/.test(error.message) && error.message.length < 200
       ? error.message : "Création impossible pour le moment. Aucune modification supposée : rechargez la page pour vérifier.";
     return { ok: false as const, message };
   }

@@ -48,6 +48,7 @@ test("crée les actions manquantes, lit les étiquettes et les enregistre", asyn
   calls.length = 0;
   db.connection = { id: "c1", external_account_id: "620-763-2591", status: "connected", metadata: { other: 1 } };
   responses = [
+    { results: [{ customer: { conversionTrackingSetting: { conversionTrackingId: "123456789" } } }] },
     { results: [{ conversionAction: { id: "11", name: SITE_CONVERSION_TEMPLATES[0].name } }] },
     { results: [{ resourceName: "customers/6207632591/conversionActions/22" }] },
     { results: [{ conversionAction: { id: "11", tagSnippets: snippet("leadLabel01") } }, { conversionAction: { id: "22", tagSnippets: snippet("phoneLabel1") } }] },
@@ -68,4 +69,14 @@ test("refuse sans écriture activée ou compte non connecté", async () => {
   await assert.rejects(setupSiteConversionActions(actor, clientId, { ...env, CODEV_GOOGLE_ADS_WRITES_ENABLED: "false" }), /non activée/);
   db.connection = { id: "c1", external_account_id: "6207632591", status: "error", metadata: {} };
   await assert.rejects(setupSiteConversionActions(actor, clientId, env), /non connecté/);
+});
+
+test("compte en suivi multicompte (administrateur) : rien n'est créé", async () => {
+  calls.length = 0;
+  db.connection = { id: "c1", external_account_id: "6207632591", status: "connected", metadata: {} };
+  db.saved = null;
+  responses = [{ results: [{ customer: { conversionTrackingSetting: { conversionTrackingId: "18366446985", crossAccountConversionTrackingId: "18366446985" } } }] }];
+  await assert.rejects(setupSiteConversionActions(actor, clientId, env), /AW-18366446985/);
+  assert.equal(calls.some((call) => call.url.endsWith(":mutate")), false);
+  assert.equal(db.saved, null);
 });

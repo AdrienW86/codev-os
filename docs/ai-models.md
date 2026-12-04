@@ -49,6 +49,10 @@ Une valeur invalide est ignorée.
 - Assistant serveur mesuré (Google Ads, SEO, WhatsApp) : même niveau de réflexion que la famille de l'agent, même repli
   serveur sur refus ; un refus final ou une sortie tronquée est une erreur (repli déterministe explicite), jamais une
   analyse vide.
+- Plafond réglé à 0 € dans la fiche client : IA coupée pour ce client (agents IA refusés avant l'appel, contrôle de
+  cohérence texte/image sauté pour que les publications continuent ; Rédacteur Publications et Photothèque gardent leur
+  propre budget).
+- Génération d'images IA (Agent Photo) : désactivée par défaut, réactivable avec `AI_IMAGE_GENERATION=on`.
 - Plafond mensuel IA par défaut d'un client : 15 € (5 € avant Claude), toutes sources comprises (Publications et
   Photothèque incluses). Un plafond réglé dans la fiche client reste prioritaire.
 

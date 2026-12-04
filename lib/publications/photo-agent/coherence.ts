@@ -5,7 +5,8 @@ import 'server-only';
 // (la publication reste « À valider » pour l'humain). Sans la migration 20261214000000 : aucun contrôle, comportement d'avant.
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {getSupabaseServerClient} from '@/lib/supabase/server';
-import {structuredResponse,withAiScope} from '@/lib/ai/metered';
+import {clientAiBudget,structuredResponse,withAiScope} from '@/lib/ai/metered';
+import {aiDisabledForClient} from '@/lib/ai/budget';
 import {withCharter} from '@/lib/harness/charter';
 import {mediaBucket} from '../editor';
 import {visionPreview} from '../media/transform';
@@ -27,6 +28,11 @@ export async function checkRevisionCoherence(input:{publicationId:string;revisio
  const assetId=(links.data as {asset_id:string}[]|null)?.[0]?.asset_id;
  if(links.error)return {state:'error'};
  if(!assetId)return {state:'no_image'};
+ // IA coupée pour ce client (plafond mensuel réglé à 0 €) : pas de contrôle, comportement d'avant le contrôle (la
+ // validation automatique continue). Un plafond atteint (> 0) reste fermé : la publication attend l'humain.
+ const budget=await clientAiBudget(input.clientId).catch(()=>undefined);
+ if(budget===undefined)return {state:'error'};
+ if(aiDisabledForClient(budget))return {state:'not_installed'};
  const asset=await db().from('publication_assets').select('storage_path,mime_type,provenance').eq('id',assetId).maybeSingle();
  const a=asset.data as {storage_path:string;mime_type:string;provenance:string|null}|null;
  if(asset.error||!a)return {state:'error'};

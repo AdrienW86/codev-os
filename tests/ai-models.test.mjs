@@ -11,7 +11,10 @@ test("modèle par agent : Claude Opus 5.5 dès que la clé Anthropic existe, Ope
   const on = { claudeAllowed: true };
   assert.deepEqual(plain(models.modelForAgent("publications", both, on)), { provider: "anthropic", model: "claude-opus-5-5", effort: "high" });
   assert.deepEqual(plain(models.modelForAgent("media-library", both, on)), { provider: "anthropic", model: "claude-opus-5-5", effort: "high" });
-  assert.equal(models.modelForAgent("fact-check", both, on).effort, "max", "contrôle plus exigeant que la rédaction");
+  assert.equal(models.modelForAgent("fact-check", both, on).effort, "high", "contrôle : high (max tronquait les verdicts)");
+  assert.equal(models.modelForAgent("publication-check", both, on).effort, "medium", "verdict oui/non : medium");
+  assert.equal(models.modelForAgent("publication-photo", both, on).effort, "medium");
+  assert.equal(models.modelForAgent("publication-check", { ...both, AI_EFFORT_REVIEW: "max" }, on).effort, "max", "variable de famille prioritaire");
   assert.equal(models.modelForAgent("publications", both).provider, "anthropic", "Claude par défaut pour tous les clients");
   assert.equal(models.modelForAgent("publications", both, { claudeAllowed: false }).provider, "openai", "client remis sur OpenAI");
   assert.equal(models.modelForAgent("publications", { ANTHROPIC_API_KEY: "a" }).provider, "anthropic", "sans clé OpenAI : Claude plutôt qu'une panne");

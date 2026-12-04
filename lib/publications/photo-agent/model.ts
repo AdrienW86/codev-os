@@ -15,6 +15,32 @@ export const IMAGE_COST_EUR = 0.25;
 export const IMAGE_ATTEMPTS = 2;
 export const DEFAULT_IMAGE_MODEL = "gpt-image-1";
 
+/** Une préparation dont la proposition a échoué n'est retentée qu'après ce délai (évite une relance à chaque passage). */
+export const PHOTO_FAILURE_RETRY_MS = 24 * 3_600_000;
+/** Génération d'image en échec (service d'images indisponible) : l'agent se met en pause ce délai, tous clients confondus. */
+export const PHOTO_GENERATION_PAUSE_MS = 6 * 3_600_000;
+export type PhotoFailure = { resource_id: string | null; created_at: string; metadata: unknown };
+
+/**
+ * Retenue après échec (mesuré le 3 décembre 2026 : la génération d'image échouait à chaque passage, sans trace, et la
+ * même préparation relançait l'IA 8 fois par heure). Préparations en échec depuis moins de 24 h écartées ; un échec de
+ * génération de moins de 6 h met tout l'agent en pause. Un lancement manuel ignore cette retenue.
+ */
+export function photoBackoff(failures: readonly PhotoFailure[], now: Date): { blockedRuns: Set<string>; paused: boolean } {
+  const blockedRuns = new Set<string>();
+  let paused = false;
+  for (const failure of failures) {
+    const at = Date.parse(failure.created_at);
+    if (!Number.isFinite(at)) continue;
+    const age = now.getTime() - at;
+    if (age < 0 || age >= PHOTO_FAILURE_RETRY_MS) continue;
+    if (isUuid(failure.resource_id)) blockedRuns.add(failure.resource_id);
+    const stage = (failure.metadata as { stage?: unknown } | null)?.stage;
+    if (stage === "generation" && age < PHOTO_GENERATION_PAUSE_MS) paused = true;
+  }
+  return { blockedRuns, paused };
+}
+
 export type PhotoCandidateRun = {
   id: string; client_id: string; status: string; media_status: string; media_attempts: number; created_at: string; publication_ids: unknown;
 };

@@ -11,7 +11,7 @@ restent sur OpenAI. `AGENTS_AI_PROVIDER=anthropic` force Claude pour tous les cl
 |---|---|---|---|
 | Rédaction | Publications, Blog, Visuels, Vidéo, Newsletter, Copywriter | Claude Opus 5.5 | high |
 | Vision | Photothèque (observation des photos) | Claude Opus 5.5, image 1280 px | high |
-| Contrôle | Vérification des faits, relecture éditoriale (lot 4) | Claude Opus 5.5 | max |
+| Contrôle | Vérification des faits, relecture éditoriale, cohérence texte/image | Claude Opus 5.5 | high (cohérence texte/image et description d'image de l'Agent Photo : medium) |
 | Stratégie | Chef de projet, Rapport, SEO, Google Ads, Monitoring, Prospection, Veille, planification | Claude Opus 5.5 | high |
 
 Sans `ANTHROPIC_API_KEY`, tout reste sur OpenAI (`gpt-4.1-mini-2025-04-14`), comme avant. Un appel non rattaché à

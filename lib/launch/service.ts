@@ -25,6 +25,8 @@ import { runOrganicRankTick, productionOrganicRankDeps } from "@/lib/organic-ran
 import { readRankSnapshot } from "@/lib/organic-rank/model";
 import { runCompetitorWatchTick, productionCompetitorWatchDeps } from "@/lib/competitor-watch/service";
 import { readWatchReport } from "@/lib/competitor-watch/model";
+import { runArchitectTick, productionArchitectDeps } from "@/lib/architect/service";
+import { ARCHITECT_PROVIDER, eur as architectEur, readArchitectReport } from "@/lib/architect/model";
 import { runLighthouseTick } from "@/lib/performance/weekly";
 import { runSiteHealthTick } from "@/lib/site-health/service";
 import { runAcquisitionDiscoveryTick } from "@/lib/acquisition/background";
@@ -67,6 +69,7 @@ async function details(taskId: string, clientId: string | null, since: string): 
     case "local-geogrid": return geogridSignals(await recent("metric_snapshots", "fetched_at", "metric_key,fetched_at,data", (q) => q.eq("provider", "local-geogrid"))).map((f) => f.statement);
     case "organic-rank": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "organic-rank")); const snap = row ? readRankSnapshot((row as { data: unknown }).data) : null; return snap ? snap.rows.map((r) => `« ${r.keyword} » : ${r.failed ? "non relevé" : r.rank === null ? "au-delà de la 20ᵉ place" : `${r.rank}ᵉ`}${r.aiOverview?.cited ? ", cité dans l’AI Overview" : ""}`) : ["Aucun relevé enregistré (suivi désactivé pour ce client, ou plafond DataForSEO atteint)."]; }
     case "competitor-watch": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "competitor-watch")); const report = row ? readWatchReport((row as { data: unknown }).data) : null; return report ? [`${report.competitors.length} concurrent(s) suivi(s), ${report.findings.length} constat(s).`, ...report.findings.slice(0, 4).map((f) => `${f.title} : ${f.action}`)] : ["Aucun rapport enregistré (aucun concurrent relevé : lancez d’abord « Relever la concurrence locale »)."]; }
+    case "ai-architect": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", ARCHITECT_PROVIDER)); const report = row ? readArchitectReport((row as { data: unknown }).data) : null; return report ? [`Semaine close le ${report.periodEnd} : ${architectEur(report.totals.eur)} € d’IA, ${report.totals.calls} appels.`, ...report.findings.slice(0, 5).map((f) => f.title)] : []; }
     case "lighthouse": { const rows = await recent("performance_audits", "analyzed_at", "strategy,scores,analyzed_at"); return lighthouseDetails(rows.filter((r: { strategy: string }, i, all: { strategy: string }[]) => all.findIndex((o) => o.strategy === r.strategy) === i)); }
     case "site-health": { const [row] = await recent("site_health_checks", "checked_at", "url,score,findings,checked_at"); return siteHealthDetails(row ?? null); }
     default: return [];
@@ -89,7 +92,7 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
   switch (task.id) {
     case "harness-control": return { ok: true, message: count(await runHarnessControl(now, { force: true }), ["findings", "opened", "resolved", "failed"]) };
     case "auto-decisions": return { ok: true, message: count(await runAutoDecisions(now), ["approved", "archived", "failed"]) };
-    case "publication-photo": return { ok: true, message: count(await runPhotoAgentTick(now), ["candidates", "generated", "budget", "failed"]), href: "/publications/images" };
+    case "publication-photo": return { ok: true, message: count(await runPhotoAgentTick(now, undefined, { manual: true }), ["candidates", "generated", "budget", "failed"]), href: "/publications/images" };
     case "publication-stats": return { ok: true, message: count(await collectPublicationStats(), ["due", "ok", "failed"]) };
     case "blog": { const r = await generateBlogArticle(need(), { trigger: "manual", actorId: actor.userId, now }); return r.ok ? { ok: true, message: `Article rédigé : « ${r.title} ».`, href: `/blog/${r.id}` } : { ok: false, message: r.message }; }
     case "visual": { const r = await generateVisual(need(), { trigger: "manual", actorId: actor.userId }); return r.ok ? { ok: true, message: `Visuel créé : « ${r.headline} ».`, href: `/clients/${clientId}?tab=media` } : { ok: false, message: r.message }; }
@@ -114,6 +117,7 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "organic-rank": return { ok: true, message: count(await runOrganicRankTick(now, productionOrganicRankDeps(), { clientId: need() }), ["keywords", "aiMode", "failed", "alerts"]) };
     case "google-reviews": return { ok: true, message: count(await runGoogleReviewsTick(now, productionReviewsDeps(), { clientId: need(), deadline: Date.now() + 100_000 }), ["newReviews", "negatives", "drafted", "published", "requestsSent", "failed"]), href: `/avis?client=${clientId}` };
     case "competitor-watch": { const r = await runCompetitorWatchTick(now, productionCompetitorWatchDeps(), { clientId: need() }); return { ok: true, message: count(r, ["reports", "recommendations", "failed"]) + rankLaunchNote(r.ranks) }; }
+    case "ai-architect": { const r = await runArchitectTick(now, productionArchitectDeps(), { clientId: need() }); return { ok: r.failed === 0 && !r.disabled, message: r.disabled ? "Architecte IA en pause avec l’Agent Rapport." : r.reports ? count(r, ["findings", "recommendations"]) : r.failed ? "Revue impossible pour ce client (lecture en échec)." : "IA coupée pour ce client (plafond 0 €) : aucune revue.", href: "/validation" }; }
     case "lighthouse": return { ok: true, message: count(await runLighthouseTick(now, { clientId: need() }), ["audited", "failed", "alerts"]), href: "/performance" };
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };
     case "prospection-writer": return { ok: true, message: count(await runProspectingWriterTick({ deadline: Date.now() + 55_000 }), ["written", "template"]), href: "/acquisition" };

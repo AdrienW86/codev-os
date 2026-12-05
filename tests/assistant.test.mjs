@@ -193,6 +193,25 @@ test("Anthropic adapter: no temperature, forced tool use mapped to auto on Opus 
   assert.equal(bodies[2].tool_choice.type, "any", "modèle qui accepte l'appel forcé : inchangé");
 });
 
+test("Anthropic adapter: strict schema refused with 400 → one retry without strict; other errors untouched", async () => {
+  const bodies = [];
+  const strictTool = [{ name: "result", description: "r", parameters: { type: "object", additionalProperties: false, properties: {}, required: [] }, strict: true }];
+  const fetchImpl = async (_url, init) => {
+    const body = JSON.parse(init.body); bodies.push(body);
+    return body.tools[0].strict ? jsonResponse(400, { type: "error", error: { type: "invalid_request_error", message: "schema" } }) : jsonResponse(200, { content: [{ type: "tool_use", id: "t", name: "result", input: {} }] });
+  };
+  const opus = ai.createAnthropicProvider("ak", "claude-opus-5-5", fetchImpl);
+  const result = await opus.complete({ system: "S", messages: [{ role: "user", content: "x" }], tools: strictTool, toolChoice: "required" });
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[0].tools[0].strict, true);
+  assert.equal(bodies[1].tools[0].strict, undefined);
+  assert.equal(result.toolCalls[0].name, "result");
+  const calls = [];
+  const plainFail = ai.createAnthropicProvider("ak", "claude-opus-5-5", async (_url, init) => { calls.push(init); return jsonResponse(400, { error: { type: "invalid_request_error" } }); });
+  await assert.rejects(() => plainFail.complete({ system: "S", messages: [{ role: "user", content: "x" }], tools: tools.toolSpecs() }), (error) => error.kind === "rejected");
+  assert.equal(calls.length, 1, "sans outil strict : aucune nouvelle tentative");
+});
+
 test("adapters return billed tokens when the provider sends them, nothing invented otherwise", async () => {
   const openai = ai.createOpenAIProvider("sk", "gpt-4.1-mini", async () => jsonResponse(200, { usage: { prompt_tokens: 120, completion_tokens: 30 }, choices: [{ message: { content: "ok" } }] }));
   assert.deepEqual(plain((await openai.complete({ system: "", messages: [], tools: [] })).usage), { inputTokens: 120, outputTokens: 30 });

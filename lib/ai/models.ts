@@ -21,12 +21,21 @@ export const agentFamilies: Readonly<Record<string, AiFamily>> = {
   publications: "writing", "publication-photo": "writing", blog: "writing", visual: "writing", video: "writing", newsletter: "writing", copywriter: "writing",
   "media-library": "vision", "photo-observation": "vision",
   "fact-check": "review", "editorial-review": "review", "publication-check": "review",
-  director: "strategy", report: "strategy", seo: "strategy", "google-ads": "strategy", monitoring: "strategy",
+  director: "strategy", architect: "strategy", report: "strategy", seo: "strategy", "google-ads": "strategy", monitoring: "strategy",
   leads: "writing", prospection: "strategy", "prospection-email": "review", "prospection-writer": "writing", reviews: "writing", veille: "strategy", "competitor-watch": "strategy", "editorial-planning": "strategy",
 };
 
-/** Niveau de réflexion par famille : élevé pour écrire et observer, maximal pour contrôler (le contrôle doit être plus exigeant que la rédaction). */
-export const familyEffort: Readonly<Record<AiFamily, AiEffort>> = { writing: "high", vision: "high", review: "max", strategy: "high" };
+/**
+ * Niveau de réflexion par famille. Le contrôle reste à « high » (même exigence que la rédaction, consignes plus strictes) :
+ * à « max », un contrôle consommait 5 000 à 12 000 jetons de réflexion et atteignait souvent le plafond de sortie
+ * (verdict tronqué = contrôle en échec, relancé au passage suivant). Mesuré en production le 3 décembre 2026.
+ */
+export const familyEffort: Readonly<Record<AiFamily, AiEffort>> = { writing: "high", vision: "high", review: "high", strategy: "high" };
+/**
+ * Exceptions par agent pour les tâches courtes et répétées (verdict oui/non, description d'image) : « medium » suffit et
+ * divise la réflexion. Une variable AI_EFFORT_<FAMILLE> reste prioritaire.
+ */
+export const agentEffort: Readonly<Record<string, AiEffort>> = { "publication-check": "medium", "publication-photo": "medium", architect: "low" };
 
 const EFFORTS: readonly AiEffort[] = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_MODEL = /^claude-[a-z0-9.-]{1,60}$/;
@@ -57,7 +66,7 @@ export function modelForAgent(agent: string | undefined, env: Env = process.env,
     return {
       provider: "anthropic",
       model: custom && CLAUDE_MODEL.test(custom) ? custom : ANTHROPIC_AGENT_MODEL,
-      effort: effort && EFFORTS.includes(effort) ? effort : familyEffort[f],
+      effort: effort && EFFORTS.includes(effort) ? effort : (agent && agentEffort[agent]) || familyEffort[f],
     };
   };
   if (forced === "openai" && hasOpenAI) return openai();

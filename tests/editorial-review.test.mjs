@@ -90,5 +90,5 @@ test("branchements : Blog et Newsletter passent par les contrôles avant tout en
   assert.ok(newsletter.indexOf("reviewContent({ clientId, channel: \"newsletter\"") < newsletter.indexOf("db().from(\"email_newsletters\").insert("));
   const models = readFileSync("lib/ai/models.ts", "utf8");
   assert.match(models, /"fact-check": "review", "editorial-review": "review"/);
-  assert.match(models, /review: "max"/);
+  assert.match(models, /review: "high"/);
 });

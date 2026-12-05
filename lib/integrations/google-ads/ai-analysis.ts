@@ -219,7 +219,8 @@ export async function analyzeAdsWithAI(provider: AIProvider, rows: CampaignRow[]
   const encoded = JSON.stringify({ scope, instructions, groups: groupByType(rows).map((group) => ({ type: group.type, campaignIds: group.rows.map((row) => row.id) })), evidence: evidence.map(({ id, campaignId, type, metric, value, kind, text }) => kind ? { id, campaignId, type, kind, detail: text.slice(0, 1200) } : { id, campaignId, type, metric, value }), expertSignalsRead: coverage.read, expertSignalsMissing: coverage.missing, limitations: ANALYSIS_LIMITATIONS });
   if (encoded.length > 60_000) throw new Error("Entrée IA trop grande.");
   const proofIds = evidence.map((item) => item.id), campaignIds = rows.map((row) => row.id);
-  const stringArray = (values: readonly string[]) => ({ type: "array", items: { type: "string", enum: values } });
+  // Valeurs d'enum uniques : un doublon rend le schéma invalide pour le mode strict.
+  const stringArray = (values: readonly string[]) => ({ type: "array", items: { type: "string", enum: [...new Set(values)] } });
   const item = (properties: Record<string, unknown>) => ({ type: "object", additionalProperties: false, properties, required: Object.keys(properties) });
   const parameters = item({
     factIds: { ...stringArray(proofIds), description: "Entre 1 et 10 identifiants de preuves, les plus utiles d’abord." },

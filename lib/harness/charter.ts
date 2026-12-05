@@ -22,7 +22,7 @@ export type HarnessTrigger =
   | { kind: "manual" };
 
 export type HarnessAgentId =
-  | "director" | "report" | "client-bilan"
+  | "director" | "architect" | "report" | "client-bilan"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
   | "seo" | "monitoring" | "reviews"
   | "google-ads"
@@ -65,6 +65,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Semaine de chaque client (échéances réelles)", "Contrôle quotidien : écart ouvert en incident, résolu dès qu’il disparaît", "Contrôle de couverture des agents", "Priorités et éléments à valider"],
     never: ["Ne publie, n’envoie et ne modifie rien lui-même", "Ne valide jamais à la place de l’administrateur", "Ne réactive jamais un agent ou une automatisation en pause"],
     triggers: [{ kind: "step", step: "harness_control" }, { kind: "manual" }], clientSettings: "Fiche client → Agents",
+  },
+  {
+    id: "architect", name: "Architecte IA", team: "pilotage", expertise: "Architecte de systèmes multi-agents et ingénieur des coûts IA (FinOps)",
+    mission: "Chaque semaine, revoir le travail réel de l’équipe d’agents d’un client (coûts IA, appels, échecs, tâches en double, agents inactifs) et proposer des améliorations concrètes de leurs consignes, réglages, cadences ou code, ou un nouvel agent, toutes soumises à la validation de l’administrateur.",
+    does: ["Revue hebdomadaire par client dont l’IA est active (journal des appels IA, exécutions, échecs journalisés, propositions en attente, état des agents)", "Repérage des dépenses concentrées, des boucles d’appels, des réponses tronquées, des échecs répétés, des propositions en double et des agents sans activité", "Proposition chiffrée par constat : consigne, réglage (modèle, réflexion, plafond), cadence, correctif de code ou nouvel agent", "Propositions déposées dans « À valider »"],
+    never: ["N’applique jamais une modification : ni consigne, ni réglage, ni code, ni planification", "Ne crée, n’active et ne met en pause aucun agent", "N’écrit aucun chiffre absent des mesures lues en base", "Ne lit aucun contenu rédigé pour le client : seulement des compteurs et des journaux"],
+    triggers: [{ kind: "step", step: "ai_architect" }, { kind: "manual" }], clientSettings: "Fiche client → Agents (plafond IA : 0 € = aucune revue)",
   },
   {
     id: "report", name: "Agent Rapport", team: "pilotage", expertise: "Account manager senior", registryType: "report",

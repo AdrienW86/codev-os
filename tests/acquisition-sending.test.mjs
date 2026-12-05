@@ -211,7 +211,9 @@ test("envoi : verrous rejoués avant chaque message, confirmation cruciale pour 
   for (const needle of ["serverSendingStatus().enabled", "inSendWindow(now", "resolveProspectingSender(", "reputationVerdict(", "dailyCap(", "evaluateAcquisitionDispatch(", "blocked.has(email)", "addressCheckFresh(", "unsubscribeHeaders(", ".eq(\"state\", \"approved\").select(\"id\")", "idempotencyKey"])
     assert.ok(service.includes(needle), needle);
   const actions = src("app/(cockpit)/acquisition/actions.ts");
-  assert.match(actions, /data\.get\("confirm"\) !== "on" \|\| text\(data, "confirm_count", 4\) !== String\(ids\.length\)/);
+  // Boîte d'envoi (2026-12-03) : cocher puis Valider ou Exclure ; activer le cycle automatique exige une case cochée.
+  assert.match(actions, /export async function inboxSelectionAction/);
+  assert.match(actions, /enabled && data\.get\("confirm"\) !== "on"[\s\S]*cycle automatique/);
   assert.match(actions, /enabled && data\.get\("confirm"\) !== "on"/);
   assert.match(src("lib/scheduler/heartbeat.ts"), /"acquisition_send"/);
   const sql = src("supabase/migrations/20261220000000_acquisition_sending.sql");
@@ -319,7 +321,7 @@ test("relance : programmée après l'envoi du premier message, annulée avec lui
   assert.match(service, /await cancelFollowUps\(id, "admin"\)/);
   assert.match(service, /await cancelFollowUps\(m\.id, reason\)/);
   assert.match(service, /if \(!retry\) await cancelFollowUps\(m\.id, "parent_failed"\)/);
-  assert.match(src("app/(cockpit)/acquisition/actions.ts"), /followUp: data\.get\("follow_up"\) === "on"/);
+  assert.match(src("app/(cockpit)/acquisition/actions.ts"), /followUp: !enabled \|\| data\.get\("follow_up"\) === "on"/);
 });
 
 test("résultats : premiers contacts, relances, réponses, rebonds et plaintes sans double compte", () => {

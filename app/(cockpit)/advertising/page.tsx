@@ -13,7 +13,9 @@ import { AdsClientSwitcher } from "@/components/google-ads/client-switcher";
 import { PageHeading, Panel } from "@/components/ui/primitives";
 import { loadGoogleAdsDashboardAction, prepareGoogleAdsReportAction, runGoogleAdsScopeAnalysisAction } from "../clients/[id]/google-ads-actions";
 import { getActiveScenario } from "@/lib/simulation/server";
-import { saveTrackedCampaignsAction } from "./actions";
+import { saveTrackedCampaignsAction, setupSiteConversionsAction } from "./actions";
+import { SiteConversionsSetup } from "@/components/google-ads/site-conversions-setup";
+import type { SiteConversionTags } from "@/lib/ads/conversion-setup";
 import { getAdsBusinessContext } from "@/lib/integrations/google-ads/context-service";
 import { getClientConversionDiagnostics } from "@/lib/integrations/google-ads/conversion-diagnostics";
 import { listAgentsForClient } from "@/lib/agents/data";
@@ -68,6 +70,8 @@ export default async function AdvertisingPage({ searchParams }: { searchParams: 
     {client && conversionDiagnostics && <details className="mt-6 rounded-xl border border-border p-4">
       <summary className="cursor-pointer font-medium">Diagnostic des conversions Google Ads</summary>
       <div className="mt-3 space-y-3 text-sm">
+        <SiteConversionsSetup clientId={client.id} setup={setupSiteConversionsAction}
+          initial={((connection?.metadata as { site_conversion_tags?: SiteConversionTags } | undefined)?.site_conversion_tags) ?? null} />
         {!conversionDiagnostics.ok ? <p role="status">{conversionDiagnostics.message}</p> : <>
           <p className="text-muted">Actions visibles dans le compte connecté (lecture seule).</p>
           {conversionDiagnostics.warning && <p className="text-muted">{conversionDiagnostics.warning}</p>}

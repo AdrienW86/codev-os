@@ -14,7 +14,7 @@ Objectif : CODE-V OS fonctionne comme une agence autonome, chaque agent étant u
 
 ## Équipes
 
-Pilotage (Chef de projet, Rapport) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
+Pilotage (Chef de projet, Architecte IA, Rapport) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
 
 L’ancien « Agent Automatisation » n’a jamais eu d’exécution : il n’a pas de charte.
 
@@ -88,3 +88,13 @@ Le pipeline qui fonctionne est conservé (préparation par lot un mois à l'avan
 - **Synthèse IA** facultative (famille stratégie, budget du client) : tout nombre et tout site écrits doivent figurer dans les mesures, sinon une correction puis repli sans synthèse.
 - **Jamais inventé** : mesure absente = « non relevée » (liste « Non relevé » du rapport) ; réseaux sociaux et posts de fiche Google des concurrents non relevés (aucune source publique autorisée). Concurrents repérés via Google Places : noms et sites retirés du rapport après 30 jours.
 - **Stockage** : `metric_snapshots` (provider `competitor-watch`). Réglages : `client_competitor_watch` (migration `20261224300000_competitor_watch`, facultative : sans elle, réglages par défaut).
+
+## Architecte IA : l'équipe revue chaque semaine
+
+- **Rôle** (`architect`, équipe Pilotage, étape `ai_architect`, `lib/architect/`) : méta-agent qui revoit le travail réel des autres agents d'un client et propose leur amélioration (consigne, réglage du modèle ou de la réflexion, plafond de sortie, cadence, correctif de code, nouvel agent). Il n'applique jamais rien.
+- **Périmètre** : uniquement les clients dont l'IA est active (plafond mensuel non nul, `client_ai_budgets`). Plafond 0 € = aucune revue. Au 4 décembre 2026, seul Jrenov.
+- **Cadence** : le lundi dès 6 h (Paris), un client par passage, rattrapage si la semaine a été manquée, nouvel essai 6 h après un échec. Lancement manuel : **Lancer → Revue de l’Architecte IA** (client).
+- **Lectures (7 jours, lecture seule)** : `ai_usage` (agent, jetons, coût, modèle), `agent_runs` (Publications), `audit_logs` des actions en échec du client, recommandations en attente, plafond et dépense du mois, point de situation des agents (`loadAgentBriefings`). Aucun contenu rédigé n'est lu.
+- **Constats** (`evaluateArchitect`, pur, 8 au plus) : plafond du mois dépassé au rythme actuel, agent qui fait 40 % ou plus de la dépense, boucle d'appels (4 appels ou plus dans une heure, 3 heures ou plus), réponses arrêtées au même nombre de jetons (tronquées), échecs répétés (3 ou plus), propositions en double, propositions en attente depuis plus de 30 jours, agent planifié en échec ou sans activité depuis 14 jours. Chaque constat a une proposition par défaut issue de la règle.
+- **IA** : un seul appel par revue (famille stratégie, réflexion `low`, 1 500 jetons de sortie au plus, budget du client) qui réécrit les propositions à partir des constats et des chartes des agents concernés. Une proposition n'est retenue que si elle vise un constat connu et si ses montants, pourcentages et son effet attendu reprennent les mesures ; sinon la proposition de la règle reste. IA indisponible ou plafond atteint : propositions des règles.
+- **Sorties** : rapport archivé dans `metric_snapshots` (provider `ai-architect`, metric `weekly`) ; une recommandation « À valider » par constat, portée par l'Agent Rapport du registre (Rapport en pause = Architecte en pause), titre « Architecte IA : … ». Aucune migration.

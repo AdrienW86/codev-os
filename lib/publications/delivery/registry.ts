@@ -22,17 +22,20 @@ import {createGoogleBusinessProfilePublisher,createGoogleBusinessProfileReconcil
 import {runOnePublicationJob,type EngineDb,type ExecutionResult} from './engine';
 import type {PublicationPublisher,PublicationReconciler,PublishResult,ReconcileResult} from './publisher';
 import {publicationPlatforms,type PublicationPlatform} from '../types';
-import {providerOfPlatform} from '../connections/model';
+import {connectionProviderOf} from '../connections/model';
+import {bufferTransport} from '@/lib/integrations/buffer-api';
+import {createBufferPublisher,createBufferReconciler} from './buffer-publisher';
 
 // Server-side publisher registry (Lot 4.3 P11-b). One publisher per platform; a platform whose provider is not
 // configured answers "auth / provider_not_configured" (no side effect, delivery blocked). The existing explicit
 // admin button and scheduler reuse runOnePublicationJobInProduction; scheduled delivery additionally requires
 // PUBLICATIONS_SCHEDULED_DELIVERY=enabled (off by default). The engine re-checks every switch and dispatch marker.
-export type PublisherRegistry=Partial<Record<PublicationPlatform,PublicationPublisher>>;
-export type ReconcilerRegistry=Partial<Record<PublicationPlatform,PublicationReconciler>>;
+// buffer : comptes publiés via le compte Buffer du client (choisi par le fournisseur du secret lu dans le coffre).
+export type PublisherRegistry=Partial<Record<PublicationPlatform,PublicationPublisher>>&{buffer?:PublicationPublisher};
+export type ReconcilerRegistry=Partial<Record<PublicationPlatform,PublicationReconciler>>&{buffer?:PublicationReconciler};
 const notConfigured:PublishResult={ok:false,errorClass:'auth',errorCode:'provider_not_configured'};
 export function registryPublisher(registry:PublisherRegistry):PublicationPublisher{
- return {async publish(input){const p=registry[input.platform];return p?p.publish(input):notConfigured;}};
+ return {async publish(input){const p=input.credential?.provider==='buffer'?registry.buffer:registry[input.platform];return p?p.publish(input):notConfigured;}};
 }
 // Meta when its app is configured (P11-b); Google Business Profile when its OAuth client is configured (P12: the
 // expired access token is refreshed in memory through the read-only OAuth transport, never stored again).
@@ -56,6 +59,10 @@ export function productionPublisherRegistry():{publishers:PublisherRegistry;reco
  if(snapchat){const provider=createSnapchatConnectionProvider(snapchatTransport(snapchat));
   publishers.snapchat=createSnapchatPublisher(snapchatPublishTransport(fetch,{mediaOrigin:storageOrigin()}),{refresh:credential=>provider.refresh(credential)});
   reconcilers.snapchat=createSnapchatReconciler();}
+ // Buffer : clé API du client lue dans le coffre ; aucune configuration serveur propre, seulement le coffre (sans coffre,
+ // aucune clé ne peut être lue : pas de publisher, comme les autres fournisseurs non configurés).
+ if(productionOAuthDeps().vault){const buffer=bufferTransport();
+  publishers.buffer=createBufferPublisher(buffer);reconcilers.buffer=createBufferReconciler(buffer);}
  return {publishers,reconcilers};
 }
 // Lease of a production job: the completion is refused once the lease is over (the delivery then becomes uncertain),
@@ -168,12 +175,14 @@ async function reconcileAs(userId:string,deliveryId:string,deps:ReconcileDeps,re
   if(ctx.error||!ctx.data)return {ok:false,message:'Cette diffusion ou sa tentative courante ne peut pas être vérifiée. Consultez son historique avant toute relance.'};
   const c=ctx.data as {attempt_id?:unknown;platform:PublicationPlatform;remote_id:string|null;connection_id:string|null;account:{external_account_id:string;parent_external_id:string|null};text:string;since:string|null};
   if(!isPublicationUuid(c.attempt_id))return {ok:false,message:checkedReconciliationRequired};
-  const reconciler=deps.reconcilers[c.platform];
-  if(!reconciler||!deps.vault||!c.connection_id)return {ok:false,message:'Vérification indisponible pour ce compte.'};
-  const row=await deps.db.from('client_connections').select('credential_reference,status').eq('id',c.connection_id).maybeSingle();
-  const connection=row.data as {credential_reference?:unknown;status?:unknown}|null,ref=connection?.credential_reference;
+  if(!deps.vault||!c.connection_id)return {ok:false,message:'Vérification indisponible pour ce compte.'};
+  const row=await deps.db.from('client_connections').select('credential_reference,status,provider').eq('id',c.connection_id).maybeSingle();
+  const connection=row.data as {credential_reference?:unknown;status?:unknown;provider?:unknown}|null,ref=connection?.credential_reference;
+  const provider=connectionProviderOf(c.platform,connection?.provider);
+  const reconciler=provider==='buffer'?deps.reconcilers.buffer:deps.reconcilers[c.platform];
+  if(!reconciler)return {ok:false,message:'Vérification indisponible pour ce compte.'};
   if(row.error||connection?.status!=='active'||!isCredentialReference(ref))return {ok:false,message:'Connexion inactive : reconnectez le compte.'};
-  const credential=await deps.vault.readCredential(ref,providerOfPlatform(c.platform));
+  const credential=await deps.vault.readCredential(ref,provider);
   const r=await reconciler.reconcile({platform:c.platform,remoteId:c.remote_id,idempotencyKey:'',credential,
    account:{externalAccountId:c.account.external_account_id,parentExternalId:c.account.parent_external_id},text:c.text,since:c.since});
   if(recordOnlyExists&&r.status!=='exists')return {ok:true,result:r.status,message:'Pas encore visible chez le fournisseur.'};

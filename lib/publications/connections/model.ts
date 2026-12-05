@@ -4,20 +4,26 @@ import {platformLabels} from '../editor';
 import type {PublicationPlatform} from '../types';
 
 // One provider per OAuth grant: Meta covers Facebook pages and Instagram business accounts.
-export const CONNECTION_PROVIDERS=['meta','google_business_profile','tiktok','snapchat'] as const;
+// buffer : clé API du compte Buffer du client (pas d'OAuth) ; Buffer publie ensuite sur TikTok avec son propre accès officiel.
+export const CONNECTION_PROVIDERS=['meta','google_business_profile','tiktok','snapchat','buffer'] as const;
 export type ConnectionProvider=typeof CONNECTION_PROVIDERS[number];
 export const CONNECTION_STATUSES=['pending','active','expired','revoked','error','disabled'] as const;
 export type ConnectionStatus=typeof CONNECTION_STATUSES[number];
 export const ACCOUNT_STATUSES=['active','unavailable','revoked','disabled'] as const;
 export type AccountStatus=typeof ACCOUNT_STATUSES[number];
-export const PROVIDER_PLATFORMS:Readonly<Record<ConnectionProvider,readonly PublicationPlatform[]>>={meta:['facebook','instagram'],google_business_profile:['google_business_profile'],tiktok:['tiktok'],snapchat:['snapchat']};
-export const PROVIDER_LABELS:Record<ConnectionProvider,string>={meta:'Meta',google_business_profile:'Google Business Profile',tiktok:'TikTok',snapchat:'Snapchat'};
+export const PROVIDER_PLATFORMS:Readonly<Record<ConnectionProvider,readonly PublicationPlatform[]>>={meta:['facebook','instagram'],google_business_profile:['google_business_profile'],tiktok:['tiktok'],snapchat:['snapchat'],buffer:['tiktok']};
+export const PROVIDER_LABELS:Record<ConnectionProvider,string>={meta:'Meta',google_business_profile:'Google Business Profile',tiktok:'TikTok',snapchat:'Snapchat',buffer:'Buffer'};
 export const CONNECTION_STATUS_LABELS:Record<ConnectionStatus|'none',string>={none:'Non connecté',pending:'En attente',active:'Connecté',expired:'Expiré',revoked:'Révoqué',error:'En erreur',disabled:'Déconnecté'};
 export const ACCOUNT_STATUS_LABELS:Record<AccountStatus|'legacy',string>={active:'Actif',unavailable:'Indisponible',revoked:'Révoqué',disabled:'Désactivé',legacy:'Compte historique'};
 
 export function isConnectionProvider(value:unknown):value is ConnectionProvider{return typeof value==='string'&&(CONNECTION_PROVIDERS as readonly string[]).includes(value);}
 export function providerOfPlatform(platform:PublicationPlatform):ConnectionProvider{return platform==='google_business_profile'?'google_business_profile':platform==='tiktok'?'tiktok':platform==='snapchat'?'snapchat':'meta';}
-export function connectFirstMessage(platform:PublicationPlatform):string{return `Connectez d’abord ${PROVIDER_LABELS[providerOfPlatform(platform)]}`;}
+// Fournisseur de la connexion d'un compte : celui de sa connexion quand il sert bien cette plateforme (Buffer pour TikTok),
+// sinon le fournisseur direct de la plateforme.
+export function connectionProviderOf(platform:PublicationPlatform,provider:unknown):ConnectionProvider{
+ return isConnectionProvider(provider)&&PROVIDER_PLATFORMS[provider].includes(platform)?provider:providerOfPlatform(platform);
+}
+export function connectFirstMessage(platform:PublicationPlatform):string{return `Connectez d’abord ${PROVIDER_LABELS[providerOfPlatform(platform)]}${platform==='tiktok'?' ou Buffer':''}`;}
 
 // Normalized account exposed by a provider. Only non-sensitive fields; anything else is dropped.
 export type ExternalPublicationAccount={provider:ConnectionProvider;platform:PublicationPlatform;externalAccountId:string;displayName:string;parentExternalId:string|null;metadata:Record<string,string>};
@@ -56,6 +62,18 @@ export function normalizeSnapchatAccounts(profiles:readonly SnapchatPublicProfil
   if(externalId(p?.id)&&/^[A-Za-z0-9_-]{1,100}$/.test(p.id)&&name)result.push({provider:'snapchat',platform:'snapchat',externalAccountId:p.id,displayName:name,parentExternalId:null,metadata:{}});}
  return dedupe(result);
 }
+// Buffer : une chaîne Buffer par réseau connecté dans le compte Buffer du client. Seules les chaînes TikTok utilisables
+// (ni déconnectées ni verrouillées par la limite du plan) deviennent des comptes ; l'organisation Buffer est le parent.
+export const BUFFER_SERVICE_PLATFORMS:Readonly<Record<string,PublicationPlatform>>={tiktok:'tiktok'};
+export type BufferChannel={id:string;name:string|null;displayName:string|null;service:string;organizationId:string;isDisconnected:boolean;isLocked:boolean};
+export function normalizeBufferAccounts(channels:readonly BufferChannel[]):ExternalPublicationAccount[]{
+ const result:ExternalPublicationAccount[]=[];
+ for(const c of channels){const platform=Object.hasOwn(BUFFER_SERVICE_PLATFORMS,c?.service)?BUFFER_SERVICE_PLATFORMS[c.service]:null;
+  const handle=displayName(c?.name),base=handle?(handle.startsWith('@')?handle:'@'+handle):displayName(c?.displayName);const name=base?displayName(`${base} (Buffer)`):null;
+  if(platform&&!c.isDisconnected&&!c.isLocked&&externalId(c.id)&&/^[A-Za-z0-9_-]{1,100}$/.test(c.id)&&externalId(c.organizationId)&&/^[A-Za-z0-9_-]{1,100}$/.test(c.organizationId)&&name)
+   result.push({provider:'buffer',platform,externalAccountId:c.id,displayName:name,parentExternalId:c.organizationId,metadata:{}});}
+ return dedupe(result);
+}
 function dedupe(accounts:ExternalPublicationAccount[]):ExternalPublicationAccount[]{const seen=new Set<string>();return accounts.filter(a=>{const k=`${a.platform}|${a.externalAccountId}`;if(seen.has(k))return false;seen.add(k);return true;});}
 // Payload of publication_accounts_sync (exact keys expected by the RPC).
 export function syncPayload(accounts:readonly ExternalPublicationAccount[]){
@@ -87,7 +105,7 @@ export function getChannelPublishability(i:PublishabilityInput):ChannelPublishab
 // View models of the "Connexions" section and of the account selector of each channel card.
 export type ConnectionSummary={provider:ConnectionProvider;label:string;status:ConnectionStatus|'none';statusLabel:string;connected:boolean;
  counts:{facebook:number;instagram:number;google_business_profile:number;tiktok:number;snapchat:number};canDisconnect:boolean;expiresLabel:string|null;connectedLabel:string|null};
-export type AccountOption={id:string;platform:PublicationPlatform;name:string;status:AccountStatus;statusLabel:string;assignable:boolean;usedByOtherClient?:boolean};
+export type AccountOption={id:string;platform:PublicationPlatform;name:string;status:AccountStatus;statusLabel:string;assignable:boolean;usedByOtherClient?:boolean;provider?:ConnectionProvider};
 export type ChannelAccountView={platform:PublicationPlatform;platformLabel:string;currentAccountId:string|null;currentLabel:string|null;options:AccountOption[];
  emptyMessage:string|null;publishability:ChannelPublishability;publishabilityLabel:string};
 const day=new Intl.DateTimeFormat('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'Europe/Paris'});

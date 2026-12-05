@@ -5,16 +5,18 @@ import {getSupabaseServerClient} from '@/lib/supabase/server';
 import {credentialKeyring,googleOAuthConfig,metaOAuthConfig,snapchatOAuthConfig,tiktokOAuthConfig,type GoogleOAuthConfig,type MetaOAuthConfig,type SnapchatOAuthConfig,type TikTokOAuthConfig} from '@/lib/integrations/publications-oauth/config';
 import {googleAuthorizeUrl,googleTransport,metaAuthorizeUrl,metaTransport,snapchatAuthorizeUrl,snapchatTransport,tiktokAuthorizeUrl,tiktokTransport} from '@/lib/integrations/publications-oauth/http';
 import {isPublicationUuid} from '../validation';
-import {isConnectionProvider,normalizeGbpAccounts,normalizeMetaAccounts,normalizeSnapchatAccounts,normalizeTikTokAccounts,syncPayload,type ConnectionProvider,type ExternalPublicationAccount} from '../connections/model';
+import {isConnectionProvider,normalizeBufferAccounts,normalizeGbpAccounts,normalizeMetaAccounts,normalizeSnapchatAccounts,normalizeTikTokAccounts,syncPayload,type ConnectionProvider,type ExternalPublicationAccount} from '../connections/model';
 import {CredentialVaultError,isCredentialReference,type CredentialVault,type ProviderCredential} from '../connections/vault';
 import {ConnectionProviderError,type GoogleBusinessProfileConnectionProvider,type MetaConnectionProvider,type SnapchatConnectionProvider,type TikTokConnectionProvider} from '../connections/providers';
 import {createTikTokConnectionProvider} from '../connections/tiktok';
 import {createSnapchatConnectionProvider} from '../connections/snapchat';
+import {createBufferConnectionProvider,type BufferConnectionProvider} from '../connections/buffer';
+import {bufferTransport,isBufferApiKey} from '@/lib/integrations/buffer-api';
 import {createMetaConnectionProvider} from '../connections/meta';
 import {createGoogleBusinessProfileConnectionProvider} from '../connections/google-business-profile';
 import {createEncryptedCredentialVault} from '../connections/encrypted-vault';
 import {supabaseSecretStore} from '../connections/secret-store';
-import {oauthReturnPath,type OAuthOutcome,type OAuthReturnView} from './model';
+import {oauthOutcomeMessage,oauthReturnPath,type OAuthOutcome,type OAuthReturnView} from './model';
 
 // Publication OAuth (Lot 4.3 P11-a). Start (Server Action) → provider consent → callback (Route Handler behind the
 // Clerk admin proxy) → state consumed BEFORE any code exchange → code exchanged on the server → credential validated →
@@ -26,6 +28,7 @@ export type OAuthDb={rpc:Rpc;from(table:string):{select(columns:string):{eq(colu
 export type OAuthDeps={db:OAuthDb;meta:{config:MetaOAuthConfig;provider:MetaConnectionProvider}|null;google:{config:GoogleOAuthConfig;provider:GoogleBusinessProfileConnectionProvider}|null;
  tiktok?:{config:TikTokOAuthConfig;provider:TikTokConnectionProvider}|null;
  snapchat?:{config:SnapchatOAuthConfig;provider:SnapchatConnectionProvider}|null;
+ buffer?:{provider:BufferConnectionProvider}|null;
  vault:CredentialVault|null;pkceKey:Uint8Array|null;random?:()=>string;now?:()=>number};
 const log=(provider:string,step:string,error?:unknown)=>console.error('[publications-oauth]',{provider,step,kind:error instanceof ConnectionProviderError||error instanceof CredentialVaultError?error.kind:error?'internal':'none'});
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
@@ -41,10 +44,13 @@ export function productionOAuthDeps():OAuthDeps{
   meta:meta?{config:meta,provider:createMetaConnectionProvider(metaTransport(meta),{appId:meta.appId})}:null,
   google:google?{config:google,provider:createGoogleBusinessProfileConnectionProvider(googleTransport(google))}:null,
   tiktok:tiktok?{config:tiktok,provider:createTikTokConnectionProvider(tiktokTransport(tiktok))}:null,
-  snapchat:snapchat?{config:snapchat,provider:createSnapchatConnectionProvider(snapchatTransport(snapchat))}:null};
+  snapchat:snapchat?{config:snapchat,provider:createSnapchatConnectionProvider(snapchatTransport(snapchat))}:null,
+  buffer:{provider:createBufferConnectionProvider(bufferTransport())}};
 }
-export function oauthReadiness(deps:Pick<OAuthDeps,'meta'|'google'|'tiktok'|'snapchat'|'vault'|'pkceKey'>):Record<ConnectionProvider,boolean>{
- return {meta:Boolean(deps.meta&&deps.vault),google_business_profile:Boolean(deps.google&&deps.vault&&deps.pkceKey),tiktok:Boolean(deps.tiktok&&deps.vault),snapchat:Boolean(deps.snapchat&&deps.vault)};
+export function oauthReadiness(deps:Pick<OAuthDeps,'meta'|'google'|'tiktok'|'snapchat'|'buffer'|'vault'|'pkceKey'>):Record<ConnectionProvider,boolean>{
+ return {meta:Boolean(deps.meta&&deps.vault),google_business_profile:Boolean(deps.google&&deps.vault&&deps.pkceKey),tiktok:Boolean(deps.tiktok&&deps.vault),snapchat:Boolean(deps.snapchat&&deps.vault),
+  // Buffer : seule la clé de chiffrement du coffre est nécessaire (aucune application OAuth à configurer).
+  buffer:Boolean(deps.buffer&&deps.vault)};
 }
 // PKCE verifier derived on the server from the state (HMAC with a server key): never stored, never sent to the browser.
 function pkceVerifier(pkceKey:Uint8Array,state:string):string{return base64url(createHmac('sha256',pkceKey).update('pkce:'+state).digest());}
@@ -58,7 +64,7 @@ async function projectOf(db:OAuthDb,projectId:unknown):Promise<{id:string;client
 // 1. Start: admin, project → client resolved on the server, single-use state stored (hash only), official URL.
 export async function startOAuth(provider:unknown,projectId:unknown,deps:OAuthDeps=productionOAuthDeps()):Promise<{ok:true;url:string}|{ok:false;message:string}>{
  const {userId}=await requireAdmin();
- if(!isConnectionProvider(provider))return {ok:false,message:'Connexion invalide.'};
+ if(!isConnectionProvider(provider)||provider==='buffer')return {ok:false,message:'Connexion invalide.'};
  if(!oauthReadiness(deps)[provider])return {ok:false,message:'Connexion indisponible : configuration OAuth incomplète côté serveur.'};
  try{
   const project=await projectOf(deps.db,projectId);if(!project)return {ok:false,message:'Projet invalide.'};
@@ -78,6 +84,7 @@ export async function discoverAccounts(provider:ConnectionProvider,credential:Pr
  if(provider==='meta'){const meta=deps.meta!.provider;return normalizeMetaAccounts(await meta.listFacebookPages(credential),await meta.listInstagramAccounts(credential));}
  if(provider==='tiktok')return normalizeTikTokAccounts(await deps.tiktok!.provider.currentUser(credential));
  if(provider==='snapchat')return normalizeSnapchatAccounts(await deps.snapchat!.provider.listPublicProfiles(credential));
+ if(provider==='buffer')return normalizeBufferAccounts(await deps.buffer!.provider.listChannels(credential));
  const gbp=deps.google!.provider;const locations=[];for(const account of await gbp.listAccounts(credential))locations.push(...await gbp.listLocations(credential,account.name));
  return normalizeGbpAccounts(locations);
 }
@@ -100,7 +107,7 @@ const providerCode=(error:unknown)=>error instanceof ConnectionProviderError||er
 export async function completeOAuthCallback(provider:ConnectionProvider,query:URLSearchParams,deps:OAuthDeps=productionOAuthDeps(),view:OAuthReturnView='project'):Promise<string>{
  const {userId}=await requireAdmin();
  const state=query.get('state');
- if(!state||!STATE.test(state))return oauthReturnPath(null,provider,'invalid');
+ if(provider==='buffer'||!state||!STATE.test(state))return oauthReturnPath(null,provider,'invalid');
  // State first: single use, provider and admin bound, TTL. Nothing is exchanged before this succeeds.
  let consumed;
  try{consumed=await deps.db.rpc('publication_oauth_state_consume',{p_provider:provider,p_state_hash:hash(state),p_actor_id:userId});}catch{consumed={data:null,error:{code:'network'}};}
@@ -147,6 +154,46 @@ export async function completeOAuthCallback(provider:ConnectionProvider,query:UR
  return back('success');
 }
 
+// Buffer : connexion par clé API du compte Buffer du client (pas d'OAuth). La clé, saisie par un administrateur, arrive
+// une seule fois dans cette action serveur : vérifiée chez Buffer (lecture du compte), rangée chiffrée dans le coffre,
+// connexion enregistrée par sa référence opaque, puis chaînes TikTok synchronisées comme comptes de publication.
+// Jamais renvoyée, journalisée ni stockée ailleurs. Une nouvelle clé remplace la précédente (supprimée du coffre).
+export async function connectBuffer(projectId:unknown,apiKey:unknown,deps:OAuthDeps=productionOAuthDeps()):Promise<{ok:boolean;message:string}>{
+ const {userId}=await requireAdmin();
+ if(!isBufferApiKey(apiKey))return {ok:false,message:'Clé API Buffer invalide : copiez la clé complète depuis Buffer (Réglages › API).'};
+ if(!deps.buffer||!deps.vault)return {ok:false,message:'Connexion indisponible : coffre des identifiants non configuré côté serveur.'};
+ let project;try{project=await projectOf(deps.db,projectId);}catch{return {ok:false,message:'Connexion impossible pour le moment'};}
+ if(!project)return {ok:false,message:'Projet invalide.'};
+ const clientId=project.client_id,provider='buffer' as const;
+ let credential:ProviderCredential;
+ try{credential=await deps.buffer.provider.credentialOf(apiKey);}
+ catch(error){log(provider,'exchange',error);await record(deps,clientId,provider,'oauth_failed','exchange_'+providerCode(error),userId);
+  const kind=error instanceof ConnectionProviderError?error.kind:null;
+  return {ok:false,message:kind==='revoked'||kind==='invalid'?'Clé API refusée par Buffer : vérifiez-la ou créez-en une nouvelle.':kind==='permission'?'Cette clé Buffer n’a pas les droits nécessaires.':kind==='rate_limited'?'Buffer limite les requêtes : réessayez dans quelques minutes.':'Buffer est injoignable pour le moment. Réessayez plus tard.'};}
+ let reference:string;
+ try{reference=await deps.vault.storeCredential(credential);}
+ catch(error){log(provider,'vault',error);await record(deps,clientId,provider,'oauth_failed','vault_unavailable',userId);return {ok:false,message:'Connexion impossible pour le moment'};}
+ let registered;
+ try{registered=await deps.db.rpc('publication_connection_register',{p_client_id:clientId,p_provider:provider,p_credential_reference:reference,
+  p_external_identity:credential.subject??null,p_expires_at:null,p_metadata:{},p_actor_id:userId});}
+ catch{registered={data:null,error:{code:'network'}};}
+ // Même règle que l'OAuth : sur une réponse non confirmée, le nouveau secret est gardé (il peut être déjà référencé).
+ if(registered.error||!registered.data||!isPublicationUuid((registered.data as {connection_id?:unknown}).connection_id)){log(provider,'register');
+  await record(deps,clientId,provider,'oauth_failed','register_failed',userId);
+  return {ok:false,message:registered.error?.code==='22023'||registered.error?.code==='23514'?'Mise à jour Publications requise en base pour connecter Buffer.':'Connexion impossible pour le moment'};}
+ const r=registered.data as {connection_id:string;replaced_reference?:unknown};
+ if(isCredentialReference(r.replaced_reference)&&r.replaced_reference!==reference)await deps.vault.deleteCredential(r.replaced_reference).catch(()=>log(provider,'vault_cleanup'));
+ let accounts:ExternalPublicationAccount[];
+ try{accounts=await discoverAccounts(provider,credential,deps);}
+ catch(error){log(provider,'discovery',error);await record(deps,clientId,provider,'oauth_completed',('discovery_'+providerCode(error)).slice(0,60),userId);
+  return {ok:false,message:oauthOutcomeMessage(provider,'partial')};}
+ const synced=await deps.db.rpc('publication_accounts_sync',{p_client_id:clientId,p_connection_id:r.connection_id,p_accounts:syncPayload(accounts),p_actor_id:userId});
+ if(synced.error){log(provider,'sync');await record(deps,clientId,provider,'oauth_completed','sync_failed',userId);return {ok:false,message:oauthOutcomeMessage(provider,'partial')};}
+ await record(deps,clientId,provider,'oauth_completed',null,userId,counts(accounts));
+ return {ok:true,message:accounts.length?`Buffer connecté : ${accounts.length} compte(s) TikTok disponible(s). Choisissez-le dans le canal TikTok.`
+  :'Buffer connecté, mais aucun compte TikTok n’y est relié : ajoutez TikTok dans Buffer puis « Vérifier la connexion ».'};
+}
+
 // Expiry recorded on the CONNECTION (publication readiness blocks once it is past). Google access tokens live about
 // one hour but are renewed from the refresh token (explicit verification, in memory at publication time): the
 // connection itself does not expire then. Meta long-lived user tokens do expire (about 60 days): kept.
@@ -156,7 +203,7 @@ export function connectionExpiry(provider:ConnectionProvider,credential:Pick<Pro
 // 3. Explicit verification: refresh when needed (rotation to a new reference), validation, resync. No cron.
 // Network / rate-limit errors never change the status; a provider revocation or expiry is recorded as such;
 // an ambiguous provider answer (permission, invalid) is recorded as error.
-const REFRESH_MARGIN_MS:Record<ConnectionProvider,number>={meta:10*86400_000,google_business_profile:5*60_000,tiktok:2*3600_000,snapchat:5*60_000};
+const REFRESH_MARGIN_MS:Record<ConnectionProvider,number>={meta:10*86400_000,google_business_profile:5*60_000,tiktok:2*3600_000,snapchat:5*60_000,buffer:0};
 export async function verifyConnection(projectId:unknown,provider:unknown,deps:OAuthDeps=productionOAuthDeps()):Promise<{ok:boolean;message:string}>{
  const {userId}=await requireAdmin();
  if(!isConnectionProvider(provider))return {ok:false,message:'Connexion invalide.'};
@@ -169,7 +216,9 @@ export async function verifyConnection(projectId:unknown,provider:unknown,deps:O
   if(row.error)throw Error('connection');
   if(!c||c.status==='disabled'||!isCredentialReference(c.credential_reference))return {ok:false,message:'Aucune connexion active : connectez d’abord le compte.'};
   let credential=await deps.vault.readCredential(c.credential_reference,provider);
-  const source=provider==='meta'?deps.meta!.provider:provider==='tiktok'?deps.tiktok!.provider:provider==='snapchat'?deps.snapchat!.provider:deps.google!.provider;
+  // Buffer : clé sans expiration (jamais rafraîchie), validation par lecture du compte Buffer.
+  const source=provider==='meta'?deps.meta!.provider:provider==='tiktok'?deps.tiktok!.provider:provider==='snapchat'?deps.snapchat!.provider
+   :provider==='buffer'?{refresh:async()=>{throw new ConnectionProviderError('revoked');},validateConnection:(c:ProviderCredential)=>deps.buffer!.provider.validateConnection(c)}:deps.google!.provider;
   const setStatus=(status:'active'|'expired'|'revoked'|'error',reference:string|null=null,expiresAt:string|null=null)=>
    deps.db.rpc('publication_connection_set_status',{p_connection_id:c.id,p_status:status,p_credential_reference:reference,p_expires_at:expiresAt,p_actor_id:userId});
   try{

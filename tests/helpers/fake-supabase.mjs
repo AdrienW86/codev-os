@@ -34,7 +34,11 @@ export function createFakeSupabase(initial = {}, options = {}) {
       lte(column, value) { state.filters.push((row) => row[column] !== null && row[column] <= value); return api; },
       gt(column, value) { state.filters.push((row) => row[column] !== null && row[column] > value); return api; },
       gte(column, value) { state.filters.push((row) => row[column] !== null && row[column] >= value); return api; },
-      not(column, operator, value) { if (operator === "is") state.filters.push((row) => (row[column] ?? null) !== value); return api; },
+      not(column, operator, value) {
+        if (operator === "is") state.filters.push((row) => (row[column] ?? null) !== value);
+        if (operator === "in") { const list = String(value).replace(/^\(|\)$/g, "").split(",").map((v) => v.trim()); state.filters.push((row) => !list.includes(String(row[column]))); }
+        return api;
+      },
       or() { return api; },
       order(column, { ascending = true, nullsFirst } = {}) { state.order.push([column, ascending, nullsFirst ?? !ascending]); return api; },
       limit(count) { state.limit = count; return api; },

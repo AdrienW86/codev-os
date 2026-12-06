@@ -2,7 +2,8 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireAdminWriter } from "@/lib/core/guards";
-import { addManualLead, cancelLeadMessage, retryLead, rotateFormKey, saveLeadSettings, sendLeadMessage, setLeadState } from "@/lib/leads/service";
+import { addManualLead, cancelLeadMessage, retryLead, rotateFormKey, saveLeadSettings, sendLeadMessage, setLeadOutcome, setLeadState } from "@/lib/leads/service";
+import { saveAdsConversionsEnabled, setupImportActions } from "@/lib/ads/offline-conversions-service";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const field = (data: FormData, name: string) => { const v = data.get(name); return typeof v === "string" ? v : ""; };
@@ -49,4 +50,20 @@ export async function addManualLeadAction(data: FormData) {
   await guarded(data, (actor, clientId) => addManualLead(actor, clientId, {
     name: field(data, "name"), email: field(data, "email"), phone: field(data, "phone"), postcode: field(data, "postcode"), city: field(data, "city"), subject: field(data, "subject"), message: field(data, "message"),
   }));
+}
+export async function setLeadOutcomeAction(data: FormData) {
+  await guarded(data, (actor) => setLeadOutcome(actor, field(data, "lead_id"), field(data, "stage"), field(data, "amount")), `#lead-${field(data, "lead_id")}`);
+}
+export async function saveAdsConversionsAction(data: FormData) {
+  await guarded(data, (actor, clientId) => saveAdsConversionsEnabled(actor, clientId, field(data, "enabled") === "on"), "#google-ads");
+}
+export async function setupImportActionsAction(data: FormData) {
+  await guarded(data, async (actor, clientId) => {
+    try {
+      const r = await setupImportActions(actor, clientId);
+      return { ok: true, message: r.created ? `${r.created} action(s) d’import créée(s) dans Google Ads (compte ${r.owner}).` : `Actions d’import déjà présentes dans Google Ads (compte ${r.owner}) : reliées.` };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message.slice(0, 280) : "Création impossible." };
+    }
+  }, "#google-ads");
 }

@@ -16,7 +16,7 @@ factures émises directement dans Qonto.
 - Audit du jour (12 h) : point « Paiement en retard » par client, bloquant au-delà de 30 jours, avec lien vers les factures.
 
 ## Mise en route (manuel, administrateur)
-1. Appliquer la migration `20261241000000_finance_qonto_payments.sql` sur Supabase CODE-V OS.
+1. Appliquer la migration `20261242000000_finance_qonto_payments.sql` sur Supabase CODE-V OS.
 2. Dans Qonto : Intégrations et partenariats → Clé API. Copier l'identifiant et la clé secrète.
 3. Vercel → projet codev-os → Settings → Environment Variables (Production) : `QONTO_API_LOGIN` et `QONTO_API_SECRET_KEY`, puis redéployer.
 4. /finance → « Synchroniser maintenant », vérifier le rapprochement des clients.

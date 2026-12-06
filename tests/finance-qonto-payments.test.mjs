@@ -81,6 +81,6 @@ test("lecture seule : le client Qonto n'envoie que des GET et ne journalise jama
   assert.deepEqual(methods, ["GET"]);
   assert.ok(!/console\.[a-z]+\([^)]*(QONTO_API_SECRET_KEY|authorization)/i.test(source));
   assert.ok(source.includes('"/v2/client_invoices"'));
-  const migration = readFileSync("supabase/migrations/20261241000000_finance_qonto_payments.sql", "utf8");
+  const migration = readFileSync("supabase/migrations/20261242000000_finance_qonto_payments.sql", "utf8");
   assert.match(migration, /revoke all on table public\.finance_qonto_invoices,public\.finance_qonto_client_links,public\.finance_qonto_sync_state from public,anon,authenticated/);
 });

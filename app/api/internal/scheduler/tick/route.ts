@@ -6,7 +6,7 @@ import { claimSchedulerRun, finishSchedulerRun, stepCounts, type SchedulerStep, 
 import { ensureGlobalAgents } from "@/lib/services/domain";
 import { flushPushNotifications } from "@/lib/notifications/push";
 import { runDailyAuditNotice } from "@/lib/agency/daily-audit-service";
-import { syncQontoInvoices } from "@/lib/finance/qonto";
+import { runQontoTick } from "@/lib/finance/qonto-billing";
 import { runMonthlyClientReports } from "@/lib/reports/monthly-send";
 import { syncDueSearchConsole } from "@/lib/integrations/search-console/sync";
 import { syncDueGoogleAnalytics } from "@/lib/integrations/google-analytics/sync";
@@ -94,8 +94,9 @@ async function handle(request: Request) {
   const delivery = await step("publication_delivery_prepare", () => prepareApprovedDeliveries(process.env), "Diffusion des publications différée.");
   // Envois dus bornés par l'échéance du passage (#47) : premier envoi libre, suivants seulement s'ils tiennent dans le temps restant.
   const due = await step("publication_delivery_send", () => processScheduledDuePublications(process.env, undefined, { deadline }), "Envoi des publications différé.");
-  // Paiements clients : copie des factures Qonto (lecture seule, toutes les 2 h au plus), juste avant l'audit de midi.
-  const qontoPayments = await step("qonto_payments", () => syncQontoInvoices(new Date()), "Synchro des factures Qonto différée.");
+  // Paiements clients : copie des factures Qonto (toutes les 2 h au plus), juste avant l'audit de midi, puis factures
+  // du mois préparées en BROUILLON depuis les contrats mensuels actifs (si activé ; validation de l'administrateur).
+  const qontoPayments = await step("qonto_payments", () => runQontoTick(new Date()), "Synchro des factures Qonto différée.");
   // Audit du jour : une seule notification à 12 h (Paris) avec l'état de tous les clients, avant l'envoi des push.
   const dailyAudit = await step("daily_audit", () => runDailyAuditNotice(new Date()), "Audit du jour différé.");
   const push = await step("push", () => flushPushNotifications(), "Notifications push différées.");

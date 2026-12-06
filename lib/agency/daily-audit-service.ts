@@ -6,6 +6,7 @@ import { buildClientServicesView } from "@/lib/services/client-view";
 import type { ServiceId } from "@/lib/services/catalog";
 import { loadServiceLines } from "./service-lines-service";
 import { loadPaymentsOverview } from "@/lib/finance/qonto";
+import { countDraftsByClient } from "@/lib/finance/qonto-billing";
 import { auditClient, auditTotals, dailyAuditDayPrefix, dailyAuditDue, dailyAuditKey, type ClientAudit } from "./daily-audit";
 
 const db = () => getSupabaseServerClient();
@@ -17,13 +18,14 @@ const countBy = (rows: readonly { client_id: string | null }[] | null) => {
 
 /** Audit de tous les clients suivis, ceux qui ont un problème d'abord. */
 export async function loadDailyAudit(now = new Date()): Promise<ClientAudit[]> {
-  const [clients, services, images, recommendations, actions, payments] = await Promise.all([
+  const [clients, services, images, recommendations, actions, payments, drafts] = await Promise.all([
     db().from("clients").select("id,name").order("name"),
     db().from("client_services").select("client_id,service_type,status,service_key,lifecycle"),
     db().from("publication_generated_images").select("client_id").eq("status", "pending_review").limit(1000),
     db().from("recommendations").select("client_id").eq("status", "pending").limit(2000),
     db().from("actions").select("client_id").eq("status", "pending_approval").limit(1000),
     loadPaymentsOverview(now).catch(() => null),
+    countDraftsByClient().catch(() => new Map<string, number>()),
   ]);
   if (clients.error || services.error) throw new Error("daily audit read");
   const byClient = new Map<string, { service_type: string; status: string; service_key: string | null; lifecycle: string | null }[]>();
@@ -39,13 +41,15 @@ export async function loadDailyAudit(now = new Date()): Promise<ClientAudit[]> {
     const subscribed = new Set(view.services.filter((s) => s.status !== "not-subscribed").map((s) => s.id as ServiceId));
     const payment = payments?.byClient.get(client.id) ?? null;
     // Un client sans service suivi n'apparaît que s'il a une facture Qonto en retard.
-    if (!subscribed.size && payment?.state !== "late") continue;
+    const billingDrafts = drafts.get(client.id) ?? 0;
+    if (!subscribed.size && payment?.state !== "late" && !billingDrafts) continue;
     const lines = subscribed.size ? await loadServiceLines(client.id, subscribed, now).catch(() => []) : [];
     audits.push(auditClient(client, lines, {
       pendingImages: pendingImages.get(client.id) ?? 0,
       pendingRecommendations: pendingRecommendations.get(client.id) ?? 0,
       pendingActions: pendingActions.get(client.id) ?? 0,
       payment,
+      billingDrafts,
     }));
   }
   return audits.sort((a, b) => b.problems.length - a.problems.length || a.name.localeCompare(b.name, "fr"));

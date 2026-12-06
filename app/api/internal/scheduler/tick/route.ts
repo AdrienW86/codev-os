@@ -6,6 +6,7 @@ import { claimSchedulerRun, finishSchedulerRun, stepCounts, type SchedulerStep, 
 import { ensureGlobalAgents } from "@/lib/services/domain";
 import { flushPushNotifications } from "@/lib/notifications/push";
 import { runDailyAuditNotice } from "@/lib/agency/daily-audit-service";
+import { syncQontoInvoices } from "@/lib/finance/qonto";
 import { runMonthlyClientReports } from "@/lib/reports/monthly-send";
 import { syncDueSearchConsole } from "@/lib/integrations/search-console/sync";
 import { syncDueGoogleAnalytics } from "@/lib/integrations/google-analytics/sync";
@@ -44,7 +45,7 @@ export const maxDuration = 300;
 // moins, elle est sautée (« skipped ») plutôt que coupée par la plateforme. Marge pour répondre et écrire le battement.
 const MARGIN_MS = 15_000;
 const minimumMs: Record<SchedulerStepName, number> = {
-  whatsapp_exports: 0, automations: 0, publication_auto_approval: 10_000, publication_delivery_prepare: 20_000, publication_delivery_send: 60_000, daily_audit: 20_000, push: 10_000, harness_control: 30_000, auto_decisions: 15_000, monthly_client_reports: 30_000, leads: 20_000, acquisition_send: 20_000, acquisition_writer: 55_000,
+  whatsapp_exports: 0, automations: 0, publication_auto_approval: 10_000, publication_delivery_prepare: 20_000, publication_delivery_send: 60_000, qonto_payments: 25_000, daily_audit: 20_000, push: 10_000, harness_control: 30_000, auto_decisions: 15_000, monthly_client_reports: 30_000, leads: 20_000, acquisition_send: 20_000, acquisition_writer: 55_000,
   search_console: 60_000, google_analytics: 60_000, local_seo: 50_000, local_competition: 40_000, local_geogrid: 60_000, google_reviews: 60_000, competitor_watch: 70_000, ai_architect: 60_000, lighthouse: 70_000, site_health: 110_000, whatsapp: 75_000, visual_agent: 60_000, media_intelligence: 60_000, publication_preparation: 120_000, publication_photo: 130_000, publication_stats: 45_000, blog_agent: 60_000, acquisition_discovery: 40_000, video_agent: 90_000,
 };
 const AUTOMATIONS_BUDGET_MS = 120_000;
@@ -93,6 +94,8 @@ async function handle(request: Request) {
   const delivery = await step("publication_delivery_prepare", () => prepareApprovedDeliveries(process.env), "Diffusion des publications différée.");
   // Envois dus bornés par l'échéance du passage (#47) : premier envoi libre, suivants seulement s'ils tiennent dans le temps restant.
   const due = await step("publication_delivery_send", () => processScheduledDuePublications(process.env, undefined, { deadline }), "Envoi des publications différé.");
+  // Paiements clients : copie des factures Qonto (lecture seule, toutes les 2 h au plus), juste avant l'audit de midi.
+  const qontoPayments = await step("qonto_payments", () => syncQontoInvoices(new Date()), "Synchro des factures Qonto différée.");
   // Audit du jour : une seule notification à 12 h (Paris) avec l'état de tous les clients, avant l'envoi des push.
   const dailyAudit = await step("daily_audit", () => runDailyAuditNotice(new Date()), "Audit du jour différé.");
   const push = await step("push", () => flushPushNotifications(), "Notifications push différées.");
@@ -154,7 +157,7 @@ async function handle(request: Request) {
   const siteHealth = await step("site_health", () => runSiteHealthTick(new Date()), "Contrôle de santé technique différé.");
   await finishSchedulerRun({ startedAt, finishedAt: new Date(), steps }).catch(() => false);
   const ok = !Object.values(steps).some((s) => s?.status === "failed");
-  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, googleReviews, competitorWatch, aiArchitect, lighthouse, siteHealth, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
+  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, qontoPayments, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, googleReviews, competitorWatch, aiArchitect, lighthouse, siteHealth, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
     { status: steps.automations?.status === "failed" ? 500 : 200, headers });
 }
 

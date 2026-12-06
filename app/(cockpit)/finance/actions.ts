@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { randomUUID } from "node:crypto";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { requireAdminWriter, SimulationWriteBlocked } from "@/lib/core/guards";
+import { syncQontoInvoices, qontoErrorLabel } from "@/lib/finance/qonto";
 import { cents, enumValue, field, financeFrequencies, financeStatuses, financeUnits, financeUUID, isoDay, quantity, textRequired, FinanceInputError } from "@/lib/finance/validation";
 
 const done = (notice: string, client = ""): never => {
@@ -120,4 +121,45 @@ export async function saveFinanceContract(form: FormData): Promise<void> {
     revalidatePath("/finance");revalidatePath("/clients/"+clientId);
   } catch(error){console.error("[finance] contrat : opération refusée");notice=errNotice(error);}
   done(notice,clientId);
+}
+
+// Paiements Qonto (étape 2) : synchro manuelle immédiate (lecture seule côté Qonto) et rapprochement d'un client Qonto.
+export async function syncQontoNow(): Promise<void> {
+  await readActor();
+  let notice="qonto-ok";
+  try {
+    const result=await syncQontoInvoices(new Date(),{force:true});
+    if ("disabled" in result) notice="qonto-non-configure";
+    else if ("error" in result && result.error) notice=qontoErrorLabel(result.error)??"Synchro Qonto impossible.";
+    revalidatePath("/finance");revalidatePath("/audit");
+  } catch { console.error("[finance] synchro Qonto refusée"); notice="Synchro Qonto impossible. Vérifiez la migration finance_qonto_payments."; }
+  done(notice);
+}
+
+export async function linkQontoClient(form: FormData): Promise<void> {
+  const actor=await readActor();
+  let notice="qonto-lien-ok";
+  try {
+    const qontoClientId=textRequired(field(form,"qonto_client_id",100),"Client Qonto",1);
+    const choice=field(form,"client_id",40);
+    const db=getSupabaseServerClient();
+    const {data:link,error}=await db.from("finance_qonto_client_links").select("qonto_client_id,qonto_client_name").eq("qonto_client_id",qontoClientId).maybeSingle();
+    if (error||!link) throw new FinanceInputError("Client Qonto inconnu : lancez d'abord une synchro.");
+    if (choice==="auto") {
+      // Retour au rapprochement automatique : recalculé à la prochaine synchro.
+      const r=await db.from("finance_qonto_client_links").update({source:"auto",client_id:null,updated_by:actor.userId}).eq("qonto_client_id",qontoClientId);
+      if (r.error) throw new Error("link");
+    } else {
+      const clientId=choice==="none"?null:uuidOrEmpty(choice);
+      if (choice!=="none"&&!clientId) throw new FinanceInputError("Choisissez un client.");
+      if (clientId) {
+        const {data:client,error:clientError}=await db.from("clients").select("id").eq("id",clientId).maybeSingle();
+        if (clientError||!client) throw new FinanceInputError("Client introuvable.");
+      }
+      const r=await db.from("finance_qonto_client_links").update({source:"manual",client_id:clientId,updated_by:actor.userId}).eq("qonto_client_id",qontoClientId);
+      if (r.error) throw new Error("link");
+    }
+    revalidatePath("/finance");revalidatePath("/audit");
+  } catch(error){console.error("[finance] rapprochement Qonto refusé");notice=errNotice(error);}
+  done(notice);
 }

@@ -31,8 +31,8 @@ const phrases: Record<string, Phrase> = {
   requestsSent: ["demande d’avis envoyée", "demandes d’avis envoyées"],
   reports: ["rapport de veille préparé", "rapports de veille préparés"],
   recommendations: ["action proposée (à valider)", "actions proposées (à valider)"],
-  keywords: ["position Google relevée", "positions Google relevées"],
   aiMode: ["relevé AI Mode enregistré", "relevés AI Mode enregistrés"],
+  cited: ["recherche où le site est cité", "recherches où le site est cité"],
   failed: ["échec", "échecs"],
   processed: ["demande de devis qualifiée", "demandes de devis qualifiées"],
   followups: ["relance préparée", "relances préparées"],
@@ -73,7 +73,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "local-competition": return q("/analytics?source=local", "#concurrence-locale");
     case "local-geogrid": return q("/analytics?source=local", "#carte-positions");
     case "competitor-watch": return q("/analytics?source=competition");
-    case "organic-rank": return q("/analytics?source=ranks");
+    case "ai-mode": return q("/analytics?source=ai");
     case "lighthouse": return "/performance";
     case "google-reviews": return clientId ? `/avis?client=${clientId}` : "/avis";
     case "site-health": return null;

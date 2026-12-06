@@ -11,8 +11,8 @@ import { AnalyticsDashboard } from "@/components/analytics/analytics-dashboard";
 import { SeoDashboard } from "@/components/analytics/seo-dashboard";
 import { LocalDashboardView } from "@/components/analytics/local-dashboard";
 import { getLocalDashboard } from "@/lib/local-geogrid/dashboard";
-import { OrganicRankView } from "@/components/analytics/organic-rank";
-import { getRankDashboard } from "@/lib/organic-rank/dashboard";
+import { AiModeView } from "@/components/analytics/ai-mode";
+import { getAiModeDashboard } from "@/lib/ai-mode/dashboard";
 import { CompetitorWatchView } from "@/components/analytics/competitor-watch";
 import { getCompetitorWatchDashboard } from "@/lib/competitor-watch/dashboard";
 import { PageHeading } from "@/components/ui/primitives";
@@ -23,7 +23,7 @@ import { Tabs } from "@/components/ui/tabs";
 export const metadata: Metadata = { title: "Données et performances" };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-type Source = "audience" | "seo" | "ranks" | "local" | "competition";
+type Source = "audience" | "seo" | "ai" | "local" | "competition";
 
 // Deux sources distinctes, jamais additionnées : Vercel Web Analytics (visiteurs du site) et Google Search Console
 // (clics organiques depuis Google). Client, période et comparaison restent dans l'URL quand on change d'onglet.
@@ -37,7 +37,7 @@ function sourceTabs(params: Record<string, string | string[] | undefined>, curre
   return <Tabs label="Source des données" current={current} items={[
     { id: "audience", label: "Audience · Vercel Web Analytics", href: href("audience") },
     { id: "seo", label: "Référencement · Google Search Console", href: href("seo") },
-    { id: "ranks", label: "Positions Google", href: href("ranks") },
+    { id: "ai", label: "Visibilité IA", href: href("ai") },
     { id: "local", label: "Local · Google Maps", href: href("local") },
     { id: "competition", label: "Concurrence · veille mensuelle", href: href("competition") },
   ]} />;
@@ -50,7 +50,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
   if (await getActiveScenario()) return <>{heading}<InlineNotice tone="info" title="Mode simulation actif">Les données Analytics réelles ne sont pas affichées en simulation. Quittez la simulation depuis les paramètres pour consulter ce tableau de bord.</InlineNotice></>;
 
   const params = await searchParams;
-  const source: Source = params.source === "seo" || params.source === "ranks" || params.source === "local" || params.source === "competition" ? params.source : "audience";
+  const source: Source = params.source === "seo" || params.source === "ai" || params.source === "local" || params.source === "competition" ? params.source : "audience";
   const tabs = sourceTabs(params, source);
   const clients = await safeRead("analytics-clients", () => listAnalyticsClients(), []);
   if (clients.unavailable) return <>{heading}<ModuleUnavailable module="Données et performances" /></>;
@@ -74,10 +74,10 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
     return <>{tabs}<LocalDashboardView state={local.data} clients={clients.data.map(({ id, name }) => ({ id, name, href: `/analytics?source=local&client=${id}` }))} current={requested.id} /></>;
   }
 
-  if (source === "ranks") {
-    const ranks = await safeRead("rank-dashboard", () => getRankDashboard(requested.id), null);
-    if (ranks.unavailable || !ranks.data) return <>{tabs}<ModuleUnavailable module="Positions Google" /></>;
-    return <>{tabs}<OrganicRankView state={ranks.data} clients={clients.data.map(({ id, name }) => ({ id, name, href: `/analytics?source=ranks&client=${id}` }))} current={requested.id} /></>;
+  if (source === "ai") {
+    const ai = await safeRead("ai-mode-dashboard", () => getAiModeDashboard(requested.id), null);
+    if (ai.unavailable || !ai.data) return <>{tabs}<ModuleUnavailable module="Visibilité IA" /></>;
+    return <>{tabs}<AiModeView state={ai.data} clients={clients.data.map(({ id, name }) => ({ id, name, href: `/analytics?source=ai&client=${id}` }))} current={requested.id} /></>;
   }
 
   if (source === "competition") {

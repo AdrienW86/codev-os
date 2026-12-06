@@ -2,6 +2,7 @@
 // client, et pour chaque problème la solution à appliquer d'un clic. Module pur : à partir des lignes de service
 // (lib/agency/service-lines.ts) et de quelques comptes lus en base. Jamais de problème inventé.
 import type { ServiceLine } from "./service-lines";
+import { QONTO_LATE_BLOCKING_DAYS, paymentDetail, type ClientPaymentSummary } from "@/lib/finance/qonto-payments";
 
 export const DAILY_AUDIT_HOUR = 12;
 export const DAILY_AUDIT_PREFIX = "daily-audit:";
@@ -35,7 +36,9 @@ export type AuditFix =
   | { kind: "link"; href: string; label: string };
 export type AuditProblem = { id: string; label: string; detail: string; severity: "blocked" | "watch"; fix: AuditFix | null };
 export type ClientAudit = { clientId: string; name: string; problems: AuditProblem[]; running: number };
-export type AuditExtras = { pendingImages: number; pendingRecommendations: number; pendingActions: number };
+export type AuditExtras = { pendingImages: number; pendingRecommendations: number; pendingActions: number;
+  /** État des paiements lu dans Qonto (factures clients) ; absent si Qonto n'est pas relié ou le client pas rapproché. */
+  payment?: ClientPaymentSummary | null };
 
 /** Ce qu'il faut faire pour débloquer une ligne : un réglage (lien direct) ou une relance de l'agent (un clic). */
 function fixFor(clientId: string, line: ServiceLine): AuditFix | null {
@@ -62,6 +65,10 @@ export function auditClient(client: { id: string; name: string }, lines: readonl
   const decisions = extras.pendingRecommendations + extras.pendingActions;
   if (decisions > 0) problems.push({ id: "decisions", label: "Propositions des agents", severity: "watch", fix: { kind: "link", href: "/validation", label: "Décider" },
     detail: `${decisions} proposition${decisions > 1 ? "s" : ""} d'agent en attente de ta décision.` });
+  // Paiements : seulement une facture Qonto échue et non payée, jamais une estimation.
+  if (extras.payment?.state === "late") problems.push({ id: "payment", label: "Paiement en retard",
+    severity: extras.payment.maxDaysLate > QONTO_LATE_BLOCKING_DAYS ? "blocked" : "watch",
+    fix: { kind: "link", href: `/finance?client=${client.id}#paiements`, label: "Voir les factures" }, detail: paymentDetail(extras.payment) });
   // Les blocages d'abord, puis le reste dans l'ordre des services.
   problems.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "blocked" ? -1 : 1));
   return { clientId: client.id, name: client.name, problems, running: lines.filter((line) => line.state === "autonomous").length };

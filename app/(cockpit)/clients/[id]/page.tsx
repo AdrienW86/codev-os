@@ -67,6 +67,8 @@ import { parseLibraryFilters } from "@/lib/whatsapp/library-filters";
 import { getClientPublicationsSetup } from "@/lib/publications/client-setup";
 import { oauthBanner } from "@/lib/publications/oauth/model";
 import { ChannelConfiguration } from "@/components/publications/channel-configuration";
+import { loadPaymentsOverview } from "@/lib/finance/qonto";
+import { paymentDetail, paymentStateLabel } from "@/lib/finance/qonto-payments";
 import { AgentConfigurationForm } from "@/components/publications/agent-forms";
 import { ClientPublicationSettingsForm, ClientPublicationsProjectPicker, ClientPublicationsSetupStart, ClientPublishNowForm } from "@/components/clients/client-publications-panel";
 
@@ -150,6 +152,8 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
   const serviceLines = overviewServices
     ? await loadServiceLines(client.id, new Set(overviewServices.services.filter((service) => service.status !== "not-subscribed").map((service) => service.id as ServiceId))).catch(() => [])
     : [];
+  // Paiements Qonto (lecture locale, aucun appel Qonto) : affichés seulement quand le client a des factures rattachées.
+  const payment = tab === "overview" ? (await loadPaymentsOverview().catch(() => null))?.byClient.get(client.id) ?? null : null;
   const href = (tabId: TabId) => tabId === "overview" ? `/clients/${client.id}` : `/clients/${client.id}?tab=${tabId}`;
 
   return (
@@ -157,6 +161,7 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
       <Link href="/clients" className="mb-6 inline-block text-xs text-accent hover:underline">← Tous les clients</Link>
       <PageHeading eyebrow="Dossier client" title={client.name} description={[client.activity, client.geographic_area].filter(Boolean).join(" · ") || "Informations enregistrées dans votre portefeuille."} action={<><Action href={`/acquisition?client=${client.id}#prescriber-title`}>Prescripteurs</Action><Action href={`/clients/${client.id}/edit`}>Modifier</Action></>} />
       <p className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-sm"><Link href={`/finance?client=${client.id}`} className="text-accent">Prestations & tarifs →</Link>{subscribedIds.has("google-ads") && <Link href={`/advertising?client=${client.id}`} className="text-accent">Campagnes publicitaires →</Link>}<Link href={`/analytics?client=${client.id}`} className="text-accent">Voir les performances →</Link></p>
+      {payment && <p className={`mb-4 text-sm ${payment.state === "late" ? "text-warning" : "text-muted"}`} data-client-payment={payment.state}>Paiements Qonto : <Link href={`/finance?client=${client.id}#paiements`} className="font-medium underline">{paymentStateLabel[payment.state]}</Link>. {paymentDetail(payment)}</p>}
       <Tabs label="Sections du dossier client" current={tab} items={[
         { id: "overview", label: "Services", href: href("overview") },
         ...(shown("publications", subscribedIds.has("social")) ? [{ id: "publications", label: "Publications", href: href("publications") }] : []),

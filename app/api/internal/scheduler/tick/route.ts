@@ -36,6 +36,7 @@ import { runCompetitorWatchTick } from "@/lib/competitor-watch/service";
 import { runArchitectTick } from "@/lib/architect/service";
 import { runGoogleReviewsTick } from "@/lib/reviews/service";
 import { runLeadsTick } from "@/lib/leads/service";
+import { runOfflineConversionsTick } from "@/lib/ads/offline-conversions-service";
 
 // Déclencheur serveur-à-serveur : jamais de session navigateur, uniquement CRON_SECRET.
 export const dynamic = "force-dynamic";
@@ -107,7 +108,12 @@ async function handle(request: Request) {
   const monthlyClientReports = await step("monthly_client_reports", () => runMonthlyClientReports(new Date()), "Envoi des rapports mensuels différé.");
   // Agent Leads, tôt dans le passage (la rapidité fait gagner le chantier) : demandes reçues non encore traitées,
   // relances dues (lundi-samedi, 9 h-19 h), clôture sans réponse et purge des demandes de plus de 3 ans.
-  const leads = await step("leads", () => runLeadsTick(new Date(), { deadline: Math.min(deadline, Date.now() + 50_000) }), "Agent Leads différé.");
+  // Puis les demandes qualifiées et les signatures partent vers Google Ads (conversions hors ligne, verrouillé par défaut).
+  const leads = await step("leads", async () => {
+    const tick = await runLeadsTick(new Date(), { deadline: Math.min(deadline, Date.now() + 50_000) });
+    const adsConversions = await runOfflineConversionsTick(new Date()).catch(() => ({ unavailable: true as const }));
+    return { ...tick, adsConversions };
+  }, "Agent Leads différé.");
   // Agent Envoi prospection : quelques e-mails approuvés par passage, en heures de bureau, au rythme du préchauffage du
   // domaine dédié ; arrêt automatique sur plainte ou rebonds. Rien ne part tant que l'espace n'est pas activé.
   const acquisitionSend = await step("acquisition_send", () => runProspectingSendTick(new Date()), "Envoi de prospection différé.");

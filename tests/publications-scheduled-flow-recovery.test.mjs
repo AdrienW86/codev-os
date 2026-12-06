@@ -485,6 +485,7 @@ function routeWith(fake, overrides = {}) {
     "@/lib/acquisition/background": { runAcquisitionDiscoveryTick: mark("acquisition_discovery", { runs: 0 }) },
     "@/lib/acquisition/send-service": { runProspectingSendTick: mark("acquisition_send", { workspaces: 0, sent: 0 }) },
     "@/lib/leads/service": { runLeadsTick: mark("leads", { processed: 0, failed: 0, followups: 0, auto_sent: 0, closed: 0, purged: 0 }) },
+    "@/lib/ads/offline-conversions-service": { runOfflineConversionsTick: async () => ({ disabled: "server", queued: 0, uploaded: 0, skipped: 0, failed: 0, waiting: 0 }) },
     "@/lib/acquisition/writer-service": { runProspectingWriterTick: mark("acquisition_writer", { written: 0 }) },
     "@/lib/harness/control-service": { runHarnessControl: mark("harness_control", { due: 0 }) },
     "@/lib/review/auto-decisions": { runAutoDecisions: mark("auto_decisions", { approved: 0, archived: 0, failed: 0 }) },

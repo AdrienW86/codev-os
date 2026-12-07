@@ -98,7 +98,7 @@ export function CompetitorWatchView({ state, clients, current }: { state: Compet
         <h2 className="mb-3 text-lg font-semibold">Réglages du client</h2>
         <Panel className="p-5">
           {!state.settingsInstalled && <p className="mb-3 text-sm text-warning">Réglages non installés (migration 20261224300000_competitor_watch à appliquer) : la veille tourne avec les réglages par défaut.</p>}
-          <CompetitorWatchSettingsForm clientId={current} enabled={state.settings.enabled} competitors={state.settings.competitors.map((row) => (row.domain ? `${row.name} | ${row.domain}` : row.name)).join("\n")} />
+          <CompetitorWatchSettingsForm clientId={current} enabled={state.settings.enabled} competitors={state.settings.competitors.map((row) => (row.domain ? `${row.name} | ${row.domain}` : row.name)).join("\n")} mapKeywords={state.settings.mapKeywords.join("\n")} />
         </Panel>
       </section>
     </div>

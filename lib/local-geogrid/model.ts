@@ -46,7 +46,10 @@ export const geogridKey = (keyword: string) => `k:${norm(keyword).replace(/ /g, 
  * Recherches suivies (3 au plus) : le métier, puis les requêtes Search Console du client qui contiennent le métier
  * (les plus vues d'abord), sans celles qui citent le nom de l'entreprise (recherche de marque).
  */
-export function geogridKeywords(input: { activity: string; company: string; queries: readonly { query: string; impressions: number }[] }): string[] {
+export function geogridKeywords(input: { activity: string; company: string; queries: readonly { query: string; impressions: number }[]; manual?: readonly string[] }): string[] {
+  // Recherches choisies dans les réglages du client : elles remplacent le choix automatique.
+  const manual = [...new Set((input.manual ?? []).map((k) => clean(k.toLowerCase(), 60)).filter((k) => k.length >= 3))];
+  if (manual.length) return manual.slice(0, GEOGRID_MAX_KEYWORDS);
   const activity = clean(input.activity.toLowerCase(), 60);
   if (!activity) return [];
   const stem = norm(activity).split(" ").filter((word) => word.length >= 4).map((word) => word.slice(0, 5));

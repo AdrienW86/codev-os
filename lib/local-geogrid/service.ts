@@ -45,7 +45,7 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
  if(!agent||!agent.enabled||agent.status!=='Actif')return {...summary,disabled:'agent'};
  const since=(days:number)=>new Date(now.getTime()-days*86_400_000).toISOString();
  const queue=options.clientId?null:deps.transport.mapsQueue??null;
- const [clients,competition,queries,history,failures,posted,listings]=await Promise.all([
+ const [clients,competition,queries,history,failures,posted,listings,settings]=await Promise.all([
   deps.db.from('clients').select('id,name,company_name,activity,geographic_area,website').limit(500),
   deps.db.from('metric_snapshots').select('client_id,fetched_at,data').eq('provider',COMPETITION_PROVIDER).eq('metric_key','dataforseo-maps').gte('fetched_at',since(30)).order('fetched_at',{ascending:false}).limit(500),
   deps.db.from('metric_snapshots').select('client_id,fetched_at,queries:data->queries').eq('provider','search-console').eq('metric_key','performance').gte('fetched_at',since(60)).order('fetched_at',{ascending:false}).limit(200),
@@ -53,7 +53,11 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
   deps.db.from('audit_logs').select('resource_id,metadata,created_at').eq('action',FAILURE_ACTION).gte('created_at',since(2)).order('created_at',{ascending:false}).limit(500),
   queue?deps.db.from('audit_logs').select('resource_id,metadata,created_at').eq('action',POSTED_ACTION).gte('created_at',since(2)).order('created_at',{ascending:false}).limit(500):Promise.resolve({data:[],error:null}),
   deps.db.from('metric_snapshots').select('client_id,fetched_at,data').eq('provider',LISTING_PROVIDER).eq('metric_key',LISTING_KEY).gte('fetched_at',since(LISTING_INTERVAL_DAYS)).order('fetched_at',{ascending:false}).limit(500),
+  // Réglages facultatifs (table ou colonne absente = choix automatique des recherches).
+  deps.db.from('client_competitor_watch').select('*').limit(1000),
  ]);
+ const manualBy=new Map<string,string[]>();
+ for(const row of (settings?.error?[]:(settings?.data??[])) as {client_id:string;map_keywords?:unknown}[])if(Array.isArray(row.map_keywords))manualBy.set(row.client_id,row.map_keywords.filter((k):k is string=>typeof k==='string'));
  if(clients.error||competition.error||history.error)throw Error('local geogrid read');
  const locatedBy=new Map<string,ListingLocation>();
  for(const row of (listings.error?[]:(listings.data??[])) as {client_id:string;data:unknown}[]){const read=readListingLocation(row.data);if(read&&!locatedBy.has(row.client_id))locatedBy.set(row.client_id,read);}
@@ -96,7 +100,7 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
   if(target)targets.set(target.clientId,target);
   const center=target?centerBy.get(target.clientId):null;
   if(!target||!center||(options.clientId&&target.clientId!==options.clientId))continue;
-  for(const keyword of geogridKeywords({activity:target.activity,company:target.company,queries:queriesBy.get(target.clientId)??[]})){
+  for(const keyword of geogridKeywords({activity:target.activity,company:target.company,queries:queriesBy.get(target.clientId)??[],manual:manualBy.get(target.clientId)})){
    const key=geogridKey(keyword),k=`${target.clientId}|${key}`;
    if(openKeys.has(k))continue;
    // Grille centrée sur les concurrents alors que la fiche est désormais localisée : relevée de nouveau sans attendre la semaine.

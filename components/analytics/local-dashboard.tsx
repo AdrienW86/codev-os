@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { Panel } from "@/components/ui/primitives";
 import { EmptyState } from "@/components/ui/states";
 import type { LocalDashboard } from "@/lib/local-geogrid/dashboard";
@@ -10,10 +11,15 @@ const toneClass = { top: "bg-success text-accent-foreground", mid: "bg-warning t
 const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Paris" }).format(new Date(iso));
 const fr = (value: number, digits = 1) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: digits }).format(value);
 
-function Grid({ grid }: { grid: GeogridSnapshot }) {
+function PlainFrame({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={className}>{children}</div>;
+}
+
+export function GeogridCard({ grid, plain = false }: { grid: GeogridSnapshot; plain?: boolean }) {
   const failed = new Set(grid.failed), mid = Math.floor(grid.size / 2), measured = grid.cells.length - grid.failed.length;
+  const Frame = plain ? PlainFrame : Panel;
   return (
-    <Panel className="p-5">
+    <Frame className={plain ? "" : "p-5"}>
       <h3 className="text-sm font-semibold">« {grid.keyword} »</h3>
       <p className="mt-1 text-xs text-muted">Relevé du {day(grid.checkedAt)} · {grid.size} × {grid.size} points sur {fr((grid.size - 1) * grid.spacingKm)} km{grid.center.origin === "competitors" ? " · centré sur les concurrents (fiche non localisée)" : ""}</p>
       <div className="mt-4 grid gap-1" style={{ gridTemplateColumns: `repeat(${grid.size}, minmax(0, 1fr))` }} role="img" aria-label={`Top 3 sur ${grid.top3} points sur ${measured}`}>
@@ -28,7 +34,7 @@ function Grid({ grid }: { grid: GeogridSnapshot }) {
         <div><dt className="text-muted">Présente</dt><dd className="text-base font-semibold">{grid.found}/{measured}</dd></div>
         <div><dt className="text-muted">Position moy.</dt><dd className="text-base font-semibold">{grid.average === null ? "—" : fr(grid.average)}</dd></div>
       </dl>
-    </Panel>
+    </Frame>
   );
 }
 
@@ -55,7 +61,7 @@ export function LocalDashboardView({ state, clients, current }: { state: LocalDa
       {state.grids.length ? (
         <section id="carte-positions" className="scroll-mt-24">
           <h2 className="mb-3 text-lg font-semibold">Carte de positions Google Maps</h2>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{state.grids.map((grid) => <Grid key={grid.keyword} grid={grid} />)}</div>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{state.grids.map((grid) => <GeogridCard key={grid.keyword} grid={grid} />)}</div>
           <p className="mt-3 text-xs text-muted">Chaque case est une recherche faite depuis ce point : vert = top 3, orange = 4e à 10e, rouge = 11e à 20e, gris = au-delà de la 20e place, « ? » = point non relevé. La case encadrée est la fiche.</p>
         </section>
       ) : (

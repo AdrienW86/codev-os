@@ -6,6 +6,8 @@ import type { LocalDashboard } from "@/lib/local-geogrid/dashboard";
 import { geogridTone, type GeogridSnapshot } from "@/lib/local-geogrid/model";
 import { sourceLabels } from "@/lib/local-competition/model";
 import { CompetitorMapSection } from "./competitor-map";
+import { GeogridSummaryText } from "./geogrid-summary";
+import { StreetMap } from "./street-map";
 
 const toneClass = { top: "bg-success text-accent-foreground", mid: "bg-warning text-accent-foreground", low: "bg-danger text-accent-foreground", none: "bg-border-strong text-surface", unknown: "bg-surface-sunken text-muted" } as const;
 const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Paris" }).format(new Date(iso));
@@ -15,24 +17,25 @@ function PlainFrame({ children, className }: { children: ReactNode; className?: 
   return <div className={className}>{children}</div>;
 }
 
-export function GeogridCard({ grid, plain = false }: { grid: GeogridSnapshot; plain?: boolean }) {
-  const failed = new Set(grid.failed), mid = Math.floor(grid.size / 2), measured = grid.cells.length - grid.failed.length;
+export function GeogridCard({ grid, plain = false, clientName }: { grid: GeogridSnapshot; plain?: boolean; clientName?: string }) {
+  const failed = new Set(grid.failed), measured = grid.cells.length - grid.failed.length;
   const Frame = plain ? PlainFrame : Panel;
   return (
     <Frame className={plain ? "" : "p-5"}>
       <h3 className="text-sm font-semibold">« {grid.keyword} »</h3>
       <p className="mt-1 text-xs text-muted">Relevé du {day(grid.checkedAt)} · {grid.size} × {grid.size} points sur {fr((grid.size - 1) * grid.spacingKm)} km{grid.center.origin === "competitors" ? " · centré sur les concurrents (fiche non localisée)" : ""}</p>
-      <div className="mt-4 grid gap-1" style={{ gridTemplateColumns: `repeat(${grid.size}, minmax(0, 1fr))` }} role="img" aria-label={`Top 3 sur ${grid.top3} points sur ${measured}`}>
-        {grid.cells.map((rank, i) => {
-          const tone = geogridTone(rank, failed.has(i));
-          const center = Math.floor(i / grid.size) === mid && i % grid.size === mid;
-          return <span key={i} className={`flex aspect-square items-center justify-center rounded-md text-xs font-semibold ${toneClass[tone]} ${center ? "ring-2 ring-foreground ring-offset-1 ring-offset-surface" : ""}`}>{tone === "unknown" ? "?" : rank ?? "20+"}</span>;
-        })}
+      <GeogridSummaryText grid={grid} clientName={clientName} />
+      <div className="mt-3">
+        <StreetMap grid={grid} ariaLabel={`Dans le top 3 sur ${grid.top3} points sur ${measured}`} dot={(i) => {
+          const rank = grid.cells[i], tone = geogridTone(rank, failed.has(i));
+          return { small: tone === "none", className: tone === "none" ? "bg-foreground/50" : toneClass[tone], label: tone === "unknown" ? "?" : rank ?? "", title: tone === "unknown" ? "Point non relevé" : rank === null ? "Absent des 20 premiers depuis ce point" : `${rank === 1 ? "1er" : `${rank}e`} depuis ce point` };
+        }} />
       </div>
+      <p className="mt-2 text-xs text-muted">Chaque rond = une recherche faite depuis cet endroit. Vert = dans les 3 premiers, orange = 4e à 10e, rouge = 11e à 20e, petit point = absent des 20 premiers. Le chiffre est la place du client.{grid.center.origin === "listing" ? " Le cercle bleu marque la fiche." : ""}</p>
       <dl className="mt-4 grid grid-cols-3 gap-2 text-center text-xs">
-        <div><dt className="text-muted">Top 3</dt><dd className="text-base font-semibold">{grid.top3}/{measured}</dd></div>
-        <div><dt className="text-muted">Présente</dt><dd className="text-base font-semibold">{grid.found}/{measured}</dd></div>
-        <div><dt className="text-muted">Position moy.</dt><dd className="text-base font-semibold">{grid.average === null ? "—" : fr(grid.average)}</dd></div>
+        <div><dt className="text-muted">Dans les 3 premiers</dt><dd className="text-base font-semibold">{grid.top3}/{measured}</dd></div>
+        <div><dt className="text-muted">Visible (top 20)</dt><dd className="text-base font-semibold">{grid.found}/{measured}</dd></div>
+        <div><dt className="text-muted">Place moyenne si visible</dt><dd className="text-base font-semibold">{grid.average === null ? "—" : fr(grid.average)}</dd></div>
       </dl>
     </Frame>
   );
@@ -61,14 +64,13 @@ export function LocalDashboardView({ state, clients, current }: { state: LocalDa
       {state.grids.length ? (
         <section id="carte-positions" className="scroll-mt-24">
           <h2 className="mb-3 text-lg font-semibold">Carte de positions Google Maps</h2>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{state.grids.map((grid) => <GeogridCard key={grid.keyword} grid={grid} />)}</div>
-          <p className="mt-3 text-xs text-muted">Chaque case est une recherche faite depuis ce point : vert = top 3, orange = 4e à 10e, rouge = 11e à 20e, gris = au-delà de la 20e place, « ? » = point non relevé. La case encadrée est la fiche.</p>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{state.grids.map((grid) => <GeogridCard key={grid.keyword} grid={grid} clientName={clients.find((client) => client.id === current)?.name} />)}</div>
         </section>
       ) : (
         <div id="carte-positions" className="scroll-mt-24"><EmptyState icon="analytics" compact title="Aucune carte de positions"
           description={state.dataforseo ? "La première carte arrive après le relevé de concurrence locale DataForSEO (une recherche par passage du planificateur)." : "Ajoutez DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD dans Vercel pour activer la carte de positions Google Maps."} /></div>
       )}
-      <CompetitorMapSection grids={state.grids} located={state.located} clientHref={`/analytics?source=competition&client=${current}#positions`} pdfHref={`/api/analytics/competitor-map/pdf?client=${current}`} />
+      <CompetitorMapSection grids={state.grids} located={state.located} clientName={clients.find((client) => client.id === current)?.name} clientHref={`/analytics?source=competition&client=${current}#positions`} pdfHref={`/api/analytics/competitor-map/pdf?client=${current}`} />
       <section id="concurrence-locale" className="scroll-mt-24">
         <h2 className="mb-3 text-lg font-semibold">Concurrence locale</h2>
         {state.competition.length ? (

@@ -173,6 +173,24 @@ export function rivalStats(grid: GeogridSnapshot): { name: string; domain: strin
   }));
 }
 
+/** Lecture en clair d'une carte : place depuis la fiche, rayon où le client reste dans le top 3 / visible, âge du relevé. */
+export type GeogridSummary = { measured: number; centerRank: number | null | undefined; top3: number; found: number; top3Km: number | null; foundKm: number | null; ageDays: number };
+export function geogridSummary(grid: GeogridSnapshot, now: Date): GeogridSummary {
+  const failed = new Set(grid.failed), mid = Math.floor(grid.size / 2);
+  let top3Km: number | null = null, foundKm: number | null = null;
+  grid.cells.forEach((rank, i) => {
+    if (failed.has(i) || rank === null) return;
+    const km = Math.round(Math.hypot(Math.floor(i / grid.size) - mid, (i % grid.size) - mid) * grid.spacingKm * 10) / 10;
+    foundKm = Math.max(foundKm ?? 0, km);
+    if (rank <= 3) top3Km = Math.max(top3Km ?? 0, km);
+  });
+  const centerIndex = mid * grid.size + mid;
+  return {
+    measured: grid.cells.length - grid.failed.length, centerRank: grid.center.origin === "listing" && !failed.has(centerIndex) ? grid.cells[centerIndex] : undefined,
+    top3: grid.top3, found: grid.found, top3Km, foundKm, ageDays: Math.max(0, Math.round((now.getTime() - new Date(grid.checkedAt).getTime()) / 86_400_000)),
+  };
+}
+
 /** Annonceurs Maps et nombre de points où leur annonce est apparue. */
 export function advertiserStats(grid: GeogridSnapshot): { name: string; domain: string | null; points: number }[] {
   if (!grid.advertisers || !grid.adCells) return [];

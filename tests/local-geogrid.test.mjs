@@ -259,9 +259,26 @@ test("competitor map PDF: grids, Maps ads and Google ads comparison drawn from a
   assert.ok(text(out).startsWith("%PDF-1.4"));
   assert.ok(text(out).includes(hex("TOITPRO.FR".toLowerCase())), "advertiser of the Google search listed");
   assert.ok(text(out).includes(hex("Toiture A")), "rival listed");
+  assert.ok(!text(out).includes(hex("Auction Insights : Google refuse")), "internal access gaps stay out of the client PDF");
+  assert.ok(text(out).includes(hex("Votre position depuis chaque point")) && text(out).includes(hex("1/49")), "client-facing maps and summary figures");
   assert.ok(text(out).includes(hex("Pub Toit")) || text(out).includes(hex("Annonces Google Maps vues")), "Maps ads listed");
   const empty = pdf.renderCompetitorMapPdf({ clientName: "X", generatedAt: now, grids: [], located: { query: "X Lyon", checkedAt: now.toISOString(), found: null }, ranks: null });
   assert.ok(text(empty).includes(hex("Aucune carte des concurrents")), "no data → said, nothing invented");
   assert.equal(pdf.competitorMapPdfFilename("Jrenov", now), "carte-concurrents-jrenov-2026-11-18.pdf");
   assert.match(readFileSync("app/api/analytics/competitor-map/pdf/route.ts", "utf8"), /await requireAdmin\(\)/);
+});
+
+test("map summary in plain words: rank near the listing, radius in the top 3, age of the reading; street background credited", () => {
+  const cells = Array(49).fill(null);
+  cells[24] = 1; cells[25] = 2; cells[32] = 5; // centre, 1 pas à l'est, 1 pas au sud-est
+  const grid = g.readGeogrid({ version: 1, keyword: "couvreur", checkedAt: "2026-12-02T14:15:29.638Z", size: 7, spacingKm: 1.5, depth: 20, center: { lat: 45.78, lng: 4.96, origin: "listing" }, cells, failed: [], top3: 2, found: 3, average: 2.7 });
+  const s = g.geogridSummary(grid, new Date("2026-12-07T12:00:00Z"));
+  assert.equal(s.centerRank, 1);
+  assert.equal(s.top3Km, 1.5);
+  assert.equal(s.foundKm, 2.1);
+  assert.equal(s.ageDays, 5);
+  const street = readFileSync("components/analytics/street-map.tsx", "utf8");
+  assert.match(street, /tile\.openstreetmap\.org/);
+  assert.match(street, /© OpenStreetMap/);
+  assert.doesNotMatch(readFileSync("components/analytics/geogrid-summary.tsx", "utf8"), /#[0-9a-f]{3,6}\b/i);
 });

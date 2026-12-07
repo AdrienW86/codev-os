@@ -1,62 +1,43 @@
 import Link from "next/link";
 import { Panel } from "@/components/ui/primitives";
 import { advertiserStats, rivalStats, type GeogridSnapshot } from "@/lib/local-geogrid/model";
+import { GeogridSummaryText } from "./geogrid-summary";
+import { StreetMap } from "./street-map";
 
 // Carte des concurrents du pack local : pour chaque point de la grille Google Maps, la fiche classée 1re (couleur de la
 // case) et la position du client (chiffre dans la case) ; les épingles placent les concurrents à leur adresse. Tout vient
 // du relevé de la grille, rien n'est estimé : un point non relevé reste « ? ».
 
 /** 6 couleurs pour les concurrents les plus souvent 1ers ; les suivants partagent la teinte neutre. */
-const FILL = ["fill-chart-1", "fill-chart-2", "fill-chart-3", "fill-chart-4", "fill-chart-5", "fill-chart-6"] as const;
 const SWATCH = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-chart-4", "bg-chart-5", "bg-chart-6"] as const;
-/** Point relevé dont la 1re fiche n'est pas dans la liste (au-delà des 12 suivis) : teinte neutre, comme les n° 7 et suivants. */
-const fillOf = (i: number | undefined) => (i === undefined ? "fill-chart-muted" : FILL[i] ?? "fill-chart-muted");
 const swatchOf = (i: number) => SWATCH[i] ?? "bg-chart-muted";
 const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "Europe/Paris" }).format(new Date(iso));
 const fr = (value: number, digits = 1) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: digits }).format(value);
 
-export function CompetitorMap({ grid }: { grid: GeogridSnapshot }) {
+export function CompetitorMap({ grid, clientName }: { grid: GeogridSnapshot; clientName?: string }) {
   if (!grid.rivals || !grid.podium) return null;
-  const size = grid.size, cell = 100 / size, half = (size - 1) / 2;
-  const failed = new Set(grid.failed), measured = grid.cells.length - grid.failed.length;
-  const dLat = grid.spacingKm / 111.32, dLng = grid.spacingKm / (111.32 * Math.cos((grid.center.lat * Math.PI) / 180));
-  const project = (lat: number, lng: number) => ({ x: ((lng - grid.center.lng) / dLng + half + 0.5) * cell, y: (half - (lat - grid.center.lat) / dLat + 0.5) * cell });
+    const failed = new Set(grid.failed), measured = grid.cells.length - grid.failed.length;
   const stats = rivalStats(grid), ads = advertiserStats(grid);
   const clientFirst = grid.cells.filter((rank) => rank === 1).length;
-  const pins = grid.rivals.flatMap((rival, i) => {
-    if (rival.lat === null || rival.lng === null) return [];
-    const p = project(rival.lat, rival.lng);
-    return p.x >= 1 && p.x <= 99 && p.y >= 1 && p.y <= 99 ? [{ ...p, i }] : [];
-  });
   return (
     <Panel className="p-5">
       <h3 className="text-sm font-semibold">« {grid.keyword} »</h3>
+      <GeogridSummaryText grid={grid} clientName={clientName} />
       <p className="mt-1 text-xs text-muted">
-        Relevé du {day(grid.checkedAt)} · {size} × {size} points sur {fr((size - 1) * grid.spacingKm)} km{grid.center.origin === "competitors" ? " · centré sur les concurrents (fiche du client non localisée)" : " · centré sur la fiche du client"}
+        {grid.size} × {grid.size} points sur {fr((grid.size - 1) * grid.spacingKm)} km{grid.center.origin === "competitors" ? " · centré sur les concurrents (fiche du client non localisée)" : " · centré sur la fiche du client"}
       </p>
       <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <svg viewBox="0 0 100 100" className="w-full max-w-sm rounded-md" role="img" aria-label={`Fiche classée 1re sur chacun des ${measured} points relevés ; le client est 1er sur ${clientFirst} point(s).`}>
-          {grid.cells.map((rank, i) => {
-            const row = Math.floor(i / size), col = i % size, leader = grid.podium![i]?.[0];
-            const unknown = failed.has(i), clientLeads = rank === 1;
-            return (
-              <g key={i}>
-                <rect x={col * cell + 0.4} y={row * cell + 0.4} width={cell - 0.8} height={cell - 0.8} rx={1.2}
-                  className={unknown ? "fill-surface-sunken" : clientLeads ? "fill-foreground" : fillOf(leader)} opacity={unknown || clientLeads ? 1 : 0.85} />
-                <text x={(col + 0.5) * cell} y={(row + 0.5) * cell} dominantBaseline="central" textAnchor="middle" className={`${clientLeads && !unknown ? "fill-background" : "fill-foreground"} text-[3.4px] font-semibold`}>
-                  {unknown ? "?" : rank ?? "–"}
-                </text>
-              </g>
-            );
-          })}
-          {grid.center.origin === "listing" && <circle cx={50} cy={50} r={cell / 2 - 0.4} className="fill-none stroke-accent" strokeWidth={1} />}
-          {pins.map((pin) => (
-            <g key={pin.i}>
-              <circle cx={pin.x} cy={pin.y} r={2.3} className="fill-surface stroke-foreground" strokeWidth={0.5} />
-              <text x={pin.x} y={pin.y} dominantBaseline="central" textAnchor="middle" className="fill-foreground text-[2.6px] font-bold">{pin.i + 1}</text>
-            </g>
-          ))}
-        </svg>
+        <div className="w-full max-w-md">
+          <StreetMap grid={grid} ariaLabel={`Fiche classée 1re sur chacun des ${measured} points relevés ; le client est 1er sur ${clientFirst} point(s).`}
+            pins={grid.rivals.flatMap((rival, i) => (rival.lat === null || rival.lng === null ? [] : [{ lat: rival.lat, lng: rival.lng, label: String(i + 1), title: `Adresse de ${rival.name}` }]))}
+            dot={(i) => {
+              const leader = grid.podium![i]?.[0];
+              if (failed.has(i)) return { className: "bg-surface-sunken text-muted", label: "?", title: "Point non relevé" };
+              if (grid.cells[i] === 1) return { className: "bg-foreground text-background", label: "★", title: "Le client est 1er depuis ce point" };
+              if (leader === undefined) return { small: true, className: "bg-foreground/50", label: "", title: "Aucun concurrent suivi en tête" };
+              return { className: `${swatchOf(leader)} text-accent-foreground`, label: leader + 1, title: `${grid.rivals![leader]?.name ?? "Concurrent"} est 1er depuis ce point` };
+            }} />
+        </div>
         <div className="min-w-0">
           <ol className="space-y-2 text-sm">
             {stats.map((rival, i) => (
@@ -87,13 +68,13 @@ export function CompetitorMap({ grid }: { grid: GeogridSnapshot }) {
         )}
       </div>
       <p className="mt-4 text-xs text-muted">
-        Couleur d’une case = fiche classée 1re depuis ce point (couleur de la liste ; gris = concurrent n° 7 ou suivant, ou hors liste) ; case claire = le client est 1er ; le chiffre est la position du client (« – » = au-delà de la 20e place, « ? » = point non relevé). Les épingles numérotées placent les concurrents à l’adresse de leur fiche{grid.center.origin === "listing" ? ", la case cerclée est la fiche du client" : ""}.
+        Chaque rond = une recherche faite depuis cet endroit ; sa couleur et son numéro donnent le concurrent classé 1er à cet endroit (gris = un autre concurrent), ★ = le client est 1er. Les étiquettes noires placent les concurrents à l’adresse de leur fiche{grid.center.origin === "listing" ? ", le cercle bleu marque la fiche du client" : ""}.
       </p>
     </Panel>
   );
 }
 
-export function CompetitorMapSection({ grids, located, clientHref, pdfHref }: { grids: GeogridSnapshot[]; located: { query: string; checkedAt: string; found: { name: string } | null } | null; clientHref: string; pdfHref?: string }) {
+export function CompetitorMapSection({ grids, located, clientHref, pdfHref, clientName }: { clientName?: string; grids: GeogridSnapshot[]; located: { query: string; checkedAt: string; found: { name: string } | null } | null; clientHref: string; pdfHref?: string }) {
   const mapped = grids.filter((grid) => grid.rivals && grid.podium);
   return (
     <section id="carte-concurrents" className="scroll-mt-24">
@@ -111,7 +92,7 @@ export function CompetitorMapSection({ grids, located, clientHref, pdfHref }: { 
         </p>
       )}
       {mapped.length ? (
-        <div className="space-y-4">{mapped.map((grid) => <CompetitorMap key={grid.keyword} grid={grid} />)}</div>
+        <div className="space-y-4">{mapped.map((grid) => <CompetitorMap key={grid.keyword} grid={grid} clientName={clientName} />)}</div>
       ) : (
         <p className="rounded-md border border-border p-4 text-sm text-muted">
           {grids.length ? "Les cartes actuelles ont été relevées avant le suivi des concurrents : la carte apparaîtra au prochain relevé hebdomadaire (ou via « Lancer » → Carte de positions Google Maps)." : "Aucune carte relevée pour ce client."}

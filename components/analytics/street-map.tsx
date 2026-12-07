@@ -31,7 +31,7 @@ export function StreetMap({ grid, dot, pins = [], ariaLabel }: { grid: GeogridSn
         const d = dot(i);
         return (
           <span key={i} title={d.title} style={pos(point.lat, point.lng)}
-            className={`absolute flex ${d.small ? "size-[3%]" : "size-[6.5%]"} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-surface text-[clamp(8px,1.8vw,12px)] font-bold shadow-sm ${d.className}`}>{d.label}</span>
+            className={`absolute flex ${d.small ? (d.label === "" ? "size-[3%] border-2" : "size-[4.2%] border text-[8px]") : "size-[6.5%] border-2 text-[clamp(8px,1.8vw,12px)]"} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-surface font-bold shadow-sm ${d.className}`}>{d.label}</span>
         );
       })}
       {grid.center.origin === "listing" && <span className="pointer-events-none absolute size-[13%] -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] border-accent" style={pos(grid.center.lat, grid.center.lng)} />}

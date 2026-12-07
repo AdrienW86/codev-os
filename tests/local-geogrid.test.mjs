@@ -277,6 +277,7 @@ test("map summary in plain words: rank near the listing, radius in the top 3, ag
   assert.equal(s.top3Km, 1.5);
   assert.equal(s.foundKm, 2.1);
   assert.equal(s.ageDays, 5);
+  assert.equal(g.geogridSummary({ ...grid, checkedAt: "2026-12-06T23:15:27.536Z" }, new Date("2026-12-07T12:00:00Z")).ageDays, 0, "00:15 Paris on the 7th is today, not « il y a 1 jour »");
   const street = readFileSync("components/analytics/street-map.tsx", "utf8");
   assert.match(street, /tile\.openstreetmap\.org/);
   assert.match(street, /© OpenStreetMap/);

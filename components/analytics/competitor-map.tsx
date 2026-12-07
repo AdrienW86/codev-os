@@ -28,13 +28,20 @@ export function CompetitorMap({ grid, clientName }: { grid: GeogridSnapshot; cli
       </p>
       <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <div className="w-full max-w-md">
+          <p className="mb-2 text-sm font-medium">Qui est classé 1er, à chaque endroit de la zone</p>
+          <ul className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+            <li className="flex items-center gap-1.5"><span className="inline-flex size-4 items-center justify-center rounded-full bg-foreground text-[9px] font-bold text-background">★</span>{clientName?.trim() || "le client"} est 1er</li>
+            <li className="flex items-center gap-1.5"><span className="inline-flex size-4 items-center justify-center rounded-full bg-chart-1 text-[9px] font-bold text-accent-foreground">1</span>un concurrent est 1er (n° de la liste)</li>
+            <li className="flex items-center gap-1.5"><span className="inline-flex size-2 rounded-full bg-foreground/50" />un autre concurrent</li>
+            {grid.failed.length > 0 && <li className="flex items-center gap-1.5"><span className="inline-flex size-3.5 items-center justify-center rounded-full bg-surface text-[8px] font-bold text-muted ring-1 ring-muted">?</span>aucune réponse de Google</li>}
+            {grid.center.origin === "listing" && <li className="flex items-center gap-1.5"><span className="inline-flex size-3.5 rounded-full border-2 border-accent" />fiche du client</li>}
+          </ul>
           <StreetMap grid={grid} ariaLabel={`Fiche classée 1re sur chacun des ${measured} points relevés ; le client est 1er sur ${clientFirst} point(s).`}
-            pins={grid.rivals.flatMap((rival, i) => (rival.lat === null || rival.lng === null ? [] : [{ lat: rival.lat, lng: rival.lng, label: String(i + 1), title: `Adresse de ${rival.name}` }]))}
             dot={(i) => {
               const leader = grid.podium![i]?.[0];
-              if (failed.has(i)) return { className: "bg-surface-sunken text-muted", label: "?", title: "Point non relevé" };
+              if (failed.has(i)) return { small: true, className: "bg-surface/80 text-muted ring-1 ring-muted", label: "?", title: "Google n'a affiché aucune fiche depuis ce point" };
               if (grid.cells[i] === 1) return { className: "bg-foreground text-background", label: "★", title: "Le client est 1er depuis ce point" };
-              if (leader === undefined) return { small: true, className: "bg-foreground/50", label: "", title: "Aucun concurrent suivi en tête" };
+              if (leader === undefined) return { small: true, className: "bg-foreground/50", label: "", title: "Un autre concurrent est 1er" };
               return { className: `${swatchOf(leader)} text-accent-foreground`, label: leader + 1, title: `${grid.rivals![leader]?.name ?? "Concurrent"} est 1er depuis ce point` };
             }} />
         </div>
@@ -67,9 +74,6 @@ export function CompetitorMap({ grid, clientName }: { grid: GeogridSnapshot; cli
           <p className="mt-1 text-sm text-muted">Aucune annonce Google Maps vue sur les {measured} points relevés.</p>
         )}
       </div>
-      <p className="mt-4 text-xs text-muted">
-        Chaque rond = une recherche faite depuis cet endroit ; sa couleur et son numéro donnent le concurrent classé 1er à cet endroit (gris = un autre concurrent), ★ = le client est 1er. Les étiquettes noires placent les concurrents à l’adresse de leur fiche{grid.center.origin === "listing" ? ", le cercle bleu marque la fiche du client" : ""}.
-      </p>
     </Panel>
   );
 }

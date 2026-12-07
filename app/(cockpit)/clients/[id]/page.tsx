@@ -182,7 +182,7 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
         const servicesView = overviewServices;
         return (
           <>
-            {overview ? <ClientOverviewView clientId={client.id} overview={overview} show={{
+            {overview ? <ClientOverviewView clientId={client.id} clientName={client.name} overview={overview} show={{
               site: subscribedIds.has("website") || Boolean(overview.site),
               ads: subscribedIds.has("google-ads") || overview.ads.weeks.length > 0,
               publications: subscribedIds.has("social") || overview.publications.length > 0 || overview.upcoming.length > 0,

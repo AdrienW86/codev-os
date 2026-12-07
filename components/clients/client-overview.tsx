@@ -62,7 +62,7 @@ function Missing({ children }: { children: ReactNode }) {
   return <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted">{children}</p>;
 }
 
-export function ClientOverviewView({ clientId, overview, show }: { clientId: string; overview: ClientOverview; show: { site: boolean; ads: boolean; publications: boolean; map: boolean } }) {
+export function ClientOverviewView({ clientId, clientName, overview, show }: { clientId: string; clientName?: string; overview: ClientOverview; show: { site: boolean; ads: boolean; publications: boolean; map: boolean } }) {
   const { subscription, site, search, ads, publications, upcoming, grids } = overview;
   const latestAds = ads.latest, previousAds = ads.previous;
   const adsPoints = ads.weeks.flatMap((week) => week.cost === null ? [] : [{ key: week.start, label: week.label, value: Math.round(week.cost) }]);
@@ -154,7 +154,7 @@ export function ClientOverviewView({ clientId, overview, show }: { clientId: str
           )}
           {show.map && (
             <Block id="overview-map" title="Carte concurrentielle" subtitle={grids.length > 1 ? `Google Maps · ${grids.length} recherches suivies` : "Google Maps"} href={`/analytics?source=local&client=${clientId}#carte-concurrents`} linkLabel="Carte complète">
-              {mainGrid ? <div className="mx-auto max-w-sm"><GeogridCard grid={mainGrid} plain /></div> : <Missing>Aucune carte Google Maps relevée pour ce client. Elle se lance depuis « Lancer » (carte de positions locale).</Missing>}
+              {mainGrid ? <div className="mx-auto max-w-sm"><GeogridCard grid={mainGrid} plain clientName={clientName} /></div> : <Missing>Aucune carte Google Maps relevée pour ce client. Elle se lance depuis « Lancer » (carte de positions locale).</Missing>}
               {grids.length > 1 && (
                 <ul className="mt-3 space-y-1 text-sm">
                   {grids.slice(1).map((grid) => <li key={grid.keyword} className="flex justify-between gap-3"><span className="truncate">« {grid.keyword} »</span><span className="shrink-0 text-muted">Top 3 : {grid.top3}/{grid.cells.length - grid.failed.length}</span></li>)}

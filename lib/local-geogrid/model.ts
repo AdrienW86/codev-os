@@ -174,7 +174,9 @@ export function rivalStats(grid: GeogridSnapshot): { name: string; domain: strin
 }
 
 /** Lecture en clair d'une carte : place depuis la fiche, rayon où le client reste dans le top 3 / visible, âge du relevé. */
-export type GeogridSummary = { measured: number; centerRank: number | null | undefined; top3: number; found: number; top3Km: number | null; foundKm: number | null; ageDays: number };
+/** Jour calendaire à Paris (AAAA-MM-JJ) : « hier » se compte en jours, pas en tranches de 24 h. */
+const parisDay = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+export type GeogridSummary = { measured: number; unanswered: number; centerRank: number | null | undefined; top3: number; found: number; top3Km: number | null; foundKm: number | null; ageDays: number };
 export function geogridSummary(grid: GeogridSnapshot, now: Date): GeogridSummary {
   const failed = new Set(grid.failed), mid = Math.floor(grid.size / 2);
   let top3Km: number | null = null, foundKm: number | null = null;
@@ -186,8 +188,8 @@ export function geogridSummary(grid: GeogridSnapshot, now: Date): GeogridSummary
   });
   const centerIndex = mid * grid.size + mid;
   return {
-    measured: grid.cells.length - grid.failed.length, centerRank: grid.center.origin === "listing" && !failed.has(centerIndex) ? grid.cells[centerIndex] : undefined,
-    top3: grid.top3, found: grid.found, top3Km, foundKm, ageDays: Math.max(0, Math.round((now.getTime() - new Date(grid.checkedAt).getTime()) / 86_400_000)),
+    measured: grid.cells.length - grid.failed.length, unanswered: grid.failed.length, centerRank: grid.center.origin === "listing" && !failed.has(centerIndex) ? grid.cells[centerIndex] : undefined,
+    top3: grid.top3, found: grid.found, top3Km, foundKm, ageDays: Math.max(0, Math.round((Date.parse(parisDay(now)) - Date.parse(parisDay(new Date(grid.checkedAt)))) / 86_400_000)),
   };
 }
 

@@ -102,7 +102,19 @@ export function readPendingBatch(value: unknown): PendingBatch | null {
 
 export type OrganicHit = { rank: number; domain: string; url: string | null; title: string | null };
 export type PaidAd = { domain: string; title: string | null; description: string | null; url: string | null; position: string | null };
-export type RankSerp = { organic: OrganicHit[]; paid: PaidAd[] };
+/** aiOverview : domaines cités par le bloc AI Overview de la page ; null = aucun bloc affiché dans ce relevé. */
+export type RankSerp = { organic: OrganicHit[]; paid: PaidAd[]; aiOverview?: { domains: string[] } | null };
+
+/** Domaines cités dans un bloc (AI Overview, AI Mode) : toute clé « domain » ou « url », à toute profondeur. */
+export function citedDomains(value: unknown, depth = 0, out = new Set<string>()): Set<string> {
+  if (depth > 8 || out.size >= 50) return out;
+  if (Array.isArray(value)) { for (const item of value.slice(0, 200)) citedDomains(item, depth + 1, out); return out; }
+  for (const [key, item] of Object.entries(rec(value))) {
+    if ((key === "domain" || key === "url") && typeof item === "string") { const host = hostOf(key === "domain" ? `https://${item}` : item); if (host) out.add(host); }
+    else if (item && typeof item === "object") citedDomains(item, depth + 1, out);
+  }
+  return out;
+}
 
 /** Résultat d'une tâche (task_get/advanced) : prête, encore en file, ou en échec. */
 export function readTaskResult(status: number, body: unknown): { state: "ready"; serp: RankSerp } | { state: "pending" } | { state: "failed"; problem: ProviderProblem } {
@@ -114,11 +126,12 @@ export function readTaskResult(status: number, body: unknown): { state: "ready";
   // 40601 : tâche prise en charge, 40602 : tâche en file d'attente.
   if (code === 40601 || code === 40602) return { state: "pending" };
   // 40102 : aucun résultat pour cette recherche (relevé valide, page vide).
-  if (status === 200 && root.status_code === 20000 && code === 40102) return { state: "ready", serp: { organic: [], paid: [] } };
+  if (status === 200 && root.status_code === 20000 && code === 40102) return { state: "ready", serp: { organic: [], paid: [], aiOverview: null } };
   if (status !== 200 || root.status_code !== 20000 || code !== 20000) return { state: "failed", problem: code !== null && NO_CREDIT.has(code) ? "no_credit" : "failed" };
   const result = rec(Array.isArray(task.result) ? (task.result as unknown[])[0] : null);
   const items = Array.isArray(result.items) ? (result.items as unknown[]).map(rec) : [];
   const organic: OrganicHit[] = [], paid: PaidAd[] = [];
+  const overview = items.find((item) => item.type === "ai_overview");
   for (const item of items) {
     const domain = hostOf(item.domain ?? item.url);
     if (!domain) continue;
@@ -130,7 +143,7 @@ export function readTaskResult(status: number, body: unknown): { state: "ready";
       paid.push({ domain, title: text(item.title, 160), description: text(item.description, 300), url, position });
     }
   }
-  return { state: "ready", serp: { organic: organic.slice(0, RANKS_DEPTH), paid: paid.slice(0, 10) } };
+  return { state: "ready", serp: { organic: organic.slice(0, RANKS_DEPTH), paid: paid.slice(0, 10), aiOverview: overview ? { domains: [...citedDomains(overview)].slice(0, 20) } : null } };
 }
 
 /** Solde du compte DataForSEO (user_data) en dollars ; null si illisible. */
@@ -187,6 +200,8 @@ export type RankKeywordRow = {
   competitors: { domain: string; rank: number | null; before: number | null }[];
   top3: { rank: number; domain: string }[];
   ads: PaidAd[];
+  /** Bloc AI Overview : affiché ou non, site du client cité ou non. Absent = relevé antérieur (non lu). */
+  aiOverview?: { present: boolean; cited: boolean } | null;
 };
 export type RanksReport = {
   version: 1; checkedAt: string; postedAt: string; clientDomain: string | null;
@@ -219,6 +234,7 @@ export function buildRanksReport(input: RanksInput): RanksReport {
     competitors: serp ? domains.map((domain) => ({ domain, rank: rankOf(serp, domain), before: previousRank(input.previous, keyword, domain, false) })) : [],
     top3: serp ? serp.organic.filter((row) => row.rank <= 3).map(({ rank, domain }) => ({ rank, domain })) : [],
     ads: serp ? serp.paid : [],
+    aiOverview: serp ? { present: Boolean(serp.aiOverview), cited: Boolean(serp.aiOverview && input.clientDomain && serp.aiOverview.domains.some((domain) => domainMatch(domain, input.clientDomain))) } : null,
   }));
   const failed = keywords.filter((row) => !row.measured).length;
   const gaps: string[] = [];
@@ -256,6 +272,20 @@ export function ranksAsSerp(report: RanksReport | null, serps: Map<string, RankS
   });
 }
 
+/** Recul signalé par une alerte : sortie du top 10, ou 5 places perdues ou plus. */
+export const DROP_PLACES = 5;
+/** Reculs nets du client par rapport au relevé précédent (jamais sur une recherche non relevée). */
+export function ranksDrops(report: RanksReport): { keyword: string; from: number; to: number | null }[] {
+  return report.keywords.flatMap((row) => {
+    const c = row.client;
+    if (!row.measured || !c || c.before === null) return [];
+    const lost = (c.rank ?? RANKS_DEPTH + 1) - c.before;
+    const leftTop10 = c.before <= 10 && (c.rank === null || c.rank > 10);
+    return leftTop10 || lost >= DROP_PLACES ? [{ keyword: row.keyword, from: c.before, to: c.rank }] : [];
+  });
+}
+export const dropFingerprint = (clientId: string, keyword: string) => `rank-drop:${clientId}:${normalizeName(keyword).replace(/ /g, "-").slice(0, 80)}`;
+
 export type RanksMovement = { keyword: string; who: string; before: number | null; now: number | null };
 /** Mouvements de la semaine : le client gagne ou perd 3 places ou plus, entre ou sort du top 10. */
 export function ranksMovements(report: RanksReport): { gains: RanksMovement[]; losses: RanksMovement[] } {
@@ -288,6 +318,8 @@ export function ranksSignals(rows: readonly { fetched_at: string; data: unknown 
   for (const row of gains.slice(0, 2)) facts.push({ statement: `Progression Google sur « ${row.keyword} » : ${pos(row.before)} → ${pos(row.now)}.`, at });
   const ahead = measured.flatMap((row) => row.competitors.filter((item) => item.rank !== null && item.rank <= 3 && (row.client?.rank ?? 99) > 10).map((item) => `${item.domain} ${pos(item.rank)} sur « ${row.keyword} »`)).slice(0, 3);
   if (ahead.length) facts.push({ statement: `Concurrents dans le top 3 là où le client est hors du top 10 : ${ahead.join(" ; ")}.`, at });
+  const overviews = measured.filter((row) => row.aiOverview?.present);
+  if (overviews.length) facts.push({ statement: `AI Overview affiché sur ${overviews.length} recherche(s) sur ${measured.length} ; site du client cité dans ${overviews.filter((row) => row.aiOverview?.cited).length}.`, at });
   const advertisers = [...new Set(measured.flatMap((row) => row.ads.map((ad) => ad.domain)))];
   if (advertisers.length) facts.push({ statement: `Annonceurs Google Ads vus sur les recherches suivies : ${advertisers.slice(0, 6).join(", ")}${advertisers.length > 6 ? "…" : ""}.`, at });
   if (report.auction.status === "ok" && report.auction.rows.length) {

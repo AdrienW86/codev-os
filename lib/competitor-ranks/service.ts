@@ -16,10 +16,11 @@ import {ranksTransport,type RanksTransport} from '@/lib/integrations/dataforseo-
 import {readAuctionInsights} from '@/lib/integrations/google-ads/auction-insights';
 import {estimateTaskUsd,responseCostUsd} from '@/lib/dataforseo/budget';
 import type {DataForSeoMeter} from '@/lib/dataforseo/ledger';
+import {alertRankDrops} from './alerts';
 import {pickCompetitionPair,trackedCompetitors,type WatchSettings} from '@/lib/competitor-watch/model';
 import {
  RANKS_MAX_BATCHES_30D,RANKS_PENDING,RANKS_PENDING_MAX_HOURS,RANKS_PROVIDER,RANKS_WEEKLY,buildRanksReport,rankKeywords,ranksDue,readAuctionRows,readPendingBatch,readPostResponse,readRanksReport,readTaskResult,
- type AuctionInsights,type ProviderProblem,type RankSerp,
+ type AuctionInsights,type ProviderProblem,type RankSerp,type RanksReport,
 } from './model';
 
 const ACTOR:Actor={kind:'system',worker:'competitor-ranks-weekly'};
@@ -29,12 +30,14 @@ export type CompetitorRanksSummary={disabled?:'provider';capped?:boolean;posted:
 export type CompetitorRanksDeps={db:SupabaseClient;transport:RanksTransport|null;auction:(clientId:string,now:Date)=>Promise<AuctionInsights>;
  /** Plafond mensuel DataForSEO commun et journal des dépenses ; absent = aucun suivi (tests). */
  meter?:DataForSeoMeter;
+ /** Alertes de recul net sur le relevé archivé ; absent = aucune alerte (tests). */
+ alerts?:(clientId:string,report:RanksReport)=>Promise<unknown>;
 };
 const TASK_USD=estimateTaskUsd('standard',20);
 
 export function productionCompetitorRanksDeps(db?:SupabaseClient,meter?:DataForSeoMeter):CompetitorRanksDeps{
  const client=db??getSupabaseServerClient() as unknown as SupabaseClient;
- return {db:client,transport:ranksTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),auction:(clientId,now)=>auctionForClient(client,clientId,now),meter};
+ return {db:client,transport:ranksTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),auction:(clientId,now)=>auctionForClient(client,clientId,now),meter,alerts:alertRankDrops};
 }
 
 const day=(date:Date)=>date.toISOString().slice(0,10);
@@ -164,6 +167,7 @@ async function collect(deps:CompetitorRanksDeps,row:{id:string;client_id:string;
  const saved=await deps.db.from('metric_snapshots').upsert({client_id:target.clientId,provider:RANKS_PROVIDER,metric_key:RANKS_WEEKLY,period_start:postedDay,period_end:postedDay,data:report,fetched_at:now.toISOString()},{onConflict:'client_id,provider,metric_key,period_start,period_end'});
  if(saved.error)throw Error('competitor ranks write');
  await drop();
+ if(deps.alerts)await deps.alerts(target.clientId,report).catch(()=>undefined);
  await writeAudit(ACTOR,{action:'competitor_ranks.collected',resource_type:'client',resource_id:target.clientId,metadata:{searches:report.searches,measured,auction:auction.status}}).catch(()=>undefined);
  return {kind:'saved'};
 }

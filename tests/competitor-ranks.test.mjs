@@ -39,7 +39,7 @@ test("DataForSEO responses: tasks created, queue states, no credit, ads with the
   assert.deepEqual(plain(m.readPostResponse(401, null, ["a b"])), { ok: false, problem: "auth" });
   assert.equal(m.readTaskResult(200, { status_code: 20000, tasks: [{ status_code: 40602 }] }).state, "pending");
   assert.equal(m.readTaskResult(200, { status_code: 20000, tasks: [{ status_code: 40601 }] }).state, "pending");
-  assert.deepEqual(plain(m.readTaskResult(200, { status_code: 20000, tasks: [{ status_code: 40102 }] })), { state: "ready", serp: { organic: [], paid: [] } });
+  assert.deepEqual(plain(m.readTaskResult(200, { status_code: 20000, tasks: [{ status_code: 40102 }] })), { state: "ready", serp: { organic: [], paid: [], aiOverview: null } });
   const ready = m.readTaskResult(200, serpBody([
     { type: "paid", domain: "www.alpha-toiture.fr", title: "Couvreur Perpignan 24/7", description: "Devis gratuit en 24 h.", url: "https://alpha-toiture.fr/devis", position: "left" },
     { type: "organic", rank_group: 1, domain: "toiturepro66.fr", url: "https://toiturepro66.fr/", title: "Toiture Pro" },
@@ -131,6 +131,63 @@ test("service: posts one due client, collects when ready (free reads), archives 
   assert.equal(weekly.length, 1); assert.equal(fake.tables.metric_snapshots.filter((r) => r.metric_key === "pending").length, 0);
   assert.equal(weekly[0].data.keywords[0].client.rank, 2);
   assert.equal(audits.at(-1).action, "competitor_ranks.collected");
+});
+
+test("AI Overview read in the same weekly reading (no extra call): block shown or not, client's site cited or not", () => {
+  const ready = m.readTaskResult(200, serpBody([
+    { type: "ai_overview", items: [{ type: "ai_overview_element", references: [{ domain: "www.couverture-catalane.fr", url: "https://www.couverture-catalane.fr/toiture" }, { domain: "pagesjaunes.fr" }] }] },
+    { type: "organic", rank_group: 4, domain: "couverture-catalane.fr" },
+  ]));
+  assert.deepEqual(plain(ready.serp.aiOverview), { domains: ["couverture-catalane.fr", "pagesjaunes.fr"] });
+  assert.equal(m.readTaskResult(200, serpBody([{ type: "organic", rank_group: 1, domain: "x.fr" }])).serp.aiOverview, null);
+  const report = m.buildRanksReport({ now, postedAt: now.toISOString(), clientDomain: "couverture-catalane.fr", competitors: [], previous: null, auction: { status: "not_linked", periodStart: null, periodEnd: null, rows: [] },
+    results: [{ keyword: "couvreur perpignan", serp: ready.serp }, { keyword: "toiture perpignan", serp: { organic: [], paid: [], aiOverview: { domains: ["autre.fr"] } } }, { keyword: "zinguerie perpignan", serp: { organic: [], paid: [], aiOverview: null } }, { keyword: "x y", serp: null }] });
+  assert.deepEqual(plain(report.keywords.map((r) => r.aiOverview)), [{ present: true, cited: true }, { present: true, cited: false }, { present: false, cited: false }, null]);
+  const signals = m.ranksSignals([{ fetched_at: now.toISOString(), data: report }], now);
+  assert.ok(signals.facts.some((f) => /AI Overview affiché sur 2 recherche\(s\) sur 3 ; site du client cité dans 1/.test(f.statement)));
+});
+
+test("drops: leaving the top 10 or losing 5 places alerts; small moves, new or unmeasured searches do not", () => {
+  const row = (keyword, rank, before, measured = true) => ({ keyword, measured, client: { rank, before }, competitors: [], top3: [], ads: [] });
+  const report = { keywords: [row("a", 12, 8), row("b", 9, 3), row("c", 6, 4), row("d", null, 17), row("e", 2, null), row("f", null, 2, false)] };
+  assert.deepEqual(plain(m.ranksDrops(report)), [{ keyword: "a", from: 8, to: 12 }, { keyword: "b", from: 3, to: 9 }]);
+  assert.equal(m.dropFingerprint("c1", "Couvreur Perpignan"), "rank-drop:c1:couvreur-perpignan");
+});
+
+test("service: the archived weekly reading is handed to the drop alerts; an alert failure never loses the reading", async () => {
+  const { createFakeSupabase } = await import("./helpers/fake-supabase.mjs");
+  const fake = createFakeSupabase({ metric_snapshots: [{ id: "p1", client_id: "c1", provider: "competitor-ranks", metric_key: "pending", fetched_at: now.toISOString(), data: { version: 1, postedAt: now.toISOString(), tasks: [{ id: ID(1), keyword: "couvreur perpignan" }], rejected: [] } }], audit_logs: [] });
+  const handed = [];
+  const transport = { post: async () => ({ status: 500, body: null }), get: async () => ({ status: 200, body: serpBody([{ type: "organic", rank_group: 2, domain: "couverture-catalane.fr" }]) }), balance: async () => ({ status: 200, body: null }) };
+  const context = { targets: [{ clientId: "c1", company: "Couverture Catalane", activity: "Couvreur", city: "Perpignan", domain: "couverture-catalane.fr" }], settingsOf: () => ({ enabled: true, competitors: [] }) };
+  const r = await ranksService([]).runCompetitorRanksTick(now, { db: fake.client, transport, auction: async () => ({ status: "not_linked", periodStart: null, periodEnd: null, rows: [] }), alerts: async (clientId, report) => { handed.push([clientId, report.keywords[0].client.rank]); throw Error("incident"); } }, context);
+  assert.equal(r.collected, 1);
+  assert.deepEqual(plain(handed), [["c1", 2]]);
+  assert.equal(fake.tables.metric_snapshots.filter((row) => row.metric_key === "weekly").length, 1);
+});
+
+test("alerts: incident + proposed action on a net drop, resolved when the position is back; nothing when the SEO agent is paused", async () => {
+  const incidents = [], recommendations = [], resolved = [];
+  let agent = { id: "a1", enabled: true, status: "Actif" };
+  const alerts = loadTs("lib/competitor-ranks/alerts.ts", {
+    "@/lib/supabase/server": { getSupabaseServerClient: () => ({ from: () => ({ update: () => ({ eq: async () => ({ error: null }) }) }) }) },
+    "@/lib/agents/outputs": {
+      getAgentByType: async () => agent, clientContextDenied: async () => null,
+      openIncident: async (_a, input) => { incidents.push(input); return { id: `i${incidents.length}`, created: true }; },
+      recordRecommendation: async (_a, input) => { recommendations.push(input); return { id: `r${recommendations.length}`, created: true }; },
+      resolveIncident: async (_a, fp) => { resolved.push(fp); return 1; },
+    },
+    "./model": m,
+  });
+  const row = (keyword, rank, before) => ({ keyword, measured: true, client: { rank, before }, competitors: [], top3: [], ads: [] });
+  const report = { clientDomain: "couverture-catalane.fr", keywords: [row("couvreur perpignan", 14, 6), row("toiture perpignan", 3, 4)] };
+  const out = await alerts.alertRankDrops("c1", report);
+  assert.deepEqual(plain(out), { alerts: 1, resolved: 1 });
+  assert.match(incidents[0].title, /6ᵉ → 14ᵉ/); assert.equal(incidents[0].fingerprint, "rank-drop:c1:couvreur-perpignan");
+  assert.match(recommendations[0].reason, /Proposition/);
+  assert.deepEqual(resolved, ["rank-drop:c1:toiture-perpignan"]);
+  agent = { id: "a1", enabled: false, status: "Pause" };
+  assert.deepEqual(plain(await alerts.alertRankDrops("c1", report)), { alerts: 0, resolved: 0 });
 });
 
 test("service: no credit → audited failure, nothing archived, nothing invented; no credentials → disabled", async () => {

@@ -15,6 +15,7 @@ import { activeTransport, readProspectingSender, workspaceProtectedDomains } fro
 import { sendSmtpEmail } from "@/lib/providers/smtp";
 import { mailboxForDomain, prospectingMessageId, prospectingTransport, smtpSendingStatus } from "./mailbox";
 import { syncProspectingMailbox, type MailboxSyncResult } from "./mailbox-sync";
+import { runSendPlanCycle, type PlanCycleResult } from "./plan-service";
 import { FOLLOW_UP_BUSINESS_DAYS, composeProspectingText, followUpMessage, unsubscribeLink } from "./outreach-mail";
 import { auditOutreachDraft } from "./outreach";
 import { NO_CONTACT_STAGES, addBusinessDays, dailyCap, inSendWindow, localDayStartIso, reputationVerdict, tickBudget, ticksLeftToday } from "./send-plan";
@@ -67,7 +68,7 @@ export async function updateDraft(actor: Admin, workspaceId: string, id: string,
   if (!UUID.test(workspaceId) || !UUID.test(id)) return { ok: false, message: "Brouillon invalide." };
   const subject = input.subject.replace(/[\r\n\t]+/g, " ").trim().slice(0, 200), body = input.body.replace(/\r\n/g, "\n").trim().slice(0, 8000);
   if (subject.length < 3 || body.length < 20) return { ok: false, message: "Objet ou texte trop court." };
-  const { data, error } = await db().from("acquisition_messages").update({ subject, body_text: body }).eq("id", id).eq("workspace_id", workspaceId).eq("state", "draft").select("id");
+  const { data, error } = await db().from("acquisition_messages").update({ subject, body_text: body, last_error: null }).eq("id", id).eq("workspace_id", workspaceId).eq("state", "draft").select("id");
   if (error || !data?.length) return { ok: false, message: "Seul un brouillon peut être modifié." };
   await writeAudit(actor, { action: "acquisition_message.edited", resource_type: "acquisition_workspace", resource_id: workspaceId, metadata: { message_id: id } });
   return { ok: true, message: "Brouillon enregistré." };
@@ -77,21 +78,27 @@ export async function updateDraft(actor: Admin, workspaceId: string, id: string,
  * Approuve des brouillons (confirmation cruciale côté écran). Refusés : adresse exclue, non vérifiée (revérifiée ici
  * si besoin), brouillon incomplet (variable non remplacée, mention d'opposition absente) ou fiche déjà en réponse.
  */
-export async function approveMessages(actor: Admin, workspaceId: string, ids: string[], options: { followUp?: boolean } = {}): Promise<Outcome> {
+/**
+ * Cœur de l'approbation, partagé par la validation à la main (cases cochées) et la validation automatique d'un lot
+ * mensuel sans réponse sous 5 jours. Un message planifié garde son jour prévu ; sinon il part dès que possible.
+ */
+export async function approveDrafts(actor: Actor, workspaceId: string, ids: string[], options: { followUp?: boolean; max?: number } = {}): Promise<{ outcome: Outcome; approved: string[] }> {
+  const fail = (message: string) => ({ outcome: { ok: false, message }, approved: [] as string[] });
+  const approvedBy = (actor.kind === "system" ? "auto:sans-reponse-5-jours" : actor.userId).slice(0, 120);
   const workspace = await readWorkspace(workspaceId);
-  const unique = [...new Set(ids.filter((id) => UUID.test(id)))].slice(0, APPROVE_MAX);
-  if (!workspace || !unique.length) return { ok: false, message: "Aucun brouillon sélectionné." };
-  const { data, error } = await db().from("acquisition_messages").select("id,prospect_id,recipient_email,subject,body_text,state,draft_source,step").eq("workspace_id", workspace.id).in("id", unique);
-  if (error) return { ok: false, message: "Migration 20261220000000_acquisition_sending à appliquer." };
+  const unique = [...new Set(ids.filter((id) => UUID.test(id)))].slice(0, options.max ?? APPROVE_MAX);
+  if (!workspace || !unique.length) return fail("Aucun brouillon sélectionné.");
+  const { data, error } = await db().from("acquisition_messages").select("id,prospect_id,recipient_email,subject,body_text,state,draft_source,step,scheduled_for").eq("workspace_id", workspace.id).in("id", unique);
+  if (error) return fail("Migration 20261220000000_acquisition_sending à appliquer.");
   // Un brouillon en cours de rédaction personnalisée n'est pas approuvable (il va changer).
-  const drafts = ((data ?? []) as { id: string; prospect_id: string; recipient_email: string; subject: string; body_text: string; state: string; draft_source: string; step: number }[]).filter((m) => m.state === "draft" && m.draft_source !== "ai_pending");
-  if (!drafts.length) return { ok: false, message: "Aucun brouillon à approuver." };
+  const drafts = ((data ?? []) as { id: string; prospect_id: string; recipient_email: string; subject: string; body_text: string; state: string; draft_source: string; step: number; scheduled_for: string | null }[]).filter((m) => m.state === "draft" && m.draft_source !== "ai_pending");
+  if (!drafts.length) return fail("Aucun brouillon à approuver.");
   const prospects = await db().from("acquisition_prospects").select("id,stage,company_name,email_check_status,email_checked_at").eq("workspace_id", workspace.id).in("id", drafts.map((m) => m.prospect_id));
-  if (prospects.error) return { ok: false, message: "Migration 20261219000000_acquisition_email_checks à appliquer (vérification des adresses)." };
+  if (prospects.error) return fail("Migration 20261219000000_acquisition_email_checks à appliquer (vérification des adresses).");
   const byId = new Map(((prospects.data ?? []) as { id: string; stage: string; company_name: string; email_check_status: string | null; email_checked_at: string | null }[]).map((p) => [p.id, p]));
   const emails = drafts.map((m) => normalizeEmail(m.recipient_email)).filter((e): e is string => Boolean(e));
   const blocked = await blockedEmails(workspace, emails);
-  if (!blocked) return { ok: false, message: "Liste d'exclusion illisible : rien n'est approuvé." };
+  if (!blocked) return fail("Liste d'exclusion illisible : rien n'est approuvé.");
   const stale = drafts.filter((m) => { const p = byId.get(m.prospect_id); return !addressCheckFresh(p?.email_check_status, p?.email_checked_at); }).map((m) => normalizeEmail(m.recipient_email)).filter((e): e is string => Boolean(e));
   const rechecked = stale.length ? await checkAddressesWithDns(stale) : new Map();
   const now = new Date().toISOString();
@@ -112,9 +119,11 @@ export async function approveMessages(actor: Admin, workspaceId: string, ids: st
     approved.push(m.id);
   }
   if (approved.length) {
-    const { error: updateError } = await db().from("acquisition_messages").update({ state: "approved", approved_at: now, approved_by: actor.userId.slice(0, 120), scheduled_for: now })
+    const { error: updateError } = await db().from("acquisition_messages").update({ state: "approved", approved_at: now, approved_by: approvedBy })
       .eq("workspace_id", workspace.id).eq("state", "draft").neq("draft_source", "ai_pending").in("id", approved);
-    if (updateError) return { ok: false, message: "Migration 20261220000000_acquisition_sending à appliquer." };
+    if (updateError) return fail("Migration 20261220000000_acquisition_sending à appliquer.");
+    // Jour prévu par le plan mensuel conservé ; sans plan (ou date passée) : envoi dès le prochain créneau.
+    await db().from("acquisition_messages").update({ scheduled_for: now }).eq("workspace_id", workspace.id).eq("state", "approved").in("id", approved).or(`scheduled_for.is.null,scheduled_for.lt.${now}`);
     for (const id of approved) await db().from("acquisition_messages").update({ idempotency_key: `acq:${id}` }).eq("id", id).is("idempotency_key", null);
     await db().from("acquisition_prospects").update({ stage: "approved", updated_at: now }).eq("workspace_id", workspace.id).in("id", drafts.filter((m) => approved.includes(m.id)).map((m) => m.prospect_id));
     // Relance unique approuvée en même temps (case cochée) : programmée seulement une fois le premier message parti,
@@ -124,14 +133,14 @@ export async function approveMessages(actor: Admin, workspaceId: string, ids: st
       const rows = drafts.filter((m) => approved.includes(m.id) && (m.step ?? 1) === 1).map((m) => {
         const follow = followUpMessage(m.subject, senderName);
         return { workspace_id: workspace.id, prospect_id: m.prospect_id, recipient_email: m.recipient_email, subject: follow.subject, body_text: follow.body,
-          state: "approved", approved_at: now, approved_by: actor.userId.slice(0, 120), step: 2, parent_message_id: m.id, scheduled_for: null, idempotency_key: `acq:fu:${m.id}` };
+          state: "approved", approved_at: now, approved_by: approvedBy, step: 2, parent_message_id: m.id, scheduled_for: null, idempotency_key: `acq:fu:${m.id}` };
       });
       if (rows.length) await db().from("acquisition_messages").insert(rows); // un brouillon n'est approuvé qu'une fois : jamais de doublon
     }
   }
   await writeAudit(actor, { action: "acquisition_message.approved", resource_type: "acquisition_workspace", resource_id: workspace.id, metadata: { approved: approved.length, refused } });
   const refusedTotal = Object.values(refused).reduce((a, b) => a + b, 0);
-  return { ok: approved.length > 0, message: `${approved.length} e-mail(s) approuvé(s), envoyés progressivement dans les créneaux de bureau.${refusedTotal ? ` ${refusedTotal} refusé(s) : ${refused.excluded} exclu(s), ${refused.address} adresse(s) non vérifiée(s), ${refused.quality} brouillon(s) incomplet(s), ${refused.stage} fiche(s) déjà en réponse ou exclue(s).` : ""}` };
+  return { approved, outcome: { ok: approved.length > 0, message: `${approved.length} e-mail(s) validé(s), envoyés le jour prévu dans les créneaux de bureau.${refusedTotal ? ` ${refusedTotal} refusé(s) : ${refused.excluded} exclu(s), ${refused.address} adresse(s) non vérifiée(s), ${refused.quality} brouillon(s) incomplet(s), ${refused.stage} fiche(s) déjà en réponse ou exclue(s).` : ""}` } };
 }
 
 async function workspaceSenderName(workspace: Workspace): Promise<string> {
@@ -142,7 +151,7 @@ async function workspaceSenderName(workspace: Workspace): Promise<string> {
 }
 
 /** Annule les relances encore en attente d'un message (premier message annulé, écarté ou sans suite). */
-async function cancelFollowUps(parentId: string, reason: string) {
+export async function cancelFollowUps(parentId: string, reason: string) {
   await db().from("acquisition_messages").update({ state: "cancelled", cancelled_reason: reason }).eq("parent_message_id", parentId).in("state", ["draft", "approved"]);
 }
 
@@ -202,14 +211,17 @@ async function reputation(workspaceId: string, now: Date) {
   return { sent: (data ?? []).length, hardBounces, complaints };
 }
 
-type TickResult = { workspaces: number; sent: number; failed: number; skipped: number; stopped: number; mailbox?: MailboxSyncResult | { error: true } };
+type TickResult = { workspaces: number; sent: number; failed: number; skipped: number; stopped: number; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } };
 
-export async function runProspectingSendTick(now = new Date()): Promise<TickResult | { disabled: true; mailbox?: MailboxSyncResult | { error: true } }> {
+export async function runProspectingSendTick(now = new Date()): Promise<TickResult | { disabled: true; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } }> {
   // Boîte de prospection lue d'abord (réponses, « STOP », rebonds), même hors créneau ou envois coupés : une demande
   // d'arrêt est appliquée au plus tard au passage suivant, et un rebond compte avant les envois de ce passage.
   const mailbox = await syncProspectingMailbox(now).catch(() => { console.error("[acquisition] Lecture de la boîte de prospection impossible."); return { error: true as const }; });
-  const result: TickResult = { workspaces: 0, sent: 0, failed: 0, skipped: 0, stopped: 0, mailbox };
-  if (!serverSendingStatus().enabled || !oauthBaseUrl()) return { disabled: true, mailbox };
+  // Cycle mensuel (préparation au 20e jour, validation automatique après 5 jours sans réponse) : ne fait qu'écrire des
+  // brouillons et des validations ; l'envoi reste soumis à tous les verrous ci-dessous.
+  const plan = await runSendPlanCycle(now).catch(() => { console.error("[acquisition] Cycle mensuel de prospection impossible."); return { error: true as const }; });
+  const result: TickResult = { workspaces: 0, sent: 0, failed: 0, skipped: 0, stopped: 0, mailbox, plan };
+  if (!serverSendingStatus().enabled || !oauthBaseUrl()) return { disabled: true, mailbox, plan };
   const { data, error } = await db().from("acquisition_workspaces").select(WORKSPACE_COLUMNS).eq("sending_enabled", true).eq("emergency_stop", false).limit(20);
   if (error) throw new Error("acquisition_workspaces_unavailable");
   // Envoi interrompu (passage coupé) depuis plus de 30 min. Resend : remis en file, sa clé d'idempotence (24 h) empêche

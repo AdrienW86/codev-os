@@ -22,7 +22,7 @@ export type HarnessTrigger =
   | { kind: "manual" };
 
 export type HarnessAgentId =
-  | "director" | "report" | "client-bilan"
+  | "director" | "architect" | "report" | "client-bilan"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
   | "seo" | "monitoring" | "reviews"
   | "google-ads"
@@ -65,6 +65,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Semaine de chaque client (échéances réelles)", "Contrôle quotidien : écart ouvert en incident, résolu dès qu’il disparaît", "Contrôle de couverture des agents", "Priorités et éléments à valider"],
     never: ["Ne publie, n’envoie et ne modifie rien lui-même", "Ne valide jamais à la place de l’administrateur", "Ne réactive jamais un agent ou une automatisation en pause"],
     triggers: [{ kind: "step", step: "harness_control" }, { kind: "manual" }], clientSettings: "Fiche client → Agents",
+  },
+  {
+    id: "architect", name: "Architecte IA", team: "pilotage", expertise: "Architecte de systèmes multi-agents et ingénieur des coûts IA (FinOps)",
+    mission: "Chaque semaine, revoir le travail réel de l’équipe d’agents d’un client (coûts IA, appels, échecs, tâches en double, agents inactifs) et proposer des améliorations concrètes de leurs consignes, réglages, cadences ou code, ou un nouvel agent, toutes soumises à la validation de l’administrateur.",
+    does: ["Revue hebdomadaire par client dont l’IA est active (journal des appels IA, exécutions, échecs journalisés, propositions en attente, état des agents)", "Repérage des dépenses concentrées, des boucles d’appels, des réponses tronquées, des échecs répétés, des propositions en double et des agents sans activité", "Proposition chiffrée par constat : consigne, réglage (modèle, réflexion, plafond), cadence, correctif de code ou nouvel agent", "Propositions déposées dans « À valider »"],
+    never: ["N’applique jamais une modification : ni consigne, ni réglage, ni code, ni planification", "Ne crée, n’active et ne met en pause aucun agent", "N’écrit aucun chiffre absent des mesures lues en base", "Ne lit aucun contenu rédigé pour le client : seulement des compteurs et des journaux"],
+    triggers: [{ kind: "step", step: "ai_architect" }, { kind: "manual" }], clientSettings: "Fiche client → Agents (plafond IA : 0 € = aucune revue)",
   },
   {
     id: "report", name: "Agent Rapport", team: "pilotage", expertise: "Account manager senior", registryType: "report",
@@ -135,9 +142,9 @@ export const harnessCharters: readonly HarnessCharter[] = [
   {
     id: "seo", name: "Agent SEO", team: "site", expertise: "Consultant SEO senior", registryType: "seo",
     mission: "Analyser Search Console, Google Analytics, le contenu et la performance du site pour proposer des opportunités chiffrées.",
-    does: ["Opportunités de mots-clés", "Pages à fort potentiel", "Pages qui attirent du trafic sans demande (Google Analytics)", "PageSpeed", "Référencement local : statistiques de la fiche Google (vues, appels, clics, itinéraires), recherches qui affichent la fiche, avis", "Positions Google (Search Console) et concurrence locale sur « métier ville » (Google Places, position Google Maps via DataForSEO si configuré)", "Carte de positions Google Maps (grille 7 × 7 autour de la fiche, 3 recherches, DataForSEO)"],
+    does: ["Opportunités de mots-clés", "Citation du site dans Google AI Mode (une fois par mois, DataForSEO) et dans AI Overview (lu dans le relevé hebdomadaire des positions)", "Pages à fort potentiel", "Pages qui attirent du trafic sans demande (Google Analytics)", "PageSpeed", "Référencement local : statistiques de la fiche Google (vues, appels, clics, itinéraires), recherches qui affichent la fiche, avis", "Positions Google (Search Console) et concurrence locale sur « métier ville » (Google Places, position Google Maps via DataForSEO si configuré)", "Carte de positions Google Maps (grille 7 × 7 autour de la fiche, 3 recherches, DataForSEO)"],
     never: ["Ne modifie jamais le site", "Ne promet aucune position", "Ne répond jamais lui-même à un avis : il prépare une recommandation"],
-    triggers: [{ kind: "run", runType: "seo.analyze" }, { kind: "step", step: "search_console" }, { kind: "step", step: "google_analytics" }, { kind: "step", step: "local_seo" }, { kind: "step", step: "local_competition" }, { kind: "step", step: "local_geogrid" }], clientSettings: "Données et performances → Référencement",
+    triggers: [{ kind: "run", runType: "seo.analyze" }, { kind: "step", step: "search_console" }, { kind: "step", step: "google_analytics" }, { kind: "step", step: "local_seo" }, { kind: "step", step: "local_competition" }, { kind: "step", step: "local_geogrid" }, { kind: "step", step: "ai_mode" }], clientSettings: "Données et performances → Référencement",
   },
   {
     id: "monitoring", name: "Agent Monitoring", team: "site", expertise: "Ingénieur fiabilité (SRE)", registryType: "monitoring",

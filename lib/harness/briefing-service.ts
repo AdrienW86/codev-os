@@ -8,6 +8,7 @@ import { harnessCharters, type HarnessAgentId } from "./charter";
 import { loadTeam } from "./team-service";
 import { watchSignals, type WatchBriefingRow } from "@/lib/competitor-watch/model";
 import { ranksSignals } from "@/lib/competitor-ranks/model";
+import { ARCHITECT_PROVIDER, architectSignals } from "@/lib/architect/model";
 import {
   blogSignals, buildAgentBriefing, leadsSignals, type LeadRow, coherenceSignals, competitionSignals, geogridSignals, localSignals, photoSignals, countSignals, directorSignals, monitoringSignals, newsletterSignals, prospectionSignals, prospectingEmailSignals, prospectingWriterSignals, googleReviewSignals, type ProspectingMessageRow, type GoogleReviewRow,
   bilanSignals, publicationsSignals, reportSignals, reviewSignals, scoreSignals, snapshotSignals, visualSignals,
@@ -61,6 +62,9 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
   director: async ({ db, clientId, since }) => directorSignals(await rows<IncidentRow>(
     scoped(db.from("incidents").select("status,detected_at").eq("source", "system").like("fingerprint", "harness:%").gte("detected_at", since(30)), clientId)
       .limit(500).abortSignal(AbortSignal.timeout(TIMEOUT)))),
+  architect: async ({ db, clientId, since }) => architectSignals(await rows<{ fetched_at: string; data: unknown }>(
+    scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", ARCHITECT_PROVIDER).gte("fetched_at", since(30)), clientId)
+      .order("fetched_at", { ascending: false }).limit(5).abortSignal(AbortSignal.timeout(TIMEOUT)))),
   report: async ({ db, clientId, now, since }) => reportSignals(await rows<ReportRow>(
     scoped(db.from("reports").select("status,kind,created_at").gte("created_at", since(60)), clientId).order("created_at", { ascending: false }).limit(300).abortSignal(AbortSignal.timeout(TIMEOUT))), now),
   "client-bilan": async ({ db, clientId, now, since }) => bilanSignals(await rows<BilanRow>(

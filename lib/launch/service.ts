@@ -21,8 +21,12 @@ import { syncGoogleAnalytics } from "@/lib/integrations/google-analytics/sync";
 import { runLocalSeoTick, productionLocalSeoDeps } from "@/lib/local-seo/service";
 import { runLocalCompetitionTick, productionLocalCompetitionDeps } from "@/lib/local-competition/service";
 import { runLocalGeogridTick, productionLocalGeogridDeps } from "@/lib/local-geogrid/service";
+import { runAiModeTick, productionAiModeDeps } from "@/lib/ai-mode/service";
+import { readAiModeSnapshot } from "@/lib/ai-mode/model";
 import { runCompetitorWatchTick, productionCompetitorWatchDeps } from "@/lib/competitor-watch/service";
 import { readWatchReport } from "@/lib/competitor-watch/model";
+import { runArchitectTick, productionArchitectDeps } from "@/lib/architect/service";
+import { ARCHITECT_PROVIDER, eur as architectEur, readArchitectReport } from "@/lib/architect/model";
 import { runLighthouseTick } from "@/lib/performance/weekly";
 import { runSiteHealthTick } from "@/lib/site-health/service";
 import { runAcquisitionDiscoveryTick } from "@/lib/acquisition/background";
@@ -63,7 +67,9 @@ async function details(taskId: string, clientId: string | null, since: string): 
     case "local-seo": { const rows = await recent("local_seo_snapshots", "fetched_at", "location_title,metrics,reviews,fetched_at"); return rows.length ? localSignals(rows).facts.map((f) => f.statement) : ["Aucune statistique de fiche Google enregistrée par ce relevé (fiche non connectée ou Google sans réponse)."]; }
     case "local-competition": return competitionSignals(await recent("metric_snapshots", "fetched_at", "metric_key,fetched_at,data", (q) => q.eq("provider", "local-competition"))).facts.map((f) => f.statement);
     case "local-geogrid": return geogridSignals(await recent("metric_snapshots", "fetched_at", "metric_key,fetched_at,data", (q) => q.eq("provider", "local-geogrid"))).map((f) => f.statement);
+    case "ai-mode": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "ai-mode")); const snap = row ? readAiModeSnapshot((row as { data: unknown }).data) : null; return snap ? snap.rows.map((r) => `« ${r.keyword} » : ${r.cited === null ? "non relevé" : r.cited ? "site cité par AI Mode" : "site non cité par AI Mode"}`) : ["Aucun relevé enregistré (suivi désactivé pour ce client, ou plafond DataForSEO atteint)."]; }
     case "competitor-watch": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "competitor-watch")); const report = row ? readWatchReport((row as { data: unknown }).data) : null; return report ? [`${report.competitors.length} concurrent(s) suivi(s), ${report.findings.length} constat(s).`, ...report.findings.slice(0, 4).map((f) => `${f.title} : ${f.action}`)] : ["Aucun rapport enregistré (aucun concurrent relevé : lancez d’abord « Relever la concurrence locale »)."]; }
+    case "ai-architect": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", ARCHITECT_PROVIDER)); const report = row ? readArchitectReport((row as { data: unknown }).data) : null; return report ? [`Semaine close le ${report.periodEnd} : ${architectEur(report.totals.eur)} € d’IA, ${report.totals.calls} appels.`, ...report.findings.slice(0, 5).map((f) => f.title)] : []; }
     case "lighthouse": { const rows = await recent("performance_audits", "analyzed_at", "strategy,scores,analyzed_at"); return lighthouseDetails(rows.filter((r: { strategy: string }, i, all: { strategy: string }[]) => all.findIndex((o) => o.strategy === r.strategy) === i)); }
     case "site-health": { const [row] = await recent("site_health_checks", "checked_at", "url,score,findings,checked_at"); return siteHealthDetails(row ?? null); }
     default: return [];
@@ -86,7 +92,7 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
   switch (task.id) {
     case "harness-control": return { ok: true, message: count(await runHarnessControl(now, { force: true }), ["findings", "opened", "resolved", "failed"]) };
     case "auto-decisions": return { ok: true, message: count(await runAutoDecisions(now), ["approved", "archived", "failed"]) };
-    case "publication-photo": return { ok: true, message: count(await runPhotoAgentTick(now), ["candidates", "generated", "budget", "failed"]), href: "/publications/images" };
+    case "publication-photo": return { ok: true, message: count(await runPhotoAgentTick(now, undefined, { manual: true }), ["candidates", "generated", "budget", "failed"]), href: "/publications/images" };
     case "publication-stats": return { ok: true, message: count(await collectPublicationStats(), ["due", "ok", "failed"]) };
     case "blog": { const r = await generateBlogArticle(need(), { trigger: "manual", actorId: actor.userId, now }); return r.ok ? { ok: true, message: `Article rédigé : « ${r.title} ».`, href: `/blog/${r.id}` } : { ok: false, message: r.message }; }
     case "visual": { const r = await generateVisual(need(), { trigger: "manual", actorId: actor.userId }); return r.ok ? { ok: true, message: `Visuel créé : « ${r.headline} ».`, href: `/clients/${clientId}?tab=media` } : { ok: false, message: r.message }; }
@@ -108,8 +114,10 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "local-seo": return { ok: true, message: count(await runLocalSeoTick(now, productionLocalSeoDeps(), { clientId: need() }), ["collected", "failed", "alerts"]) };
     case "local-competition": return { ok: true, message: count(await runLocalCompetitionTick(now, productionLocalCompetitionDeps(), { clientId: need() }), ["collected", "failed", "alerts"]) };
     case "local-geogrid": return { ok: true, message: count(await runLocalGeogridTick(now, productionLocalGeogridDeps(), { clientId: need() }), ["collected", "points", "failed"]) };
+    case "ai-mode": return { ok: true, message: count(await runAiModeTick(now, productionAiModeDeps(), { clientId: need() }).then((r) => ({ ...r, aiMode: r.checked })), ["aiMode", "cited", "failed"]) };
     case "google-reviews": return { ok: true, message: count(await runGoogleReviewsTick(now, productionReviewsDeps(), { clientId: need(), deadline: Date.now() + 100_000 }), ["newReviews", "negatives", "drafted", "published", "requestsSent", "failed"]), href: `/avis?client=${clientId}` };
     case "competitor-watch": { const r = await runCompetitorWatchTick(now, productionCompetitorWatchDeps(), { clientId: need() }); return { ok: true, message: count(r, ["reports", "recommendations", "failed"]) + rankLaunchNote(r.ranks) }; }
+    case "ai-architect": { const r = await runArchitectTick(now, productionArchitectDeps(), { clientId: need() }); return { ok: r.failed === 0 && !r.disabled, message: r.disabled ? "Architecte IA en pause avec l’Agent Rapport." : r.reports ? count(r, ["findings", "recommendations"]) : r.failed ? "Revue impossible pour ce client (lecture en échec)." : "IA coupée pour ce client (plafond 0 €) : aucune revue.", href: "/validation" }; }
     case "lighthouse": return { ok: true, message: count(await runLighthouseTick(now, { clientId: need() }), ["audited", "failed", "alerts"]), href: "/performance" };
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };
     case "prospection-writer": return { ok: true, message: count(await runProspectingWriterTick({ deadline: Date.now() + 55_000 }), ["written", "template"]), href: "/acquisition" };

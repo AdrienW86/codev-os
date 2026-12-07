@@ -8,6 +8,7 @@ import { loadTs } from "./helpers/load-ts.mjs";
 const m = loadTs("lib/publications/photo-agent/model.ts");
 const b = loadTs("lib/harness/briefing.ts");
 const charter = loadTs("lib/harness/charter.ts");
+const aiBudget = loadTs("lib/ai/budget.ts", { "@/lib/scheduler/recurrence": loadTs("lib/scheduler/recurrence.ts") });
 const now = new Date("2026-11-18T10:00:00.000Z");
 const today = "2026-11-18";
 const ago = (minutes) => new Date(now.getTime() - minutes * 60_000).toISOString();
@@ -92,7 +93,7 @@ test("briefing: photo and check agents report pending images, decisions and inco
   assert.match(b.coherenceSignals([], now).gaps[0], /Aucun contrôle/);
 });
 
-function coherenceWith({ cached = null, cacheError = null, links = [{ asset_id: "e1" }], mime = "image/jpeg", provenance = null, value = { coherent: false, issues: ["Autre prestation."] }, aiThrows = false } = {}) {
+function coherenceWith({ budget = null, cached = null, cacheError = null, links = [{ asset_id: "e1" }], mime = "image/jpeg", provenance = null, value = { coherent: false, issues: ["Autre prestation."] }, aiThrows = false } = {}) {
   const calls = [];
   const chain = (table) => {
     const q = {
@@ -108,7 +109,8 @@ function coherenceWith({ cached = null, cacheError = null, links = [{ asset_id: 
   const mod = loadTs("lib/publications/photo-agent/coherence.ts", {
     "server-only": {},
     "@/lib/supabase/server": { getSupabaseServerClient: () => db },
-    "@/lib/ai/metered": { withAiScope: async (scope, fn) => { calls.push(["scope", scope]); return fn(); }, structuredResponse: async (_i, input) => { calls.push(["ai", input]); if (aiThrows) throw Error("timeout"); return { value, usage: { model: "m" } }; } },
+    "@/lib/ai/budget": aiBudget,
+    "@/lib/ai/metered": { clientAiBudget: async () => budget, withAiScope: async (scope, fn) => { calls.push(["scope", scope]); return fn(); }, structuredResponse: async (_i, input) => { calls.push(["ai", input]); if (aiThrows) throw Error("timeout"); return { value, usage: { model: "m" } }; } },
     "@/lib/harness/charter": { withCharter: (_id, text) => text },
     "../editor": { mediaBucket: () => "publication-media" },
     "../media/transform": { visionPreview: async () => new Uint8Array([1, 2]) },
@@ -131,6 +133,10 @@ test("coherence check: cached verdict reused, AI failure blocks (error), video a
   assert.deepEqual(plain(await coherenceWith({ mime: "video/mp4" }).check()), { state: "coherent" });
   assert.deepEqual(plain(await coherenceWith({ links: [] }).check()), { state: "no_image" });
   assert.deepEqual(plain(await coherenceWith({ cacheError: { code: "42P01" } }).check()), { state: "not_installed" });
+  const off = coherenceWith({ budget: { cap: 0, capIsDefault: false, allowed: false } });
+  assert.deepEqual(plain(await off.check()), { state: "not_installed" }, "AI off for the client: no check, auto-approval continues");
+  assert.equal(off.calls.filter(([k]) => k === "ai").length, 0);
+  assert.deepEqual(plain(await coherenceWith({ budget: { cap: 15, capIsDefault: false, allowed: false } }).check()).state, "incoherent", "reached cap > 0: not bypassed (AI mocked)");
 });
 
 test("photo agent service: never attaches without an administrator, generated bucket private, provenance says AI", () => {
@@ -171,4 +177,37 @@ test("photo agent: brief-guided prompt, portrait high quality, self-check before
   const transport = readFileSync("lib/integrations/publications-openai-images.ts", "utf8");
   assert.match(transport, /size:'1024x1536'/);
   assert.match(transport, /AI_IMAGE_QUALITY/);
+});
+
+test("photo backoff: a failed preparation waits 24 h, a failed image generation pauses the agent 6 h", () => {
+  const OTHER = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const fail = (minutes, stage = "other", id = RUN) => ({ resource_id: id, created_at: ago(minutes), metadata: { client_id: CLIENT, stage } });
+  let r = m.photoBackoff([fail(60)], now);
+  assert.ok(r.blockedRuns.has(RUN));
+  assert.equal(r.paused, false, "an AI or record failure only holds back its own preparation");
+  assert.equal(m.photoBackoff([fail(25 * 60)], now).blockedRuns.size, 0, "retried after 24 h");
+  r = m.photoBackoff([fail(30, "generation", OTHER)], now);
+  assert.equal(r.paused, true, "image service down: no AI spent on the next preparations");
+  assert.equal(m.photoBackoff([fail(7 * 60, "generation")], now).paused, false, "pause lifted after 6 h");
+  assert.equal(m.photoBackoff([{ resource_id: "x", created_at: "bad", metadata: null }], now).blockedRuns.size, 0);
+  assert.equal(m.photoBackoff([], now).paused, false);
+});
+
+test("photo agent service: failures are journaled and the scheduled tick honours the backoff; manual launch bypasses it", () => {
+  const src = readFileSync("lib/publications/photo-agent/service.ts", "utf8");
+  assert.match(src, /action:'publication_image\.failed'/);
+  assert.match(src, /if\(!options\.manual\)/);
+  assert.match(src, /class ImageGenerationError/);
+  assert.match(readFileSync("lib/launch/service.ts", "utf8"), /runPhotoAgentTick\(now, undefined, \{ manual: true \}\)/);
+});
+
+test("AI image generation is off unless AI_IMAGE_GENERATION=on; coherence check skipped for a client whose AI cap is 0 €", () => {
+  assert.match(readFileSync("lib/integrations/publications-openai-images.ts", "utf8"), /AI_IMAGE_GENERATION\?\?''\)\.trim\(\)\.toLowerCase\(\)==='on'/);
+  const coherence = readFileSync("lib/publications/photo-agent/coherence.ts", "utf8");
+  assert.match(coherence, /if\(aiDisabledForClient\(budget\)\)return \{state:'not_installed'\}/);
+  const budget = aiBudget;
+  assert.equal(budget.aiDisabledForClient({ cap: 0, capIsDefault: false }), true, "cap explicitly 0 = AI off");
+  assert.equal(budget.aiDisabledForClient({ cap: 15, capIsDefault: true }), false);
+  assert.equal(budget.aiDisabledForClient({ cap: 2, capIsDefault: false }), false, "a reached cap stays fail-closed");
+  assert.equal(budget.aiDisabledForClient(null), false);
 });

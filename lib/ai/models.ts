@@ -16,17 +16,26 @@ export const OPENAI_AGENT_MODEL = "gpt-4.1-mini-2025-04-14";
 /** Modèle Claude recommandé pour toutes les familles (rédaction, vision, contrôle, stratégie). */
 export const ANTHROPIC_AGENT_MODEL = "claude-opus-5-5";
 
-/** Famille de chaque agent. Un agent absent de la liste (ancien parcours, appel non rattaché) reste sur OpenAI. */
+/** Famille de chaque agent. Un agent absent de la liste prend les réglages de la famille « writing ». */
 export const agentFamilies: Readonly<Record<string, AiFamily>> = {
   publications: "writing", "publication-photo": "writing", blog: "writing", visual: "writing", video: "writing", newsletter: "writing", copywriter: "writing",
   "media-library": "vision", "photo-observation": "vision",
   "fact-check": "review", "editorial-review": "review", "publication-check": "review",
-  director: "strategy", report: "strategy", seo: "strategy", "google-ads": "strategy", monitoring: "strategy",
+  director: "strategy", architect: "strategy", report: "strategy", seo: "strategy", "google-ads": "strategy", monitoring: "strategy",
   leads: "writing", prospection: "strategy", "prospection-email": "review", "prospection-writer": "writing", reviews: "writing", veille: "strategy", "competitor-watch": "strategy", "editorial-planning": "strategy",
 };
 
-/** Niveau de réflexion par famille : élevé pour écrire et observer, maximal pour contrôler (le contrôle doit être plus exigeant que la rédaction). */
-export const familyEffort: Readonly<Record<AiFamily, AiEffort>> = { writing: "high", vision: "high", review: "max", strategy: "high" };
+/**
+ * Niveau de réflexion par famille. Le contrôle reste à « high » (même exigence que la rédaction, consignes plus strictes) :
+ * à « max », un contrôle consommait 5 000 à 12 000 jetons de réflexion et atteignait souvent le plafond de sortie
+ * (verdict tronqué = contrôle en échec, relancé au passage suivant). Mesuré en production le 3 décembre 2026.
+ */
+export const familyEffort: Readonly<Record<AiFamily, AiEffort>> = { writing: "high", vision: "high", review: "high", strategy: "high" };
+/**
+ * Exceptions par agent pour les tâches courtes et répétées (verdict oui/non, description d'image) : « medium » suffit et
+ * divise la réflexion. Une variable AI_EFFORT_<FAMILLE> reste prioritaire.
+ */
+export const agentEffort: Readonly<Record<string, AiEffort>> = { "publication-check": "medium", "publication-photo": "medium", architect: "low" };
 
 const EFFORTS: readonly AiEffort[] = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_MODEL = /^claude-[a-z0-9.-]{1,60}$/;
@@ -37,7 +46,7 @@ const clean = (value: string | undefined) => value?.trim() || undefined;
 /**
  * Modèle d'un agent. Réglages facultatifs (Vercel → Environment Variables) :
  * - AGENTS_AI_PROVIDER=openai|anthropic : force un fournisseur pour tous les agents et tous les clients (par défaut : Claude
- *   pour les seuls clients activés, claudeAllowed) ;
+ *   pour tous, sauf un client remis sur OpenAI, claudeAllowed false) ;
  * - AI_MODEL_WRITING / AI_MODEL_VISION / AI_MODEL_REVIEW / AI_MODEL_STRATEGY : autre modèle Claude pour une famille ;
  * - AI_EFFORT_<FAMILLE> : low | medium | high | xhigh | max.
  * Une valeur invalide est ignorée (jamais transmise au fournisseur).
@@ -57,15 +66,13 @@ export function modelForAgent(agent: string | undefined, env: Env = process.env,
     return {
       provider: "anthropic",
       model: custom && CLAUDE_MODEL.test(custom) ? custom : ANTHROPIC_AGENT_MODEL,
-      effort: effort && EFFORTS.includes(effort) ? effort : familyEffort[f],
+      effort: effort && EFFORTS.includes(effort) ? effort : (agent && agentEffort[agent]) || familyEffort[f],
     };
   };
   if (forced === "openai" && hasOpenAI) return openai();
   if (forced === "anthropic" && hasAnthropic) return anthropic();
-  // Agent non rattaché à une famille : parcours historique inchangé tant qu'OpenAI est disponible.
-  if (!family) return hasOpenAI || !hasAnthropic ? openai() : anthropic();
-  // Client non activé : OpenAI comme avant ; sans clé OpenAI, Claude plutôt qu'une panne.
-  return hasAnthropic && (options.claudeAllowed || !hasOpenAI) ? anthropic() : openai();
+  // Claude par défaut pour tous les agents ; OpenAI seulement pour un client remis sur OpenAI (claudeAllowed false) ou sans clé Anthropic.
+  return hasAnthropic && (options.claudeAllowed !== false || !hasOpenAI) ? anthropic() : openai();
 }
 
 /** Au moins un fournisseur IA configuré pour les agents (OpenAI ou Anthropic). */

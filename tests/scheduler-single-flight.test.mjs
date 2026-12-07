@@ -7,7 +7,7 @@ import { load, src, json } from "./helpers/ts-load.mjs";
 import { createFakeSupabase } from "./helpers/fake-supabase.mjs";
 
 const SECRET = "cron-secret-0123456789abcdef-XYZ";
-const STEPS = ["whatsapp_exports", "automations", "publication_auto_approval", "publication_delivery_prepare", "publication_delivery_send", "push", "harness_control", "auto_decisions", "leads", "acquisition_send", "acquisition_writer", "search_console", "google_analytics", "local_seo", "local_competition", "local_geogrid", "google_reviews", "competitor_watch", "lighthouse", "whatsapp", "visual_agent", "media_intelligence", "publication_preparation", "publication_photo", "publication_stats", "blog_agent", "acquisition_discovery", "video_agent", "site_health"];
+const STEPS = ["whatsapp_exports", "automations", "publication_auto_approval", "publication_delivery_prepare", "publication_delivery_send", "qonto_payments", "daily_audit", "push", "harness_control", "auto_decisions", "monthly_client_reports", "leads", "acquisition_send", "acquisition_writer", "search_console", "google_analytics", "local_seo", "local_competition", "local_geogrid", "ai_mode", "google_reviews", "competitor_watch", "ai_architect", "lighthouse", "whatsapp", "visual_agent", "media_intelligence", "publication_preparation", "publication_photo", "publication_stats", "blog_agent", "acquisition_discovery", "video_agent", "site_health"];
 const minutesAgo = m => new Date(Date.now() - m * 60_000).toISOString();
 
 function routeWith(fake, { env = { CRON_SECRET: SECRET }, slow } = {}) {
@@ -20,6 +20,9 @@ function routeWith(fake, { env = { CRON_SECRET: SECRET }, slow } = {}) {
     "@/lib/scheduler/engine": { runTick: mark("automations", { enqueued: 0, processed: 0 }) },
     "@/lib/services/domain": { ensureGlobalAgents: async () => {} },
     "@/lib/notifications/push": { flushPushNotifications: mark("push", { accepted: 0, failed: 0, disabled: true }) },
+    "@/lib/agency/daily-audit-service": { runDailyAuditNotice: mark("daily_audit", "not_due") },
+    "@/lib/finance/qonto": { syncQontoInvoices: mark("qonto_payments", { disabled: true }) },
+    "@/lib/reports/monthly-send": { runMonthlyClientReports: mark("monthly_client_reports", { due: false, sent: 0, failed: 0, noEmail: 0 }) },
     "@/lib/integrations/search-console/sync": { syncDueSearchConsole: mark("search_console", { synced: 0, failed: 0, pending: 0, disabled: true }) },
     "@/lib/integrations/google-analytics/sync": { syncDueGoogleAnalytics: mark("google_analytics", { synced: 0, failed: 0, pending: 0, disabled: true }) },
     "@/lib/performance/weekly": { runLighthouseTick: mark("lighthouse", { audited: 0, failed: 0, pending: 0, alerts: 0, resolved: 0, disabled: true }) },
@@ -30,6 +33,7 @@ function routeWith(fake, { env = { CRON_SECRET: SECRET }, slow } = {}) {
     "@/lib/acquisition/background": { runAcquisitionDiscoveryTick: mark("acquisition_discovery", { runs: 0 }) },
     "@/lib/acquisition/writer-service": { runProspectingWriterTick: mark("acquisition_writer", { written: 0, template: 0 }) },
     "@/lib/leads/service": { runLeadsTick: mark("leads", { disabled: "migration", processed: 0, failed: 0, followups: 0, auto_sent: 0, closed: 0, purged: 0 }) },
+    "@/lib/ads/offline-conversions-service": { runOfflineConversionsTick: async () => ({ disabled: "server", queued: 0, uploaded: 0, skipped: 0, failed: 0, waiting: 0 }) },
     "@/lib/acquisition/send-service": { runProspectingSendTick: mark("acquisition_send", { workspaces: 0, sent: 0, failed: 0, skipped: 0, stopped: 0 }) },
     "@/lib/harness/control-service": { runHarnessControl: mark("harness_control", { due: 0 }) },
     "@/lib/review/auto-decisions": { runAutoDecisions: mark("auto_decisions", { approved: 0, archived: 0, failed: 0 }) },
@@ -45,8 +49,10 @@ function routeWith(fake, { env = { CRON_SECRET: SECRET }, slow } = {}) {
     "@/lib/local-seo/service": { runLocalSeoTick: mark("local_seo", { disabled: "migration", collected: 0, failed: 0, pending: 0, alerts: 0, resolved: 0 }) },
     "@/lib/local-competition/service": { runLocalCompetitionTick: mark("local_competition", { disabled: "provider", sources: 0, collected: 0, failed: 0, pending: 0, alerts: 0, resolved: 0, purged: 0 }) },
     "@/lib/local-geogrid/service": { runLocalGeogridTick: mark("local_geogrid", { disabled: "provider", collected: 0, failed: 0, pending: 0, points: 0 }) },
+    "@/lib/ai-mode/service": { runAiModeTick: mark("ai_mode", { disabled: "provider", checked: 0 }) },
     "@/lib/reviews/service": { runGoogleReviewsTick: mark("google_reviews", { disabled: "migration", synced: 0 }) },
     "@/lib/competitor-watch/service": { runCompetitorWatchTick: mark("competitor_watch", { disabled: "agent", reports: 0, failed: 0, pending: 0, recommendations: 0, anonymized: 0, ai: 0 }) },
+    "@/lib/architect/service": { runArchitectTick: mark("ai_architect", { disabled: "agent", reports: 0, findings: 0, recommendations: 0, ai: 0, failed: 0, pending: 0 }) },
     "@/lib/site-health/service": { runSiteHealthTick: mark("site_health", { disabled: "migration", checked: 0, failed: 0, pending: 0, alerts: 0, resolved: 0 }) },
     "@/lib/publications/stats/service": { collectPublicationStats: mark("publication_stats", { disabled: "migration", due: 0, ok: 0, unsupported: 0, failed: 0 }) },
     "@/lib/publications/photo-agent/service": { runPhotoAgentTick: mark("publication_photo", { disabled: "migration", candidates: 0, generated: 0, skipped: 0, failed: 0, budget: 0 }) },
@@ -76,8 +82,8 @@ test("tick: valid trigger runs every step once and writes a finished heartbeat; 
   const row = heartbeat(fake);
   assert.ok(row.finished_at); assert.equal(row.ok, true); assert.equal(row.last_success_at, row.finished_at);
   assert.deepEqual(json(Object.fromEntries(Object.entries(row.steps).map(([k, v]) => [k, v.status]))), {
-    whatsapp_exports: "ok", automations: "ok", publication_auto_approval: "disabled", publication_delivery_prepare: "disabled", publication_delivery_send: "disabled", push: "disabled",
-    harness_control: "ok", auto_decisions: "ok", leads: "disabled", acquisition_send: "ok", acquisition_writer: "ok", search_console: "disabled", google_analytics: "disabled", local_seo: "disabled", local_competition: "disabled", local_geogrid: "disabled", google_reviews: "disabled", competitor_watch: "disabled", lighthouse: "disabled", whatsapp: "disabled", visual_agent: "ok", media_intelligence: "ok", publication_preparation: "disabled", publication_photo: "disabled", publication_stats: "disabled", blog_agent: "ok", acquisition_discovery: "ok", video_agent: "ok", site_health: "disabled" });
+    whatsapp_exports: "ok", automations: "ok", publication_auto_approval: "disabled", publication_delivery_prepare: "disabled", publication_delivery_send: "disabled", qonto_payments: "disabled", daily_audit: "ok", push: "disabled",
+    harness_control: "ok", auto_decisions: "ok", monthly_client_reports: "ok", leads: "disabled", acquisition_send: "ok", acquisition_writer: "ok", search_console: "disabled", google_analytics: "disabled", local_seo: "disabled", local_competition: "disabled", local_geogrid: "disabled", ai_mode: "disabled", google_reviews: "disabled", competitor_watch: "disabled", ai_architect: "disabled", lighthouse: "disabled", whatsapp: "disabled", visual_agent: "ok", media_intelligence: "ok", publication_preparation: "disabled", publication_photo: "disabled", publication_stats: "disabled", blog_agent: "ok", acquisition_discovery: "ok", video_agent: "ok", site_health: "disabled" });
   assert.doesNotMatch(JSON.stringify([res, fake.tables, logs]), new RegExp(SECRET), "the secret never appears in the response, the heartbeat or the logs");
   // Le passage suivant (une minute plus tard) reprend la ligne terminée.
   const again = await route.GET(request(`Bearer ${SECRET}`));

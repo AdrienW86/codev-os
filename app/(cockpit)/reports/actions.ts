@@ -4,6 +4,7 @@ import { adminMutation, formText, type MutationState } from "@/lib/core/mutation
 import { todayInParis } from "@/lib/dashboard/home";
 import { approveReport, archiveReport, editReportSummary, generateReport, sendReport } from "@/lib/reports/service";
 import { isRecurringReportKind } from "@/lib/reports/labels";
+import { reportChoice } from "@/lib/reports/choice";
 import { regenerateGoogleAdsReport } from "@/lib/reports/google-ads-service";
 
 const paths = (id?: string) => ["/reports", ...(id ? [`/reports/${id}`] : []), "/dashboard"];
@@ -12,8 +13,13 @@ export async function generateReportAction(_: MutationState, form: FormData): Pr
   const clientId = formText(form, "client_id", 40);
   const kind = formText(form, "kind", 10);
   if (!clientId || !isRecurringReportKind(kind)) return { ok: false, message: "Choisissez un client et un type de rapport." };
+  // Période choisie (facultative) et service choisi (facultatif) : sinon la période close précédente, tous services.
+  const choice = reportChoice(formText(form, "from", 10), formText(form, "to", 10), formText(form, "service", 20), todayInParis());
+  if (!choice.ok) return { ok: false, message: choice.message };
   return adminMutation("reports", async (actor) => {
-    const result = await generateReport(actor, { clientId, kind, today: todayInParis() });
+    const custom = Boolean(choice.period || choice.service);
+    const days = choice.period ? (Date.parse(choice.period.end) - Date.parse(choice.period.start)) / 86_400_000 + 1 : 0;
+    const result = await generateReport(actor, { clientId, kind: custom && choice.period ? (days > 10 ? "monthly" : "weekly") : kind, today: todayInParis(), period: choice.period, service: choice.service, custom });
     if (result.status === "frozen") return { ok: false, message: "Ce rapport a déjà été envoyé ou archivé : il n’est plus régénéré." };
     return { ok: true, message: result.status === "created" ? "Rapport généré : il est prêt à relire." : `Nouvelle version (v${result.version}) générée ; l’approbation précédente est invalidée.` };
   }, paths());

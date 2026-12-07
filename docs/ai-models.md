@@ -11,7 +11,7 @@ restent sur OpenAI. `AGENTS_AI_PROVIDER=anthropic` force Claude pour tous les cl
 |---|---|---|---|
 | Rédaction | Publications, Blog, Visuels, Vidéo, Newsletter, Copywriter | Claude Opus 5.5 | high |
 | Vision | Photothèque (observation des photos) | Claude Opus 5.5, image 1280 px | high |
-| Contrôle | Vérification des faits, relecture éditoriale (lot 4) | Claude Opus 5.5 | max |
+| Contrôle | Vérification des faits, relecture éditoriale, cohérence texte/image | Claude Opus 5.5 | high (cohérence texte/image et description d'image de l'Agent Photo : medium) |
 | Stratégie | Chef de projet, Rapport, SEO, Google Ads, Monitoring, Prospection, Veille, planification | Claude Opus 5.5 | high |
 
 Sans `ANTHROPIC_API_KEY`, tout reste sur OpenAI (`gpt-4.1-mini-2025-04-14`), comme avant. Un appel non rattaché à
@@ -49,6 +49,10 @@ Une valeur invalide est ignorée.
 - Assistant serveur mesuré (Google Ads, SEO, WhatsApp) : même niveau de réflexion que la famille de l'agent, même repli
   serveur sur refus ; un refus final ou une sortie tronquée est une erreur (repli déterministe explicite), jamais une
   analyse vide.
+- Plafond réglé à 0 € dans la fiche client : IA coupée pour ce client (agents IA refusés avant l'appel, contrôle de
+  cohérence texte/image sauté pour que les publications continuent ; Rédacteur Publications et Photothèque gardent leur
+  propre budget).
+- Génération d'images IA (Agent Photo) : désactivée par défaut, réactivable avec `AI_IMAGE_GENERATION=on`.
 - Plafond mensuel IA par défaut d'un client : 15 € (5 € avant Claude), toutes sources comprises (Publications et
   Photothèque incluses). Un plafond réglé dans la fiche client reste prioritaire.
 

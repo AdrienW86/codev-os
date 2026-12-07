@@ -21,7 +21,7 @@ import {clientVisualBrief} from '@/lib/visual-agent/service';
 import {briefForPrompt,imageStyleSuffix,type VisualBrief} from '@/lib/visual-brief/model';
 import {visionPreview} from '../media/transform';
 import {
- IMAGE_ATTEMPTS,IMAGE_COST_EUR,IMAGE_QA_INSTRUCTIONS,IMAGE_QA_SCHEMA,MAX_IMAGES_PER_TICK,PHOTO_PROMPT_INSTRUCTIONS,PHOTO_PROMPT_SCHEMA,isUuid,photoCandidates,readImageQa,readPhotoPrompt,type ImageQa,
+ IMAGE_ATTEMPTS,IMAGE_COST_EUR,PHOTO_FAILURE_RETRY_MS,photoBackoff,type PhotoFailure,IMAGE_QA_INSTRUCTIONS,IMAGE_QA_SCHEMA,MAX_IMAGES_PER_TICK,PHOTO_PROMPT_INSTRUCTIONS,PHOTO_PROMPT_SCHEMA,isUuid,photoCandidates,readImageQa,readPhotoPrompt,type ImageQa,
  type PhotoCandidatePublication,type PhotoCandidateRun,type ProposalRow,
 } from './model';
 
@@ -32,7 +32,9 @@ const log=(step:string,code?:string)=>console.error('[photo-agent]',{step,...(co
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 const isPlatform=(value:unknown):value is PublicationPlatform=>(publicationPlatforms as readonly unknown[]).includes(value);
 
-export type PhotoAgentSummary={disabled?:'credential'|'migration';candidates:number;generated:number;skipped:number;failed:number;budget:number};
+export type PhotoAgentSummary={disabled?:'credential'|'migration';candidates:number;generated:number;skipped:number;failed:number;budget:number;deferred:number};
+/** Échec de la génération d'image elle-même (service d'images), distinct d'un échec de l'IA ou de l'enregistrement. */
+class ImageGenerationError extends Error{}
 
 type PubRow={id:string;client_id:string;project_id:string|null;status:string;archived_at:string|null;target_date:string|null;editorial_week:string|null;slot:number|null;current_revision_id:string|null;subject:string|null};
 type VariantRow={revision_id:string;platform:string;text_content:string;metadata:unknown};
@@ -47,8 +49,8 @@ async function publicationsWithTexts(ids:readonly string[]){
 }
 
 /** Passage du planificateur : au plus MAX_IMAGES_PER_TICK images proposées, jamais attachées. */
-export async function runPhotoAgentTick(now=new Date(),generate:ImageGenerator=openaiImageGenerator):Promise<PhotoAgentSummary>{
- const summary:PhotoAgentSummary={candidates:0,generated:0,skipped:0,failed:0,budget:0};
+export async function runPhotoAgentTick(now=new Date(),generate:ImageGenerator=openaiImageGenerator,options:{manual?:boolean}={}):Promise<PhotoAgentSummary>{
+ const summary:PhotoAgentSummary={candidates:0,generated:0,skipped:0,failed:0,budget:0,deferred:0};
  if(generate===openaiImageGenerator&&!imageGenerationConfigured())return {...summary,disabled:'credential'};
  const since=new Date(now.getTime()-45*86400000).toISOString();
  const runs=await db().from('publication_agent_v2_runs').select('id,client_id,status,media_status,media_attempts,created_at,publication_ids')
@@ -61,11 +63,24 @@ export async function runPhotoAgentTick(now=new Date(),generate:ImageGenerator=o
  const pubIds=[...new Set(runRows.flatMap(run=>Array.isArray(run.publication_ids)?run.publication_ids.filter(isUuid):[]))];
  const pubs=pubIds.length?await db().from('publications').select('id,status,archived_at,target_date').in('id',pubIds):{data:[],error:null};
  if(pubs.error)throw Error('publications read');
- const candidates=photoCandidates(runRows,(pubs.data??[]) as PhotoCandidatePublication[],(proposals.data??[]) as ProposalRow[],now,parisToday(now));
- summary.candidates=candidates.length;
+ const all=photoCandidates(runRows,(pubs.data??[]) as PhotoCandidatePublication[],(proposals.data??[]) as ProposalRow[],now,parisToday(now));
+ summary.candidates=all.length;
+ // Retenue après échec (passage planifié seulement) : journal illisible = prudence, aucun appel IA ce passage.
+ let candidates=all;
+ if(!options.manual){
+  const failures=await db().from('audit_logs').select('resource_id,created_at,metadata').eq('action','publication_image.failed').gte('created_at',new Date(now.getTime()-PHOTO_FAILURE_RETRY_MS).toISOString()).limit(500);
+  if(failures.error){summary.deferred=all.length;return summary;}
+  const backoff=photoBackoff((failures.data??[]) as PhotoFailure[],now);
+  candidates=backoff.paused?[]:all.filter(c=>!backoff.blockedRuns.has(c.runId));
+  summary.deferred=all.length-candidates.length;
+ }
  for(const candidate of candidates.slice(0,MAX_IMAGES_PER_TICK)){
-  const outcome=await proposeImage(candidate,generate).catch(()=>'failed' as const);
+  let stage='other';
+  const outcome=await proposeImage(candidate,generate).catch((error:unknown)=>{if(error instanceof ImageGenerationError)stage='generation';return 'failed' as const;});
   summary[outcome]++;
+  if(outcome==='failed')await writeAudit({kind:'system',worker:'photo-agent'},{action:'publication_image.failed',resource_type:'publication_agent_v2_run',resource_id:candidate.runId,metadata:{client_id:candidate.clientId,stage}}).catch(()=>log('failure','not_recorded'));
+  // Service d'images en panne : inutile de dépenser l'IA sur la préparation suivante.
+  if(stage==='generation')break;
  }
  return summary;
 }
@@ -94,7 +109,7 @@ async function proposeImage(candidate:{runId:string;clientId:string;publicationI
    JSON.stringify({activity_untrusted:activity,subject_untrusted:rows[0]?.subject??null,texts_untrusted:texts,...(brief?{brief_untrusted:briefForPrompt(brief)}:{}),...(refused?{previous_image_refused:refused}:{})}),PHOTO_PROMPT_SCHEMA,{maxOutputTokens:900,timeoutMs:60000}));
   const read=readPhotoPrompt(response.value);
   if(!read.ok){if(image)break;return skip(read.reason);}
-  const generated=await generate(`${read.prompt}${brief?imageStyleSuffix(brief):''}`);
+  const generated=await generate(`${read.prompt}${brief?imageStyleSuffix(brief):''}`).catch(()=>{throw new ImageGenerationError('image generation failed');});
   spent+=IMAGE_COST_EUR;await recordImageCost(candidate.clientId,generated.model);
   image=generated;prompt=read;
   qa=await withAiScope({agent:'publication-photo',clientId:candidate.clientId},()=>reviewImage(generated.bytes,brief,texts));

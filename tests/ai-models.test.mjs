@@ -11,13 +11,16 @@ test("modèle par agent : Claude Opus 5.5 dès que la clé Anthropic existe, Ope
   const on = { claudeAllowed: true };
   assert.deepEqual(plain(models.modelForAgent("publications", both, on)), { provider: "anthropic", model: "claude-opus-5-5", effort: "high" });
   assert.deepEqual(plain(models.modelForAgent("media-library", both, on)), { provider: "anthropic", model: "claude-opus-5-5", effort: "high" });
-  assert.equal(models.modelForAgent("fact-check", both, on).effort, "max", "contrôle plus exigeant que la rédaction");
-  assert.equal(models.modelForAgent("publications", both).provider, "openai", "client non activé : OpenAI comme avant");
-  assert.equal(models.modelForAgent("publications", both, { claudeAllowed: false }).provider, "openai");
+  assert.equal(models.modelForAgent("fact-check", both, on).effort, "high", "contrôle : high (max tronquait les verdicts)");
+  assert.equal(models.modelForAgent("publication-check", both, on).effort, "medium", "verdict oui/non : medium");
+  assert.equal(models.modelForAgent("publication-photo", both, on).effort, "medium");
+  assert.equal(models.modelForAgent("publication-check", { ...both, AI_EFFORT_REVIEW: "max" }, on).effort, "max", "variable de famille prioritaire");
+  assert.equal(models.modelForAgent("publications", both).provider, "anthropic", "Claude par défaut pour tous les clients");
+  assert.equal(models.modelForAgent("publications", both, { claudeAllowed: false }).provider, "openai", "client remis sur OpenAI");
   assert.equal(models.modelForAgent("publications", { ANTHROPIC_API_KEY: "a" }).provider, "anthropic", "sans clé OpenAI : Claude plutôt qu'une panne");
   assert.equal(models.modelForAgent("publications", { ...both, AGENTS_AI_PROVIDER: "anthropic" }).provider, "anthropic", "forcé : tous les clients");
   assert.deepEqual(plain(models.modelForAgent("publications", { OPENAI_API_KEY: "o" })), { provider: "openai", model: "gpt-4.1-mini-2025-04-14" });
-  assert.equal(models.modelForAgent(undefined, both).provider, "openai", "appel non rattaché : parcours historique");
+  assert.equal(models.modelForAgent(undefined, both).provider, "anthropic", "appel non rattaché : Claude aussi");
   assert.equal(models.modelForAgent(undefined, { ANTHROPIC_API_KEY: "a" }).provider, "anthropic", "sans clé OpenAI : Claude plutôt qu'une panne");
   assert.equal(models.modelForAgent("blog", { ...both, AGENTS_AI_PROVIDER: "openai" }).provider, "openai");
   assert.equal(models.modelForAgent("blog", { OPENAI_API_KEY: "o", AGENTS_AI_PROVIDER: "anthropic" }).provider, "openai", "fournisseur forcé sans clé : ignoré");
@@ -55,9 +58,9 @@ test("entrée Anthropic : texte, messages input_text / input_image convertis ; i
   assert.throws(() => models.anthropicMessages([{ role: "user", content: [{ type: "input_image", image_url: "https://exemple.fr/a.jpg" }] }]));
 });
 
-test("activation par client : la passerelle et l'assistant mesuré ne passent sur Claude que pour un client coché", () => {
+test("Claude par défaut : la passerelle et l'assistant mesuré passent sur Claude sauf client remis sur OpenAI", () => {
   const gateway = readFileSync("lib/integrations/publications-openai.ts", "utf8");
-  assert.match(gateway, /claudeAllowed:options\.agent\?await claudeEnabledFor\(options\.clientId\):false/);
+  assert.match(gateway, /claudeAllowed:await claudeEnabledFor\(options\.clientId\)/);
   const metered = readFileSync("lib/ai/metered.ts", "utf8");
   assert.match(metered, /claudeEnabledFor\(scope\.clientId\)/);
   assert.match(metered, /clientId: options\.clientId \?\? scope\.clientId/);

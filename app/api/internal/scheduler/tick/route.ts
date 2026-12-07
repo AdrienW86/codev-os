@@ -5,6 +5,9 @@ import { runTick } from "@/lib/scheduler/engine";
 import { claimSchedulerRun, finishSchedulerRun, stepCounts, type SchedulerStep, type SchedulerStepName } from "@/lib/scheduler/heartbeat";
 import { ensureGlobalAgents } from "@/lib/services/domain";
 import { flushPushNotifications } from "@/lib/notifications/push";
+import { runDailyAuditNotice } from "@/lib/agency/daily-audit-service";
+import { syncQontoInvoices } from "@/lib/finance/qonto";
+import { runMonthlyClientReports } from "@/lib/reports/monthly-send";
 import { syncDueSearchConsole } from "@/lib/integrations/search-console/sync";
 import { syncDueGoogleAnalytics } from "@/lib/integrations/google-analytics/sync";
 import { ingestionEnabled, processMediaBatch, purgeExpiredPersonalData } from "@/lib/whatsapp/service";
@@ -29,9 +32,12 @@ import { runSiteHealthTick } from "@/lib/site-health/service";
 import { runLocalSeoTick } from "@/lib/local-seo/service";
 import { runLocalCompetitionTick } from "@/lib/local-competition/service";
 import { runLocalGeogridTick } from "@/lib/local-geogrid/service";
+import { runAiModeTick } from "@/lib/ai-mode/service";
 import { runCompetitorWatchTick } from "@/lib/competitor-watch/service";
+import { runArchitectTick } from "@/lib/architect/service";
 import { runGoogleReviewsTick } from "@/lib/reviews/service";
 import { runLeadsTick } from "@/lib/leads/service";
+import { runOfflineConversionsTick } from "@/lib/ads/offline-conversions-service";
 
 // Déclencheur serveur-à-serveur : jamais de session navigateur, uniquement CRON_SECRET.
 export const dynamic = "force-dynamic";
@@ -41,8 +47,8 @@ export const maxDuration = 300;
 // moins, elle est sautée (« skipped ») plutôt que coupée par la plateforme. Marge pour répondre et écrire le battement.
 const MARGIN_MS = 15_000;
 const minimumMs: Record<SchedulerStepName, number> = {
-  whatsapp_exports: 0, automations: 0, publication_auto_approval: 10_000, publication_delivery_prepare: 20_000, publication_delivery_send: 60_000, push: 10_000, harness_control: 30_000, auto_decisions: 15_000, leads: 20_000, acquisition_send: 20_000, acquisition_writer: 55_000,
-  search_console: 60_000, google_analytics: 60_000, local_seo: 50_000, local_competition: 40_000, local_geogrid: 60_000, google_reviews: 60_000, competitor_watch: 70_000, lighthouse: 70_000, site_health: 110_000, whatsapp: 75_000, visual_agent: 60_000, media_intelligence: 60_000, publication_preparation: 120_000, publication_photo: 130_000, publication_stats: 45_000, blog_agent: 60_000, acquisition_discovery: 40_000, video_agent: 90_000,
+  whatsapp_exports: 0, automations: 0, publication_auto_approval: 10_000, publication_delivery_prepare: 20_000, publication_delivery_send: 60_000, qonto_payments: 25_000, daily_audit: 20_000, push: 10_000, harness_control: 30_000, auto_decisions: 15_000, monthly_client_reports: 30_000, leads: 20_000, acquisition_send: 20_000, acquisition_writer: 55_000,
+  search_console: 60_000, google_analytics: 60_000, local_seo: 50_000, local_competition: 40_000, local_geogrid: 60_000, ai_mode: 60_000, google_reviews: 60_000, competitor_watch: 70_000, ai_architect: 60_000, lighthouse: 70_000, site_health: 110_000, whatsapp: 75_000, visual_agent: 60_000, media_intelligence: 60_000, publication_preparation: 120_000, publication_photo: 130_000, publication_stats: 45_000, blog_agent: 60_000, acquisition_discovery: 40_000, video_agent: 90_000,
 };
 const AUTOMATIONS_BUDGET_MS = 120_000;
 const isDisabled = (value: unknown) => typeof value === "object" && value !== null && Boolean((value as { disabled?: unknown }).disabled);
@@ -90,14 +96,25 @@ async function handle(request: Request) {
   const delivery = await step("publication_delivery_prepare", () => prepareApprovedDeliveries(process.env), "Diffusion des publications différée.");
   // Envois dus bornés par l'échéance du passage (#47) : premier envoi libre, suivants seulement s'ils tiennent dans le temps restant.
   const due = await step("publication_delivery_send", () => processScheduledDuePublications(process.env, undefined, { deadline }), "Envoi des publications différé.");
+  // Paiements clients : copie des factures Qonto (lecture seule, toutes les 2 h au plus), juste avant l'audit de midi.
+  const qontoPayments = await step("qonto_payments", () => syncQontoInvoices(new Date()), "Synchro des factures Qonto différée.");
+  // Audit du jour : une seule notification à 12 h (Paris) avec l'état de tous les clients, avant l'envoi des push.
+  const dailyAudit = await step("daily_audit", () => runDailyAuditNotice(new Date()), "Audit du jour différé.");
   const push = await step("push", () => flushPushNotifications(), "Notifications push différées.");
   // Chef d'orchestre : contrôle quotidien de chaque client (une fois par jour dès 7 h) ; ouvre ou résout des incidents internes.
   const harnessControl = await step("harness_control", () => runHarnessControl(new Date()), "Contrôle du chef de projet différé.");
   // Décisions automatiques : ce qui n'est pas crucial (rapports internes à relire) n'attend plus l'administrateur. Rien n'est envoyé.
   const autoDecisions = await step("auto_decisions", () => runAutoDecisions(new Date()), "Décisions automatiques différées.");
+  // Rapport global du mois envoyé seul à chaque client (le 1er dès 9 h, rattrapage jusqu'au 5), après l'approbation automatique.
+  const monthlyClientReports = await step("monthly_client_reports", () => runMonthlyClientReports(new Date()), "Envoi des rapports mensuels différé.");
   // Agent Leads, tôt dans le passage (la rapidité fait gagner le chantier) : demandes reçues non encore traitées,
   // relances dues (lundi-samedi, 9 h-19 h), clôture sans réponse et purge des demandes de plus de 3 ans.
-  const leads = await step("leads", () => runLeadsTick(new Date(), { deadline: Math.min(deadline, Date.now() + 50_000) }), "Agent Leads différé.");
+  // Puis les demandes qualifiées et les signatures partent vers Google Ads (conversions hors ligne, verrouillé par défaut).
+  const leads = await step("leads", async () => {
+    const tick = await runLeadsTick(new Date(), { deadline: Math.min(deadline, Date.now() + 50_000) });
+    const adsConversions = await runOfflineConversionsTick(new Date()).catch(() => ({ unavailable: true as const }));
+    return { ...tick, adsConversions };
+  }, "Agent Leads différé.");
   // Agent Envoi prospection : quelques e-mails approuvés par passage, en heures de bureau, au rythme du préchauffage du
   // domaine dédié ; arrêt automatique sur plainte ou rebonds. Rien ne part tant que l'espace n'est pas activé.
   const acquisitionSend = await step("acquisition_send", () => runProspectingSendTick(new Date()), "Envoi de prospection différé.");
@@ -113,11 +130,15 @@ async function handle(request: Request) {
   const localCompetition = await step("local_competition", () => runLocalCompetitionTick(new Date()), "Relevé de la concurrence locale différé.");
   // Agent SEO : carte de positions Google Maps (DataForSEO, 49 points), une recherche par passage.
   const localGeogrid = await step("local_geogrid", () => runLocalGeogridTick(new Date()), "Carte de positions différée.");
+  // Agent SEO : positions Google, AI Overview (hebdomadaire) et AI Mode (mensuel), un client suivi par passage.
+  const aiMode = await step("ai_mode", () => runAiModeTick(new Date()), "Relevé Google AI Mode différé.");
   // Agent Avis Google : relevé des avis toutes les 2 heures (3 clients au plus), alerte immédiate sur un avis négatif,
   // brouillons de réponse, réponses validées ou positives (règle du client) publiées, demandes d'avis dues envoyées.
   const googleReviews = await step("google_reviews", () => runGoogleReviewsTick(new Date(), undefined, { deadline: Math.min(deadline, Date.now() + 110_000) }), "Agent Avis Google différé.");
   // Agent Veille concurrence : rapport mensuel d'un client local dû par passage (Maps, Google, annonces, sitemaps).
   const competitorWatch = await step("competitor_watch", () => runCompetitorWatchTick(new Date()), "Veille concurrence différée.");
+  // Architecte IA : revue hebdomadaire (lundi dès 6 h) d'un client dont l'IA est active ; propositions « À valider », rien d'appliqué.
+  const aiArchitect = await step("ai_architect", () => runArchitectTick(new Date()), "Revue de l'Architecte IA différée.");
   // Agent Monitoring : audit Lighthouse hebdomadaire (4 catégories, mobile + ordinateur), un site dû par passage, la nuit.
   const lighthouse = await step("lighthouse", () => runLighthouseTick(new Date()), "Audit Lighthouse différé.");
   // Reprises WhatsApp → Drive : vide la file (médias disponibles 7 jours chez Meta) et applique la conservation.
@@ -145,7 +166,7 @@ async function handle(request: Request) {
   const siteHealth = await step("site_health", () => runSiteHealthTick(new Date()), "Contrôle de santé technique différé.");
   await finishSchedulerRun({ startedAt, finishedAt: new Date(), steps }).catch(() => false);
   const ok = !Object.values(steps).some((s) => s?.status === "failed");
-  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, googleReviews, competitorWatch, lighthouse, siteHealth, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, leads, steps },
+  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, qontoPayments, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, aiMode, googleReviews, competitorWatch, aiArchitect, lighthouse, siteHealth, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
     { status: steps.automations?.status === "failed" ? 500 : 200, headers });
 }
 

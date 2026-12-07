@@ -62,3 +62,32 @@ test("autopilot never writes unless both server flags are true, and the weekly m
   const migration = readFileSync(new URL("../supabase/migrations/20261205000000_ads_autopilot.sql", import.meta.url), "utf8");
   assert.match(migration, /mode text not null default 'off'/); assert.match(migration, /ads_autopilot_changes_active_uniq/);
 });
+
+const kw = (criterionId, text, cost, clicks = 20, conversions = 0, campaignId = "111") => ({ campaignId, adGroupId: "900", criterionId, text, matchType: "PHRASE", status: "ENABLED", clicks, cost, conversions, impressions: 400 });
+const filler = (n, campaignId = "111") => Array.from({ length: n }, (_, i) => kw(String(500 + i), `mot rentable ${i}`, 20, 5, 2, campaignId));
+const pauses = (keywords, overrides = {}) => plain(autopilot.planKeywordPauses({ mode: "extended", rows, signals: { ...signals, keywords }, business: context, journal: [], now: new Date("2026-11-11T00:00:00Z"), ...overrides }));
+
+test("extended mode pauses only costly keywords without conversion in a converting campaign, capped per week", () => {
+  const keywords = [
+    kw("1", "isolation combles", 400), kw("2", "toiture végétalisée", 300), kw("3", "bardage bois", 250), // coûteux sans conversion
+    kw("4", "couvreur pas cher", 500),        // partage « couvreur » avec un terme qui convertit → jamais
+    kw("5", "zinguerie", 60),                 // sous le seuil (3× le seuil de gaspillage)
+    kw("6", "gouttière", 400, 6),             // trop peu de clics
+    kw("7", "pmax", 400, 20, 0, "222"),       // campagne non Search
+    ...filler(8),
+  ];
+  assert.deepEqual(pauses(keywords).map((p) => [p.criterionId, p.reason]), [["1", "costly_no_conversion"], ["2", "costly_no_conversion"]], "2 pauses par campagne et par semaine, les plus coûteuses d'abord");
+  assert.deepEqual(pauses(keywords, { mode: "negatives" }), [], "mode « négatifs » : aucune pause");
+  assert.deepEqual(pauses(keywords, { rows: [{ ...rows[0], metrics: m(500, 2) }] }), [], "campagne sans conversions prouvées : aucune pause");
+  assert.deepEqual(pauses([kw("1", "isolation combles", 400), ...filler(2)]), [], "jamais plus d'un quart des mots-clés actifs");
+  const journal = [{ campaignId: "111", keyword: "isolation combles", status: "applied", createdAt: "2026-11-09T00:00:00Z", kind: "keyword_pause", resourceName: "customers/1/adGroupCriteria/900~1" }];
+  assert.deepEqual(pauses(keywords, { journal }).map((p) => p.criterionId), ["2"], "déjà mis en pause ou annulé : jamais repris ; le quota de la semaine compte le journal");
+});
+
+test("CPC above the client's cap raises its own alert, whatever the other rules", () => {
+  const anomalies = loadTs("lib/ads/anomalies.ts");
+  const c = (id, cost, clicks, conversions = 5) => ({ id, name: id, status: "ENABLED", cost, clicks, conversions, impressions: 1000 });
+  const found = plain(anomalies.detectAdsAnomalies([c("a", 50, 10), c("b", 70, 10), c("c", 41, 10), c("d", 60, 3)], [], { maxCpc: 4 }));
+  assert.deepEqual(found.filter((a) => a.rule === "cpc_above_cap").map((a) => [a.campaignId, a.severity]), [["a", "medium"], ["b", "high"]]);
+  assert.deepEqual(plain(anomalies.detectAdsAnomalies([c("a", 50, 10)], [])).filter((a) => a.rule === "cpc_above_cap"), [], "sans plafond : aucune alerte");
+});

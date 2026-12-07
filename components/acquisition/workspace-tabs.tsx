@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { AcquisitionMessage, AcquisitionProspect, AcquisitionSender, AcquisitionTemplate, AcquisitionWorkspace } from "@/lib/acquisition/model";
+import type { AcquisitionMessage, AcquisitionProspect, AcquisitionSendBatch, AcquisitionSender, AcquisitionTemplate, AcquisitionWorkspace } from "@/lib/acquisition/model";
 import { ACQUISITION_CATEGORIES, ACQUISITION_STAGES } from "@/lib/acquisition/model";
 import { PRESCRIBER_SEGMENTS, type PrescriberSegmentId } from "@/lib/acquisition/prescribers";
 import { enrichProspectsAction, handoffToEmailAction } from "@/app/(cockpit)/acquisition/actions";
@@ -13,7 +13,9 @@ import { ProspectingSenderPanel } from "./prospecting-sender-panel";
 import { ADDRESS_CHECK_LABELS, type AddressCheckStatus } from "@/lib/emailing/address-check";
 
 type Tab = "prospects"|"emails"|"senders"|"templates";
-export function AcquisitionWorkspaceTabs({ workspaces, prospects, messages, senders, templates, placesReady = false, prescribersReady = false, prospectingSenders = null, transportKind = "resend", mailboxes = {}, initialWorkspace, initialTab, sendingReady = false, stats = null }: {
+export function AcquisitionWorkspaceTabs({ workspaces, prospects, messages, senders, templates, placesReady = false, prescribersReady = false, prospectingSenders = null, transportKind = "resend", mailboxes = {}, initialWorkspace, initialTab, sendingReady = false, stats = null, batches = null }: {
+  /** Lots mensuels (null : migration 20261240000000 non appliquée). */
+  batches?: AcquisitionSendBatch[] | null;
   placesReady?: boolean; prescribersReady?: boolean;
   /** Expéditeurs de prospection (null : migration 20261218000000 non appliquée). */
   prospectingSenders?: ProspectingSender[] | null; transportKind?: "smtp" | "resend"; mailboxes?: Record<string, string | null>; initialWorkspace?: string; initialTab?: Tab; sendingReady?: boolean; stats?: Record<string, ProspectingStats> | null;
@@ -90,7 +92,7 @@ export function AcquisitionWorkspaceTabs({ workspaces, prospects, messages, send
         <input type="hidden" name="category" value={category} />
         <input type="hidden" name="segment" value={segment} />
         <p className="font-medium">Transmettre cette liste à la prospection e-mail</p>
-        <p className="mt-1 text-xs text-muted">Reprend les filtres ci-dessus. Un brouillon par fiche disposant d&apos;une adresse générique (contact@, info@…), hors désabonnements, rebonds et fiches déjà contactées. Rien n&apos;est envoyé : chaque brouillon se relit et s&apos;approuve dans l&apos;onglet E-mails.</p>
+        <p className="mt-1 text-xs text-muted">Reprend les filtres ci-dessus. Un brouillon par fiche disposant d&apos;une adresse générique (contact@, info@…), hors désabonnements, rebonds et fiches déjà contactées. Rien n&apos;est envoyé ici : les brouillons rejoignent la boîte d&apos;envoi (onglet E-mails), où ils se valident ou s&apos;excluent.</p>
         <div className="mt-2 flex flex-wrap items-end gap-3">
           <label className="text-xs">Score minimal<input name="min_score" type="number" min={0} max={100} defaultValue={0} className="mt-1 block w-24 rounded-lg border border-border bg-surface-raised px-2 py-1.5 text-sm" /></label>
           <label className="text-xs">Nombre maximal<input name="limit" type="number" min={1} max={HANDOFF_MAX} defaultValue={50} className="mt-1 block w-24 rounded-lg border border-border bg-surface-raised px-2 py-1.5 text-sm" /></label>
@@ -104,6 +106,7 @@ export function AcquisitionWorkspaceTabs({ workspaces, prospects, messages, send
         <p className="mt-2 text-xs text-muted">Variables des modèles : {TEMPLATE_PLACEHOLDERS.map(v=>`{{${v}}}`).join(", ")}.</p>
       </form>}
       {tab==="emails" && active && <EmailsPanel workspace={active} messages={scopedMessages} companyOf={companyOf} sendingReady={sendingReady} stats={stats?.[active.id] ?? null}
+        batches={batches ? batches.filter(b=>b.workspace_id===active.id) : null} warmupStartedAt={prospectingSenders?.find(s=>s.workspace_id===active.id)?.warmup_started_at ?? null}
         senderReady={Boolean(prospectingSenders?.some(s=>s.workspace_id===active.id&&s.status==="ready"&&s.domain_status==="verified"))} />}
       {tab==="senders" && active && <>
         <ProspectingSenderPanel workspaceId={active.id} label={active.label} transport={{ kind: transportKind, mailbox: mailboxes[active.id] ?? null }} ready={prospectingSenders!==null} sender={prospectingSenders?.find(s=>s.workspace_id===active.id) ?? null} />

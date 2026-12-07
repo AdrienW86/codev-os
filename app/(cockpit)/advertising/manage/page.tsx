@@ -30,7 +30,7 @@ export default async function ManageAdsPage({ searchParams }: { searchParams: Pr
     <PageHeading eyebrow="Google Ads" title="Gérer les campagnes" description="Préparer des modifications Google Ads pour les comptes clients connectés." />
     <p className="mb-5 text-sm"><Link href="/advertising" className="text-accent">← Retour aux campagnes</Link></p>
     {!available.length ? <p>Aucun compte Google Ads client connecté.</p> : <AdsManualManager clients={available} initialClient={initialClient} />}
-    {selected && settings ? <AutopilotPanel clientId={selected.id} clientName={selected.name} available={settings.available} serverEnabled={settings.serverEnabled} mode={settings.mode} maxPerCampaignWeek={settings.maxPerCampaignWeek} changes={changes} />
+    {selected && settings ? <AutopilotPanel clientId={selected.id} clientName={selected.name} available={settings.available} serverEnabled={settings.serverEnabled} mode={settings.mode} maxPerCampaignWeek={settings.maxPerCampaignWeek} maxCpc={settings.maxCpc ?? null} changes={changes} />
       : available.length ? <p className="mt-6 text-sm text-muted">Pilote automatique : {available.map((item, index) => <span key={item.id}>{index ? ", " : ""}<Link href={`/advertising/manage?client=${item.id}`} className="text-accent">{item.name}</Link></span>)}.</p> : null}
   </>;
 }

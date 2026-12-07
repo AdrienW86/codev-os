@@ -20,6 +20,7 @@ import {
   leadFingerprint, nextFollowup, normalizeLeadEmail, notifyText, readSubmission, ruleQualification, settingsFromRow, settingsSchema, templateReply, transparencyFooter,
   type LeadSettings, type LeadSource, type LeadState, type LeadSubmission, type Qualification, type ReplyContext,
 } from "./model";
+import { classifyChannel, parseAmount, readAttribution, resultsByChannel, type ChannelResult, type LeadAttribution, type LeadChannel } from "./attribution";
 
 // Agent Leads : réception des demandes de devis (formulaire du site, e-mail transféré, saisie), qualification, première
 // réponse rapide et relances. Rien ne part sans validation, sauf pour un client qui a choisi la réponse automatique.
@@ -133,13 +134,21 @@ export async function rotateFormKey(actor: Actor & { kind: "admin" }, clientId: 
 
 export type IntakeResult = { ok: true; leadId: string; duplicate: boolean } | { ok: false; status: number; error: string };
 
-async function insertLead(clientId: string, source: LeadSource, submission: LeadSubmission, ipHash: string | null, now: Date): Promise<IntakeResult> {
+/** Colonne absente (migration 20261241000000 non appliquée) : la demande est enregistrée sans son origine. */
+const missingColumn = (error: unknown) => {
+  const e = error as { code?: string; message?: string } | null;
+  return e?.code === "42703" || e?.code === "PGRST204" || /column .* does not exist|could not find the .* column/i.test(e?.message ?? "");
+};
+
+async function insertLead(clientId: string, source: LeadSource, submission: LeadSubmission, ipHash: string | null, now: Date, origin?: { attribution: LeadAttribution; channel: LeadChannel }): Promise<IntakeResult> {
   const fingerprint = leadFingerprint(clientId, submission);
-  const { data, error } = await db().from("leads").insert({
+  const base: Record<string, unknown> = {
     client_id: clientId, source, state: "new", process_attempts: 0, followups_sent: 0, contact_name: submission.name, contact_email: submission.email, contact_phone: submission.phone,
     postcode: submission.postcode, city: submission.city, subject: submission.subject, message: submission.message, page_url: submission.pageUrl,
     ip_hash: ipHash, fingerprint, received_at: now.toISOString(),
-  }).select("id").single();
+  };
+  let { data, error } = await db().from("leads").insert(origin ? { ...base, ...origin.attribution, channel: origin.channel } : base).select("id").single();
+  if (origin && missingColumn(error)) ({ data, error } = await db().from("leads").insert(base).select("id").single());
   if (error?.code === "23505") {
     const existing = await db().from("leads").select("id").eq("client_id", clientId).eq("fingerprint", fingerprint).maybeSingle();
     const id = (existing.data as { id?: string } | null)?.id;
@@ -148,6 +157,8 @@ async function insertLead(clientId: string, source: LeadSource, submission: Lead
   if (error || !data) return { ok: false, status: 503, error: missingTable(error) ? "not_installed" : "unavailable" };
   return { ok: true, leadId: (data as { id: string }).id, duplicate: false };
 }
+
+const hostsOf = (origins: readonly string[]) => origins.map((o) => o.replace(/^https?:\/\//, "").replace(/\/.*$/, ""));
 
 /** Formulaire public du site : clé du client, origine autorisée, piège à robots, limite de débit, doublon exact. */
 export type FormIntake = IntakeResult & { allowedOrigin: string | null };
@@ -173,7 +184,8 @@ export async function intakeFormLead(input: { clientId: string; key: string | nu
     if (own.error || all.error) return fail(503, "unavailable", allowedOrigin);
     if ((own.count ?? 0) >= RATE.perClientHour || (all.count ?? 0) >= RATE.allClientsHour) return fail(429, "too_many_requests", allowedOrigin);
   }
-  const result = await insertLead(input.clientId, "form", submission.value, input.ipHash, now);
+  const attribution = readAttribution(input.body);
+  const result = await insertLead(input.clientId, "form", submission.value, input.ipHash, now, { attribution, channel: classifyChannel(attribution, "form", hostsOf(settings.allowed_origins)) });
   if (result.ok && !result.duplicate) await writeAudit(SYSTEM, { action: "lead.received", resource_type: "lead", resource_id: result.leadId, metadata: { client_id: input.clientId, source: "form" } });
   return { ...result, allowedOrigin };
 }
@@ -184,7 +196,7 @@ export async function addManualLead(actor: Actor & { kind: "admin" }, clientId: 
   const submission = readSubmission(raw);
   if (!submission.ok) return { ok: false, message: submission.message };
   try { await readSettings(clientId); } catch (error) { return { ok: false, message: (error as { missing?: boolean }).missing ? MIGRATION : "Lecture impossible." }; }
-  const result = await insertLead(clientId, "manual", submission.value, null, new Date());
+  const result = await insertLead(clientId, "manual", submission.value, null, new Date(), { attribution: readAttribution({}), channel: "manual" });
   if (!result.ok) return { ok: false, message: result.error === "not_installed" ? MIGRATION : "Enregistrement impossible." };
   if (result.duplicate) return { ok: false, message: "Cette demande est déjà enregistrée." };
   await writeAudit(actor, { action: "lead.received", resource_type: "lead", resource_id: result.leadId, metadata: { client_id: clientId, source: "manual" } });
@@ -392,6 +404,71 @@ export async function setLeadState(actor: Actor & { kind: "admin" }, leadId: str
   return { ok: true, message: "Statut mis à jour." };
 }
 
+/**
+ * Résultat d'une demande, saisi par l'administrateur : devis envoyé (montant facultatif), signée (montant obligatoire :
+ * c'est lui qui mesure la valeur des annonces), ou perdue. Une signature part ensuite vers Google Ads si l'envoi est
+ * activé pour le client.
+ */
+export async function setLeadOutcome(actor: Actor & { kind: "admin" }, leadId: string, stage: unknown, amountRaw: unknown): Promise<Outcome> {
+  if (!UUID.test(leadId) || (stage !== "quote" && stage !== "won" && stage !== "lost")) return { ok: false, message: "Résultat invalide." };
+  const amount = parseAmount(amountRaw);
+  if (!amount.ok) return { ok: false, message: "Montant illisible (exemple : 2 450 ou 2450,50)." };
+  if (stage === "won" && !amount.value) return { ok: false, message: "Indiquez le montant signé (HT ou TTC, toujours le même pour ce client)." };
+  const at = new Date().toISOString();
+  const patch: Record<string, unknown> = stage === "quote"
+    ? { quote_sent_at: at, quote_amount_eur: amount.value, updated_at: at }
+    : stage === "won"
+      ? { state: "won", won_at: at, won_amount_eur: amount.value, next_followup_at: null, closed_reason: "admin:won", updated_at: at }
+      : { state: "lost", next_followup_at: null, closed_reason: "admin:lost", updated_at: at };
+  const { data, error } = await db().from("leads").update(patch).eq("id", leadId).neq("state", "spam").select("client_id");
+  if (error) return { ok: false, message: missingColumn(error) ? "Migration 20261241000000_lead_attribution_outcomes à appliquer." : "Mise à jour impossible." };
+  if (!data?.length) return { ok: false, message: "Demande introuvable ou marquée indésirable." };
+  if (stage !== "quote") await db().from("lead_messages").update({ state: "cancelled", updated_at: at }).eq("lead_id", leadId).in("state", ["draft", "approved", "failed"]);
+  await writeAudit(actor, { action: `lead.outcome_${stage}`, resource_type: "lead", resource_id: leadId, metadata: { client_id: (data[0] as { client_id: string }).client_id, amount_eur: amount.value } });
+  return { ok: true, message: stage === "quote" ? "Devis enregistré." : stage === "won" ? "Signature enregistrée." : "Demande marquée perdue." };
+}
+
+export type LeadOrigin = {
+  id: string; channel: LeadChannel | null; gclid: string | null; ad_consent: string | null; utm_source: string | null; utm_campaign: string | null;
+  referrer_host: string | null; landing_url: string | null; quote_sent_at: string | null; quote_amount_eur: number | string | null; won_at: string | null; won_amount_eur: number | string | null;
+};
+const ORIGIN_COLUMNS = "id,channel,gclid,ad_consent,utm_source,utm_campaign,referrer_host,landing_url,quote_sent_at,quote_amount_eur,won_at,won_amount_eur";
+
+/** Origine et résultat des demandes affichées ; vide (sans erreur) tant que la migration n'est pas appliquée. */
+export async function leadOrigins(leadIds: string[]): Promise<LeadOrigin[]> {
+  if (!leadIds.length) return [];
+  const { data, error } = await db().from("leads").select(ORIGIN_COLUMNS).in("id", leadIds.slice(0, 200));
+  return error ? [] : (data ?? []) as LeadOrigin[];
+}
+
+/** Dépense Google Ads relevée sur la période (fenêtres de 7 jours sans chevauchement, les plus récentes d'abord). */
+export function adsSpendFromWeekly(rows: readonly { period_start: string; period_end: string; data: { cost?: unknown } | null }[], days: number): number | null {
+  const sorted = [...rows].sort((a, b) => b.period_end.localeCompare(a.period_end));
+  let total = 0, covered = 0, cursor: string | null = null;
+  for (const row of sorted) {
+    if (covered >= days) break;
+    if (cursor && row.period_end >= cursor) continue;
+    const cost = Number(row.data?.cost);
+    if (!Number.isFinite(cost)) continue;
+    total += cost; covered += 7; cursor = row.period_start;
+  }
+  return covered ? Math.round(total * 100) / 100 : null;
+}
+
+export type LeadResults = { days: number; rows: ChannelResult[]; ready: boolean };
+
+/** Bilan par canal sur la période : demandes, devis, signatures, chiffre d'affaires, coût par demande et par client gagné. */
+export async function getLeadResults(clientId: string, days = 28, now = new Date()): Promise<LeadResults> {
+  if (!UUID.test(clientId)) throw new Error("invalid client");
+  const since = new Date(now.getTime() - days * 86_400_000).toISOString();
+  const leads = await db().from("leads").select("channel,state,won_amount_eur,quote_sent_at").eq("client_id", clientId).gte("received_at", since).limit(5000);
+  if (leads.error) return { days, rows: [], ready: false };
+  const weekly = await db().from("metric_snapshots").select("period_start,period_end,data").eq("client_id", clientId).eq("provider", "google-ads").eq("metric_key", "weekly_summary")
+    .gte("period_end", since.slice(0, 10)).order("period_end", { ascending: false }).limit(60);
+  const spend = weekly.error ? null : adsSpendFromWeekly((weekly.data ?? []) as { period_start: string; period_end: string; data: { cost?: unknown } | null }[], days);
+  return { days, ready: true, rows: resultsByChannel(leads.data ?? [], spend !== null ? { google_ads: spend } : {}) };
+}
+
 /** Relance du traitement d'une demande restée « Reçue » (IA indisponible, échec) : bouton de l'écran. */
 export async function retryLead(actor: Actor & { kind: "admin" }, leadId: string): Promise<Outcome> {
   const lead = await readLead(leadId);
@@ -520,7 +597,7 @@ export async function handleLeadInbound(inbound: InboundEmail, now = new Date())
   const contact = forwarded ? contactFromForwarded(body, [inbound.from, config.notify_email ?? "", config.reply_to ?? ""]) : { email: inbound.from, phone: contactFromForwarded(body, [inbound.from]).phone, name: null };
   const submission = readSubmission({ name: contact.name ?? "", email: contact.email ?? "", phone: contact.phone ?? "", subject: inbound.subject.replace(/^\s*(tr|fwd?)\s*:\s*/i, ""), message: (forwarded ? body : newReplyText(body)) || inbound.subject });
   if (!submission.ok) { await writeAudit(SYSTEM, { action: "lead.inbound_unreadable", resource_type: "client", resource_id: config.client_id, metadata: { forwarded } }); return { handled: true }; }
-  const result = await insertLead(config.client_id, "email", submission.value, null, now);
+  const result = await insertLead(config.client_id, "email", submission.value, null, now, { attribution: readAttribution({}), channel: "email" });
   if (result.ok && !result.duplicate) {
     await writeAudit(SYSTEM, { action: "lead.received", resource_type: "lead", resource_id: result.leadId, metadata: { client_id: config.client_id, source: "email", forwarded } });
     return { handled: true, process: result.leadId };

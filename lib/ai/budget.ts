@@ -29,6 +29,9 @@ export function budgetOf(lines: readonly SpendLine[], cap: number | null): Budge
   return { cap: effective, capIsDefault: cap === null, spent, byAgent, remaining: round(Math.max(0, effective - spent)), allowed: round(spent + CALL_GUARD_EUR) <= effective };
 }
 
+/** Plafond réglé explicitement à 0 € : l'IA est coupée pour ce client (seuls les agents sans IA tournent). */
+export const aiDisabledForClient = (budget: Pick<Budget, "cap" | "capIsDefault"> | null) => Boolean(budget && !budget.capIsDefault && budget.cap === 0);
+
 /** Saisie du plafond : nombre en euros, 0 à 200, deux décimales (virgule acceptée). */
 export function parseCap(value: unknown): number | null {
   if (typeof value !== "string") return null;

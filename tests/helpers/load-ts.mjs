@@ -27,10 +27,18 @@ export function loadTs(path, mocks = {}, globals = {}) {
       if (name === "@/lib/reports/insights") return loadTs("lib/reports/insights.ts");
       // Agent Bilan client (bilan du mois) et couverture des agents : modules purs.
       if (name === "@/lib/reports/bilan") return loadTs("lib/reports/bilan.ts", { "./documents/model": loadTs("lib/reports/documents/model.ts") });
+      // Paiements Qonto (audit du jour) : module pur.
+      if (name === "@/lib/finance/qonto-payments") return loadTs("lib/finance/qonto-payments.ts");
       if (name === "@/lib/agents/coverage") return loadTs("lib/agents/coverage.ts");
       // DataForSEO : règles pures du budget ; le journal (base) n'est fourni réel que si un test le demande.
       if (name === "@/lib/dataforseo/budget") return loadTs("lib/dataforseo/budget.ts", { "@/lib/ai/budget": loadTs("lib/ai/budget.ts", { "@/lib/scheduler/recurrence": loadTs("lib/scheduler/recurrence.ts") }) });
       if (name === "@/lib/dataforseo/ledger") return { dataForSeoMeter: () => undefined };
+      // Alertes de recul (incidents) : sans effet sauf si un test fournit les siennes.
+      if (name === "./alerts" || name === "@/lib/competitor-ranks/alerts") return { alertRankDrops: async () => ({ alerts: 0, resolved: 0 }) };
+      // Notifications de défaillance par service : sans effet sauf si un test fournit la sienne.
+      if (name === "@/lib/notifications/alerts") return { notifyServiceAlert: async () => true, serviceAlertHref: () => "/notifications" };
+      // Audit du jour : module pur (texte du push).
+      if (name === "@/lib/agency/daily-audit") return loadTs("lib/agency/daily-audit.ts");
       if (["zod", "react", "react/jsx-runtime", "node:crypto"].includes(name)) return require(name);
       throw new Error(`Unexpected import: ${name}`);
     },

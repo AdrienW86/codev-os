@@ -54,7 +54,7 @@ type ClientRow={id:string;name:string|null;company_name:string|null;activity:str
 
 /** Réglages de tous les clients ; table absente (migration non appliquée) = réglages par défaut pour tous. */
 export async function loadWatchSettings(db:SupabaseClient):Promise<{installed:boolean;byClient:Map<string,WatchSettings>}>{
- const {data,error}=await db.from(WATCH_SETTINGS_TABLE).select('client_id,enabled,competitors').limit(1000);
+ const {data,error}=await db.from(WATCH_SETTINGS_TABLE).select('*').limit(1000);
  if(error){if(missingTable(error))return {installed:false,byClient:new Map()};throw Error('competitor watch settings read');}
  return {installed:true,byClient:new Map(((data??[]) as {client_id:string}[]).map(row=>[row.client_id,readSettings(row)]))};
 }

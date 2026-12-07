@@ -17,6 +17,7 @@ export type CompetitorWatchDashboard={
  /** Suivi hebdomadaire des positions Google et annonces (dernier relevé, état du relevé en cours, solde DataForSEO). */
  ranks:{report:RanksReport|null;pendingSince:string|null;lastFailure:{at:string;kind:ProviderProblem|'capped'|'other'}|null;balance:number|null};
 };
+const missingColumn=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42703'||e?.code==='PGRST204'||/map_keywords/i.test(e?.message??'');};
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 
 export async function getCompetitorWatchDashboard(clientId:string):Promise<CompetitorWatchDashboard>{
@@ -24,7 +25,7 @@ export async function getCompetitorWatchDashboard(clientId:string):Promise<Compe
  const [client,reports,settings,weekly,pending,failure,balance]=await Promise.all([
   db.from('clients').select('id,name,company_name,activity,geographic_area,website').eq('id',clientId).maybeSingle(),
   db.from('metric_snapshots').select('fetched_at,data').eq('client_id',clientId).eq('provider',WATCH_PROVIDER).order('fetched_at',{ascending:false}).limit(6),
-  db.from(WATCH_SETTINGS_TABLE).select('enabled,competitors').eq('client_id',clientId).maybeSingle(),
+  db.from(WATCH_SETTINGS_TABLE).select('*').eq('client_id',clientId).maybeSingle(),
   db.from('metric_snapshots').select('data').eq('client_id',clientId).eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_WEEKLY).order('fetched_at',{ascending:false}).limit(1),
   db.from('metric_snapshots').select('fetched_at').eq('client_id',clientId).eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_PENDING).limit(1),
   db.from('audit_logs').select('created_at,metadata').eq('action',RANKS_FAILURE_ACTION).eq('resource_id',clientId).order('created_at',{ascending:false}).limit(1),
@@ -64,7 +65,10 @@ async function dataforseoBalance():Promise<number|null>{
 /** Enregistre les réglages du client (administrateur). */
 export async function saveCompetitorWatchSettings(userId:string,clientId:string,settings:WatchSettings):Promise<{ok:boolean;message:string}>{
  const db=getSupabaseServerClient() as unknown as SupabaseClient;
- const {error}=await db.from(WATCH_SETTINGS_TABLE).upsert({client_id:clientId,enabled:settings.enabled,competitors:settings.competitors,updated_by:/^user_[a-zA-Z0-9_-]{1,200}$/.test(userId)?userId:null,updated_at:new Date().toISOString()},{onConflict:'client_id'});
+ const row={client_id:clientId,enabled:settings.enabled,competitors:settings.competitors,updated_by:/^user_[a-zA-Z0-9_-]{1,200}$/.test(userId)?userId:null,updated_at:new Date().toISOString()};
+ // Colonne map_keywords absente tant que la migration 20261243000000 n'est pas appliquée : les autres réglages restent enregistrables.
+ let {error}=await db.from(WATCH_SETTINGS_TABLE).upsert({...row,map_keywords:settings.mapKeywords},{onConflict:'client_id'});
+ if(error&&missingColumn(error)){if(settings.mapKeywords.length)return {ok:false,message:'Recherches de la carte non enregistrées : la mise à jour de la base (map_keywords) n’est pas encore appliquée.'};({error}=await db.from(WATCH_SETTINGS_TABLE).upsert(row,{onConflict:'client_id'}));}
  if(error)return {ok:false,message:missingTable(error)?'Réglages non installés : la migration 20261224300000_competitor_watch doit être appliquée.':'Enregistrement impossible.'};
  return {ok:true,message:'Réglages de la veille enregistrés.'};
 }

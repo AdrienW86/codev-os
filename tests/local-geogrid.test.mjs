@@ -283,3 +283,11 @@ test("map summary in plain words: rank near the listing, radius in the top 3, ag
   assert.match(street, /© OpenStreetMap/);
   assert.doesNotMatch(readFileSync("components/analytics/geogrid-summary.tsx", "utf8"), /#[0-9a-f]{3,6}\b/i);
 });
+
+test("map searches chosen in the client settings replace the automatic choice", () => {
+  const auto = g.geogridKeywords({ activity: "Couvreur", company: "Jrenov", queries: [{ query: "couvreur ouest lyonnais", impressions: 50 }] });
+  assert.deepEqual(plain(auto), ["couvreur", "couvreur ouest lyonnais"]);
+  assert.deepEqual(plain(g.geogridKeywords({ activity: "Couvreur", company: "Jrenov", queries: [{ query: "couvreur ouest lyonnais", impressions: 50 }], manual: ["Couvreur", "couvreur Meyzieu", "couvreur décines-charpieu", "toiture lyon"] })), ["couvreur", "couvreur meyzieu", "couvreur décines-charpieu"]);
+  assert.match(readFileSync("supabase/migrations/20261243000000_competitor_watch_map_keywords.sql", "utf8"), /add column if not exists map_keywords jsonb/);
+  assert.match(readFileSync("lib/local-geogrid/service.ts", "utf8"), /manual:manualBy\.get\(target\.clientId\)/);
+});

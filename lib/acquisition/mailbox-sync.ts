@@ -107,3 +107,29 @@ export async function verifyImap(config: MailServer | null): Promise<{ ok: true 
   try { await client.connect(); await client.logout().catch(() => undefined); return { ok: true }; }
   catch (error) { return { ok: false, kind: (error as { authenticationFailed?: unknown })?.authenticationFailed ? "unauthorized" : "unavailable" }; }
 }
+
+/** Dossier des messages envoyés de la boîte : attribut IMAP \\Sent, sinon un nom courant (« Sent », « Envoyés »…). */
+export function sentFolderPath(folders: { path: string; specialUse?: string | null; name?: string }[]): string | null {
+  const special = folders.find((f) => f.specialUse === "\\Sent");
+  if (special) return special.path;
+  const named = folders.find((f) => /^(sent|sent items|sent messages|envoy[ée]s|[ée]l[ée]ments envoy[ée]s)$/i.test((f.name ?? f.path.split(/[./]/).pop() ?? "").trim()));
+  return named?.path ?? null;
+}
+
+/**
+ * Dépose une copie d'un e-mail de prospection envoyé en SMTP dans le dossier « Envoyés » de la boîte (IMAP APPEND),
+ * comme le ferait un logiciel de messagerie : le client voit ses envois dans sa boîte. Marqué lu. Échec sans effet
+ * sur l'envoi (best effort) ; rien n'est journalisé.
+ */
+export async function copyToSentFolder(config: MailServer | null, raw: Buffer | null): Promise<boolean> {
+  if (!config || !raw?.length) return false;
+  const client = new ImapFlow({ host: config.host, port: config.port, secure: config.secure, auth: { user: config.username, pass: config.password }, logger: false, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 });
+  client.on("error", () => undefined);
+  try {
+    await client.connect();
+    const path = sentFolderPath(await client.list()) ?? "Sent";
+    await client.append(path, raw, ["\\Seen"]);
+    return true;
+  } catch { return false; }
+  finally { await client.logout().catch(() => undefined); }
+}

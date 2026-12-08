@@ -1,5 +1,6 @@
 import "server-only";
 import nodemailer from "nodemailer";
+import MailComposer from "nodemailer/lib/mail-composer";
 import { ProviderError } from "@/lib/providers/errors";
 import { smtpSendingStatus, type MailServer } from "@/lib/acquisition/mailbox";
 
@@ -34,7 +35,7 @@ export async function verifySmtp(config: MailServer | null): Promise<{ ok: true 
   catch (error) { return { ok: false, kind: providerError(error).kind }; }
 }
 
-export async function sendSmtpEmail(message: { from: string; to: string; subject: string; text: string; replyTo?: string | null; headers?: Record<string, string>; messageId: string }, config: MailServer | null, env = process.env): Promise<{ id: string }> {
+export async function sendSmtpEmail(message: { from: string; to: string; subject: string; text: string; replyTo?: string | null; headers?: Record<string, string>; messageId: string }, config: MailServer | null, env = process.env): Promise<{ id: string; raw: Buffer | null }> {
   if (!config || !smtpSendingStatus(env).enabled) throw new ProviderError("smtp", "not_configured");
   if (!address.test(message.to) || (message.replyTo != null && !address.test(message.replyTo)) || /[\r\n\x00]/.test(message.from + message.subject)
     || !/^[^<>]{1,80} <[^<>]+>$/.test(message.from) || !/^[A-Za-z0-9._-]{1,120}@[A-Za-z0-9.-]{3,253}$/.test(message.messageId))
@@ -42,13 +43,17 @@ export async function sendSmtpEmail(message: { from: string; to: string; subject
   const headers = message.headers ?? {};
   if (Object.entries(headers).some(([name, value]) => !["List-Unsubscribe", "List-Unsubscribe-Post"].includes(name) || /[\r\n\x00]/.test(value) || value.length > 2000))
     throw new ProviderError("smtp", "malformed");
+  // Mêmes champs (date comprise) pour l'envoi et pour la copie déposée ensuite dans « Envoyés » de la boîte.
+  const mail = {
+    from: message.from, to: message.to, subject: message.subject.slice(0, 200), text: message.text.slice(0, 100_000),
+    ...(message.replyTo ? { replyTo: message.replyTo } : {}), messageId: `<${message.messageId}>`, headers, date: new Date(),
+  };
   try {
-    const info = await transport(config).sendMail({
-      from: message.from, to: message.to, subject: message.subject.slice(0, 200), text: message.text.slice(0, 100_000),
-      ...(message.replyTo ? { replyTo: message.replyTo } : {}), messageId: `<${message.messageId}>`, headers,
-    });
+    const info = await transport(config).sendMail(mail);
     if (Array.isArray(info.rejected) && info.rejected.length) throw new ProviderError("smtp", "rejected");
-    return { id: message.messageId };
+    // Copie du message tel qu'envoyé (format brut) ; si sa construction échoue, l'envoi reste valide.
+    const raw = await new MailComposer(mail).compile().build().catch(() => null);
+    return { id: message.messageId, raw };
   } catch (error) {
     if (error instanceof ProviderError) throw error;
     throw providerError(error);

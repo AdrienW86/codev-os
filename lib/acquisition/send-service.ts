@@ -14,7 +14,7 @@ import { resolveProspectingSender } from "./prospecting-sender";
 import { activeTransport, autoCheckPendingSenders, readProspectingSender, workspaceProtectedDomains } from "./sender-service";
 import { sendSmtpEmail } from "@/lib/providers/smtp";
 import { mailboxForDomain, prospectingMessageId, prospectingTransport, smtpSendingStatus } from "./mailbox";
-import { syncProspectingMailbox, type MailboxSyncResult } from "./mailbox-sync";
+import { copyToSentFolder, syncProspectingMailbox, type MailboxSyncResult } from "./mailbox-sync";
 import { runSendPlanCycle, type PlanCycleResult } from "./plan-service";
 import { FOLLOW_UP_BUSINESS_DAYS, composeProspectingText, followUpMessage, unsubscribeLink } from "./outreach-mail";
 import { auditOutreachDraft } from "./outreach";
@@ -309,6 +309,8 @@ async function sendOne(
       ? await sendSmtpEmail({ to: email, subject: m.subject, text, headers, from: sender.from, replyTo: sender.replyTo, messageId: prospectingMessageId(m.id, sender.domain) }, mailboxForDomain(sender.domain)?.smtp ?? null)
       : await sendEmail({ to: email, subject: m.subject, text, headers, idempotencyKey: m.idempotency_key ?? `acq:${m.id}`, from: sender.from, replyTo: sender.replyTo });
     await db().from("acquisition_messages").update({ state: "sent", sent_at: now.toISOString(), provider_message_id: sent.id, sender_id: senderId, last_error: null }).eq("id", m.id);
+    // Copie dans « Envoyés » de la boîte Infomaniak (le SMTP ne la fait pas) : preuve visible pour le client.
+    if (sender.provider === "infomaniak" && "raw" in sent) await copyToSentFolder(mailboxForDomain(sender.domain)?.imap ?? null, sent.raw as Buffer | null).catch(() => false);
     // Relance éventuelle : programmée à J+5 ouvrés (envoyée dans les créneaux suivants, mêmes verrous).
     await db().from("acquisition_messages").update({ scheduled_for: addBusinessDays(now, FOLLOW_UP_BUSINESS_DAYS).toISOString() }).eq("parent_message_id", m.id).eq("state", "approved").is("scheduled_for", null);
     await db().from("acquisition_prospects").update({ stage: "contacted", updated_at: now.toISOString() }).eq("id", m.prospect_id).in("stage", ["approved", "draft_ready", "discovered", "verified", "qualified"]);

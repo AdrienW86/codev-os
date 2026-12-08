@@ -55,6 +55,13 @@ export function bilanWork(input: ReportInput, period: Period): BilanWork[] {
     const recipients = newsletters.reduce((sum, row) => sum + (Number.isFinite(row.sent_count) ? row.sent_count : 0), 0);
     out.push({ domain: "Newsletter", done: `${plural(newsletters.length, "newsletter envoyée", "newsletters envoyées")}${recipients ? ` (${plural(recipients, "destinataire", "destinataires")})` : ""}`, count: newsletters.length, kpi: "Newsletters envoyées" });
   }
+  // Prospection e-mail B2B (déjà bornée à la période par la lecture du rapport).
+  const prospection = extras?.prospection;
+  if (prospection && prospection.firstContacts + prospection.followUps > 0) {
+    const parts = [plural(prospection.firstContacts, "entreprise contactée", "entreprises contactées"), prospection.followUps ? plural(prospection.followUps, "relance", "relances") : null,
+      plural(prospection.replies, "réponse reçue", "réponses reçues")].filter(Boolean);
+    out.push({ domain: "Prospection e-mail", done: parts.join(", "), count: prospection.firstContacts, kpi: "Entreprises contactées" });
+  }
   const tasks = input.tasks.filter((task) => inPeriod(task.completed_at, period) || (task.status === "Terminé" && !task.completed_at && inPeriod(task.created_at, period)));
   const actions = input.actions.filter((item) => item.status === "executed" && inPeriod(item.executed_at, period));
   const delivered = tasks.length + actions.length;

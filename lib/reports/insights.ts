@@ -46,9 +46,15 @@ export type ReportExtras = {
   deliveries: ReportDelivery[];
   articles: ReportArticle[];
   newsletters: ReportNewsletter[];
+  /** Prospection e-mail B2B de la période (espaces Acquisition du client) ; null si illisible ou sans espace. */
+  prospection?: ReportProspection | null;
 };
 
-export const emptyExtras = (): ReportExtras => ({ ranking: null, geogrid: null, competition: null, siteHealth: null, local: null, analytics: null, lighthouse: [], deliveries: [], articles: [], newsletters: [] });
+export type ReportProspection = { firstContacts: number; followUps: number; replies: number; stops: number; hardBounces: number };
+/** Message de prospection lu pour le rapport (envoyé ou ayant reçu une réponse pendant la période). */
+export type ReportProspectionMessage = { state: string; step: number | null; sent_at: string | null; replied_at: string | null; reply_kind: string | null; provider_message_id: string | null };
+
+export const emptyExtras = (): ReportExtras => ({ prospection: null, ranking: null, geogrid: null, competition: null, siteHealth: null, local: null, analytics: null, lighthouse: [], deliveries: [], articles: [], newsletters: [] });
 
 const num = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const rec = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -205,6 +211,29 @@ export function articleLines(articles: readonly ReportArticle[], period: Period)
 
 export function newsletterLines(newsletters: readonly ReportNewsletter[], period: Period): string[] {
   return newsletters.filter((row) => inPeriod(row.sent_at, period)).map((row) => `Newsletter envoyée le ${frDay(row.sent_at)} : « ${clean(row.subject, 110)} » (${plural(row.sent_count, "destinataire", "destinataires")}).`);
+}
+
+/**
+ * Bilan de prospection de la période : envois (premiers contacts et relances), réponses et désinscriptions reçues
+ * pendant la période, rebonds définitifs des envois de la période. Chiffres lus, jamais estimés.
+ */
+export function reportProspection(messages: readonly ReportProspectionMessage[], events: readonly { provider_message_id: string | null; event_type: string; detail: string | null }[], period: Period): ReportProspection {
+  const sent = messages.filter((m) => m.state === "sent" && m.sent_at && inPeriod(m.sent_at, period));
+  const ids = new Set(sent.map((m) => m.provider_message_id).filter((id): id is string => Boolean(id)));
+  const bounced = new Set(events.filter((e) => e.event_type === "email.bounced" && (e.detail ?? "").startsWith("Permanent") && e.provider_message_id && ids.has(e.provider_message_id)).map((e) => e.provider_message_id));
+  const answered = (kind: string) => messages.filter((m) => m.replied_at && m.reply_kind === kind && inPeriod(m.replied_at, period)).length;
+  const first = sent.filter((m) => (m.step ?? 1) === 1).length;
+  return { firstContacts: first, followUps: sent.length - first, replies: answered("reply"), stops: answered("stop"), hardBounces: bounced.size };
+}
+
+export function prospectionLines(prospection: ReportProspection | null | undefined): string[] {
+  if (!prospection || prospection.firstContacts + prospection.followUps + prospection.replies + prospection.stops === 0) return [];
+  const p = prospection;
+  const lines = [`${plural(p.firstContacts, "entreprise contactée", "entreprises contactées")} par e-mail (prescripteurs : agences, syndics, architectes…)${p.followUps ? `, ${plural(p.followUps, "relance envoyée", "relances envoyées")}` : ""}.`];
+  lines.push(`${plural(p.replies, "réponse reçue", "réponses reçues")}${p.firstContacts > 0 ? ` (${nf((p.replies / p.firstContacts) * 100, 1)} % des entreprises contactées)` : ""}.`);
+  if (p.stops) lines.push(`${plural(p.stops, "demande", "demandes")} de ne plus être contacté, appliquée${p.stops > 1 ? "s" : ""} aussitôt.`);
+  if (p.hardBounces) lines.push(`${plural(p.hardBounces, "adresse non distribuable", "adresses non distribuables")}, retirée${p.hardBounces > 1 ? "s" : ""} des envois.`);
+  return lines;
 }
 
 const pathOf = (value: string) => {

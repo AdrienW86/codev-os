@@ -105,3 +105,32 @@ test("report gathering reads the new sources read-only and excludes daily GA4 wi
   assert.doesNotMatch(extrasService, /\.insert\(|\.update\(|\.upsert\(|\.delete\(|fetch\(/);
   for (const table of ["metric_snapshots", "performance_audits", "publication_deliveries", "blog_articles", "email_newsletters", "audit_logs"]) assert.match(extrasService, new RegExp(`from\\("${table}"\\)`));
 });
+
+test("prospection e-mail : chiffres de la période seulement, section dans les deux versions du rapport", () => {
+  const month = { start: "2026-12-01", end: "2026-12-31" };
+  const messages = [
+    { state: "sent", step: 1, sent_at: "2026-12-08T15:00:00Z", replied_at: "2026-12-09T08:00:00Z", reply_kind: "reply", provider_message_id: "a" },
+    { state: "sent", step: 1, sent_at: "2026-12-08T15:15:00Z", replied_at: null, reply_kind: null, provider_message_id: "b" },
+    { state: "sent", step: 2, sent_at: "2026-12-15T09:00:00Z", replied_at: "2026-12-16T08:00:00Z", reply_kind: "stop", provider_message_id: "c" },
+    { state: "sent", step: 1, sent_at: "2026-11-28T09:00:00Z", replied_at: "2026-12-02T08:00:00Z", reply_kind: "reply", provider_message_id: "d" },
+    { state: "sent", step: 1, sent_at: "2027-01-02T09:00:00Z", replied_at: null, reply_kind: null, provider_message_id: "e" },
+  ];
+  const events = [{ provider_message_id: "b", event_type: "email.bounced", detail: "Permanent: 550" }, { provider_message_id: "e", event_type: "email.bounced", detail: "Permanent: 550" }];
+  const stats = plain(insights.reportProspection(messages, events, month));
+  assert.deepEqual(stats, { firstContacts: 2, followUps: 1, replies: 2, stops: 1, hardBounces: 1 });
+  const lines = insights.prospectionLines(stats).join(" ");
+  assert.match(lines, /2 entreprises contactées par e-mail.*1 relance envoyée/);
+  assert.match(lines, /2 réponses reçues \(100,0 % des entreprises contactées\)/);
+  assert.match(lines, /1 demande de ne plus être contacté/);
+  assert.match(lines, /1 adresse non distribuable/);
+  assert.deepEqual(plain(insights.prospectionLines(null)), []);
+  assert.deepEqual(plain(insights.prospectionLines({ firstContacts: 0, followUps: 0, replies: 0, stops: 0, hardBounces: 0 })), []);
+
+  const input = { client: { id: "c", name: "Jrenov" }, period: month, projects: [], tasks: [], publications: [], recommendations: [], actions: [], incidents: [], runs: [], siteChecks: [], metrics: [], searchConsole: null,
+    extras: { ...insights.emptyExtras(), prospection: stats } };
+  const report = plain(build.buildReport("monthly", input, "2027-01-01"));
+  assert.equal(report.client.empty, false);
+  assert.match(report.client.sections.find((section) => section.title === "Prospection e-mail").lines.join(" "), /2 entreprises contactées/);
+  assert.ok(report.internal.sections.some((section) => section.title === "Prospection e-mail"));
+  assert.match(report.client.highlights.join(" "), /2 entreprises contactées en prospection/);
+});

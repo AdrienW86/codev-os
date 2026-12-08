@@ -11,7 +11,7 @@ import { addressCheckFresh } from "@/lib/emailing/address-check";
 import { checkAddressesWithDns } from "@/lib/emailing/address-check-dns";
 import { evaluateAcquisitionDispatch } from "./connector-gates";
 import { resolveProspectingSender } from "./prospecting-sender";
-import { activeTransport, readProspectingSender, workspaceProtectedDomains } from "./sender-service";
+import { activeTransport, autoCheckPendingSenders, readProspectingSender, workspaceProtectedDomains } from "./sender-service";
 import { sendSmtpEmail } from "@/lib/providers/smtp";
 import { mailboxForDomain, prospectingMessageId, prospectingTransport, smtpSendingStatus } from "./mailbox";
 import { syncProspectingMailbox, type MailboxSyncResult } from "./mailbox-sync";
@@ -211,17 +211,20 @@ async function reputation(workspaceId: string, now: Date) {
   return { sent: (data ?? []).length, hardBounces, complaints };
 }
 
-type TickResult = { workspaces: number; sent: number; failed: number; skipped: number; stopped: number; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } };
+type SenderCheck = Awaited<ReturnType<typeof autoCheckPendingSenders>> | { error: true };
+type TickResult = { workspaces: number; sent: number; failed: number; skipped: number; stopped: number; senderCheck?: SenderCheck; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } };
 
-export async function runProspectingSendTick(now = new Date()): Promise<TickResult | { disabled: true; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } }> {
+export async function runProspectingSendTick(now = new Date()): Promise<TickResult | { disabled: true; senderCheck?: SenderCheck; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } }> {
   // Boîte de prospection lue d'abord (réponses, « STOP », rebonds), même hors créneau ou envois coupés : une demande
   // d'arrêt est appliquée au plus tard au passage suivant, et un rebond compte avant les envois de ce passage.
+  // Expéditeurs en attente : boîte et DNS revérifiés seuls toutes les heures (aucun envoi n'est activé par ce contrôle).
+  const senderCheck = await autoCheckPendingSenders(now).catch(() => ({ error: true as const }));
   const mailbox = await syncProspectingMailbox(now).catch(() => { console.error("[acquisition] Lecture de la boîte de prospection impossible."); return { error: true as const }; });
   // Cycle mensuel (préparation au 20e jour, validation automatique après 5 jours sans réponse) : ne fait qu'écrire des
   // brouillons et des validations ; l'envoi reste soumis à tous les verrous ci-dessous.
   const plan = await runSendPlanCycle(now).catch(() => { console.error("[acquisition] Cycle mensuel de prospection impossible."); return { error: true as const }; });
-  const result: TickResult = { workspaces: 0, sent: 0, failed: 0, skipped: 0, stopped: 0, mailbox, plan };
-  if (!serverSendingStatus().enabled || !oauthBaseUrl()) return { disabled: true, mailbox, plan };
+  const result: TickResult = { workspaces: 0, sent: 0, failed: 0, skipped: 0, stopped: 0, senderCheck, mailbox, plan };
+  if (!serverSendingStatus().enabled || !oauthBaseUrl()) return { disabled: true, senderCheck, mailbox, plan };
   const { data, error } = await db().from("acquisition_workspaces").select(WORKSPACE_COLUMNS).eq("sending_enabled", true).eq("emergency_stop", false).limit(20);
   if (error) throw new Error("acquisition_workspaces_unavailable");
   // Envoi interrompu (passage coupé) depuis plus de 30 min. Resend : remis en file, sa clé d'idempotence (24 h) empêche

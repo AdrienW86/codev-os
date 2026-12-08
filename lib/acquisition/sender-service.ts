@@ -16,6 +16,9 @@ const db = () => getSupabaseServerClient() as unknown as SupabaseClient;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Outcome = { ok: boolean; message: string };
 type Admin = Actor & { kind: "admin" };
+const SYSTEM: Actor = { kind: "system", worker: "acquisition-sender-check" };
+/** Contrôle automatique d'une boîte en attente : au plus une fois par heure et par expéditeur. */
+export const AUTO_CHECK_INTERVAL_MS = 60 * 60_000;
 
 /** Domaines à protéger pour un espace : EMAIL_FROM, site du client et domaine de ses newsletters. */
 export async function workspaceProtectedDomains(workspaceId: string): Promise<string[]> {
@@ -126,6 +129,40 @@ export async function checkProspectingSenderDomain(actor: Admin, workspaceId: st
     : { ok: true, message: `Domaine ${domain.name} : ${domain.records.length} enregistrement(s) DNS à créer chez le registrar, plus l'enregistrement DMARC conseillé, puis relancez la vérification (jusqu'à 48 h de propagation).` };
 }
 
+/**
+ * Planificateur : vérifie seul la boîte et le DNS des expéditeurs Infomaniak encore en attente (connexion SMTP/IMAP, SPF,
+ * MX), sans attendre un clic dans l'écran Expéditeur. N'active jamais les envois : l'expéditeur passe seulement « prêt ».
+ * Un échec est horodaté (contrôle suivant une heure plus tard) et son motif est écrit dans le journal d'audit.
+ */
+export async function autoCheckPendingSenders(now = new Date()): Promise<{ checked: number; ready: number; failed: number }> {
+  const result = { checked: 0, ready: 0, failed: 0 };
+  if (prospectingTransport() !== "smtp") return result;
+  const { data, error } = await db().from("acquisition_senders").select("id,workspace_id,domain_checked_at")
+    .eq("provider", "infomaniak").eq("status", "verification_pending").limit(20);
+  if (error) return result;
+  const due = ((data ?? []) as { id: string; workspace_id: string; domain_checked_at: string | null }[])
+    .filter((row) => !row.domain_checked_at || now.getTime() - Date.parse(row.domain_checked_at) >= AUTO_CHECK_INTERVAL_MS).slice(0, 3);
+  for (const row of due) {
+    result.checked += 1;
+    const sender = await readProspectingSender(row.workspace_id).catch(() => null);
+    let outcome: Outcome;
+    if (!sender?.sending_domain) outcome = { ok: false, message: "Expéditeur sans domaine d'envoi." };
+    else {
+      const check = checkProspectingDomain(sender.sending_domain, await workspaceProtectedDomains(row.workspace_id));
+      outcome = check.ok ? await checkMailboxSender(SYSTEM, row.workspace_id, sender, sender.sending_domain).catch(() => ({ ok: false, message: "Contrôle impossible." })) : { ok: false, message: check.reason };
+    }
+    const { data: after } = await db().from("acquisition_senders").select("status").eq("id", row.id).maybeSingle();
+    if ((after as { status?: string } | null)?.status === "ready") { result.ready += 1; continue; }
+    result.failed += 1;
+    if (!outcome.ok) {
+      const stamp = now.toISOString();
+      await db().from("acquisition_senders").update({ domain_checked_at: stamp, updated_at: stamp }).eq("id", row.id).eq("status", "verification_pending");
+      await writeAudit(SYSTEM, { action: "acquisition_sender.domain_checked", resource_type: "acquisition_workspace", resource_id: row.workspace_id, metadata: { status: "failed", reason: outcome.message.slice(0, 300), provider: "infomaniak" } }).catch(() => undefined);
+    }
+  }
+  return result;
+}
+
 const records = (lookup: Promise<string[][]>) => lookup.then((rows) => rows.map((parts) => parts.join(""))).catch(() => [] as string[]);
 
 /**
@@ -133,7 +170,7 @@ const records = (lookup: Promise<string[][]>) => lookup.then((rows) => rows.map(
  * réponses, un « STOP » ne serait pas appliqué), le SPF doit autoriser Infomaniak et le domaine recevoir du courrier (MX).
  * DKIM (à activer dans le Manager Infomaniak) et DMARC sont affichés comme recommandations.
  */
-async function checkMailboxSender(actor: Admin, workspaceId: string, sender: ProspectingSender, domain: string): Promise<Outcome> {
+async function checkMailboxSender(actor: Actor, workspaceId: string, sender: ProspectingSender, domain: string): Promise<Outcome> {
   const box = mailboxForDomain(domain);
   const names = mailboxEnvNames(domain);
   if (sender.provider !== "infomaniak") return { ok: false, message: "Enregistrez à nouveau l'expéditeur : il passe sur la boîte Infomaniak (SMTP)." };

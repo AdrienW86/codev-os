@@ -6,6 +6,7 @@ import type { LocalDashboard } from "@/lib/local-geogrid/dashboard";
 import { geogridCenterLabel, geogridTone, type GeogridSnapshot } from "@/lib/local-geogrid/model";
 import { sourceLabels } from "@/lib/local-competition/model";
 import { CompetitorMapSection } from "./competitor-map";
+import { CompetitorStrategySection } from "./competitor-strategy";
 import { GeogridSummaryText } from "./geogrid-summary";
 import { StreetMap } from "./street-map";
 
@@ -49,6 +50,7 @@ export function LocalDashboardView({ state, clients, current }: { state: LocalDa
         {clients.map((client) => <Link key={client.id} href={client.href} aria-current={client.id === current ? "page" : undefined}
           className={`rounded-full border px-3 py-1 text-sm ${client.id === current ? "border-accent bg-accent/10 text-accent" : "border-border text-muted hover:text-foreground"}`}>{client.name}</Link>)}
       </nav>
+      <CompetitorStrategySection report={state.strategy} clientName={clientName} />
       {state.profile && (
         <section id="fiche-google" className="scroll-mt-24">
           <h2 className="mb-3 text-lg font-semibold">Fiche Google</h2>

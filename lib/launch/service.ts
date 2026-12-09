@@ -21,6 +21,7 @@ import { syncGoogleAnalytics } from "@/lib/integrations/google-analytics/sync";
 import { runLocalSeoTick, productionLocalSeoDeps } from "@/lib/local-seo/service";
 import { runLocalCompetitionTick, productionLocalCompetitionDeps } from "@/lib/local-competition/service";
 import { runLocalGeogridTick, productionLocalGeogridDeps } from "@/lib/local-geogrid/service";
+import { runCompetitorStrategyTick, productionCompetitorStrategyDeps } from "@/lib/competitor-strategy/service";
 import { runAiModeTick, productionAiModeDeps } from "@/lib/ai-mode/service";
 import { readAiModeSnapshot } from "@/lib/ai-mode/model";
 import { runCompetitorWatchTick, productionCompetitorWatchDeps, launchAdsMap } from "@/lib/competitor-watch/service";
@@ -114,6 +115,7 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "local-seo": return { ok: true, message: count(await runLocalSeoTick(now, productionLocalSeoDeps(), { clientId: need() }), ["collected", "failed", "alerts"]) };
     case "local-competition": return { ok: true, message: count(await runLocalCompetitionTick(now, productionLocalCompetitionDeps(), { clientId: need() }), ["collected", "failed", "alerts"]) };
     case "local-geogrid": return { ok: true, message: count(await runLocalGeogridTick(now, productionLocalGeogridDeps(), { clientId: need() }), ["collected", "points", "failed"]) };
+    case "competitor-strategy": { const r = await runCompetitorStrategyTick(now, productionCompetitorStrategyDeps(), { clientId: need() }); return r.planned ? { ok: true, message: `Plan d’attaque recalculé : ${r.targets ?? 0} commune(s) à conquérir.` } : { ok: false, message: r.disabled ? "Agent SEO en pause : plan non calculé." : r.failed ? "Plan non calculé (communes introuvables ou lecture impossible) : nouvel essai plus tard." : "Aucune carte Google Maps de moins de 14 jours pour ce client : lancez d’abord la carte de positions." }; }
     case "ai-mode": return { ok: true, message: count(await runAiModeTick(now, productionAiModeDeps(), { clientId: need() }).then((r) => ({ ...r, aiMode: r.checked })), ["aiMode", "cited", "failed"]) };
     case "google-reviews": return { ok: true, message: count(await runGoogleReviewsTick(now, productionReviewsDeps(), { clientId: need(), deadline: Date.now() + 100_000 }), ["newReviews", "negatives", "drafted", "published", "requestsSent", "failed"]), href: `/avis?client=${clientId}` };
     case "competitor-watch": { const r = await runCompetitorWatchTick(now, productionCompetitorWatchDeps(), { clientId: need() }); return { ok: true, message: count(r, ["reports", "recommendations", "failed"]) + rankLaunchNote(r.ranks) }; }

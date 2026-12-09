@@ -54,7 +54,7 @@ export function unsupportedClaims(text:string,facts:string):string[]{
 // produits par le modèle de vision à partir de l'image (qui peut contenir du texte : devis, prix, garantie) : ce ne sont
 // jamais des faits autorisés, seulement un contexte non fiable pour choisir la photo.
 export function factsOf(input:AgentV2GeneratorInput):string{
- return [input.client.name,input.client.activity??'',input.client.zone??'',input.project.name,...input.services,...(input.priorityTopics??[]),input.rules,...input.channelRules.map(c=>c.rules),...(input.confirmedFacts??[])].join('\n');
+ return [input.client.name,input.client.activity??'',input.client.zone??'',input.project.name,...input.services,...(input.priorityTopics??[]),...(input.localTargets??[]).map(t=>t.place),input.rules,...input.channelRules.map(c=>c.rules),...(input.confirmedFacts??[])].join('\n');
 }
 // Faits d'une préparation : ceux du client, plus le chantier confirmé de la SEULE photo choisie (lot 2). Le chantier
 // d'une autre photo n'est jamais citable : une commune ou une intervention ne passe pas d'une photo à l'autre.

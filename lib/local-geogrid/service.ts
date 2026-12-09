@@ -104,7 +104,7 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
    const key=geogridKey(keyword),k=`${target.clientId}|${key}`;
    if(openKeys.has(k))continue;
    // Grille centrée sur les concurrents alors que la fiche est désormais localisée : relevée de nouveau sans attendre la semaine.
-   const recentered=center.origin==='listing'&&lastOrigin.get(k)==='competitors';
+   const recentered=(center.origin==='listing'&&lastOrigin.get(k)==='competitors')||(center.origin==='zone'&&lastOrigin.get(k)!=='zone');
    if(Boolean(options.clientId)||geogridDue({lastAt:recentered?null:lastAt.get(k)??null,lastFailureAt:lastFailure.get(k)??null},now))due.push({target,keyword,key,center});
   }
  }

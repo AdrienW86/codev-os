@@ -13,7 +13,8 @@ export const GEOGRID_RETRY_HOURS = 24;
 export type GeoPoint = { lat: number; lng: number };
 export type GeogridSnapshot = {
   version: 1; keyword: string; checkedAt: string; size: number; spacingKm: number; depth: number;
-  center: GeoPoint & { origin: "listing" | "competitors" };
+  /** zone = fiche Google placée loin de la zone de clientèle (siège, adresse masquée) : grille centrée sur les concurrents ; listingKm = distance de la fiche. */
+  center: GeoPoint & { origin: "listing" | "competitors" | "zone"; listingKm?: number };
   /** Position par point, ligne par ligne du nord au sud, d'ouest en est ; null = au-delà de 20 ou non relevé. */
   cells: (number | null)[];
   /** Points dont le relevé a échoué (comptés à part, jamais comme « absent »). */
@@ -86,18 +87,32 @@ export function readListingLocation(value: unknown): ListingLocation | null {
  * Centre : coordonnées de la fiche (relevé DataForSEO « métier ville », sinon recherche sur le nom de l'entreprise),
  * sinon barycentre des concurrents relevés ; null sinon.
  */
-export function geogridCenter(snapshot: unknown, located: ListingLocation | null = null): (GeoPoint & { origin: "listing" | "competitors" }) | null {
+export function geogridCenter(snapshot: unknown, located: ListingLocation | null = null): (GeoPoint & { origin: "listing" | "competitors" | "zone"; listingKm?: number }) | null {
   const data = snapshot && typeof snapshot === "object" ? snapshot as Record<string, unknown> : {};
   const client = data.client && typeof data.client === "object" ? data.client as Record<string, unknown> : {};
-  if (finite(client.lat, 90) && finite(client.lng, 180)) return { lat: client.lat, lng: client.lng, origin: "listing" };
-  if (located?.found) return { lat: located.found.lat, lng: located.found.lng, origin: "listing" };
+  const listing = finite(client.lat, 90) && finite(client.lng, 180) ? { lat: client.lat, lng: client.lng } : located?.found ? { lat: located.found.lat, lng: located.found.lng } : null;
   const points = (Array.isArray(data.competitors) ? data.competitors : []).flatMap((row) => {
     const r = row && typeof row === "object" ? row as Record<string, unknown> : {};
     return finite(r.lat, 90) && finite(r.lng, 180) ? [{ lat: r.lat, lng: r.lng }] : [];
   });
-  if (points.length < 2) return null;
   const round = (v: number) => Math.round(v * 1e6) / 1e6;
-  return { lat: round(points.reduce((s, p) => s + p.lat, 0) / points.length), lng: round(points.reduce((s, p) => s + p.lng, 0) / points.length), origin: "competitors" };
+  const zone = points.length >= 2 ? { lat: round(points.reduce((s, p) => s + p.lat, 0) / points.length), lng: round(points.reduce((s, p) => s + p.lng, 0) / points.length) } : null;
+  if (listing) {
+    // Fiche placée loin des concurrents de « métier ville » (adresse du siège, zone de service, adresse masquée) : la grille
+    // autour de la fiche tomberait hors de la zone de clientèle (Google n'y montre aucune fiche). Centrée sur la zone.
+    const km = zone ? Math.round(distanceKm(listing, zone) * 10) / 10 : 0;
+    return zone && km > GEOGRID_FAR_LISTING_KM ? { ...zone, origin: "zone", listingKm: km } : { ...listing, origin: "listing" };
+  }
+  return zone ? { ...zone, origin: "competitors" } : null;
+}
+/** Au-delà, la fiche est jugée hors de la zone de clientèle (la grille couvre 9 × 9 km). */
+export const GEOGRID_FAR_LISTING_KM = 20;
+const distanceKm = (a: GeoPoint, b: GeoPoint) => Math.hypot((a.lat - b.lat) * 111.32, (a.lng - b.lng) * 111.32 * Math.cos((a.lat * Math.PI) / 180));
+/** Phrase courte sur le centre de la grille, pour l'écran et le PDF. */
+export function geogridCenterLabel(center: GeogridSnapshot["center"], who = "la fiche du client"): string {
+  if (center.origin === "listing") return `centrée sur ${who}`;
+  if (center.origin === "zone") return `centrée sur la zone des concurrents, là où cherchent les clients (${who} est placée à ${String(center.listingKm ?? "?").replace(".", ",")} km de là sur Google Maps)`;
+  return `centrée sur les concurrents (${who} n'a pas été retrouvée sur Google Maps)`;
 }
 
 /** 49 points, du nord-ouest au sud-est, espacés de spacingKm (correction de longitude selon la latitude). */
@@ -116,7 +131,7 @@ export function geogridDue(input: { lastAt: string | null; lastFailureAt: string
 }
 
 /** Synthèse : points où la fiche apparaît, points en top 3, position moyenne sur les points où elle apparaît. */
-export function buildGeogrid(input: { keyword: string; center: GeoPoint & { origin: "listing" | "competitors" }; ranks: (number | null | undefined)[]; now: Date;
+export function buildGeogrid(input: { keyword: string; center: GeoPoint & { origin: "listing" | "competitors" | "zone"; listingKm?: number }; ranks: (number | null | undefined)[]; now: Date;
   /** Résultats par point (même ordre que ranks) et prédicat « cette fiche est le client » : alimentent la carte des concurrents. */
   serps?: (PointSerp | null | undefined)[]; isClient?: (listing: PointSerp["listings"][number]) => boolean }): GeogridSnapshot {
   const cells: (number | null)[] = [], failed: number[] = [];
@@ -215,7 +230,7 @@ export function readGeogrid(value: unknown): GeogridSnapshot | null {
   const ranked = cells.filter((cell): cell is number => cell !== null);
   return {
     version: 1, keyword: clean(d.keyword, 60), checkedAt: d.checkedAt, size, spacingKm: finite(d.spacingKm, 50) ? d.spacingKm : GEOGRID_SPACING_KM, depth: typeof d.depth === "number" ? d.depth : GEOGRID_DEPTH,
-    center: { lat: c.lat, lng: c.lng, origin: c.origin === "listing" ? "listing" : "competitors" }, cells, failed,
+    center: { lat: c.lat, lng: c.lng, origin: c.origin === "listing" ? "listing" : c.origin === "zone" ? "zone" : "competitors", ...(c.origin === "zone" && finite(c.listingKm, 20000) ? { listingKm: c.listingKm } : {}) }, cells, failed,
     found: ranked.length, top3: ranked.filter((rank) => rank <= 3).length, average: ranked.length ? Math.round((ranked.reduce((a, b) => a + b, 0) / ranked.length) * 10) / 10 : null,
     ...readLayer(d, cells.length),
   };

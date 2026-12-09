@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Panel } from "@/components/ui/primitives";
-import { advertiserStats, rivalStats, type GeogridSnapshot } from "@/lib/local-geogrid/model";
+import { advertiserStats, geogridCenterLabel, rivalStats, type GeogridSnapshot } from "@/lib/local-geogrid/model";
 import { GeogridSummaryText } from "./geogrid-summary";
 import { StreetMap } from "./street-map";
 
@@ -24,7 +24,7 @@ export function CompetitorMap({ grid, clientName }: { grid: GeogridSnapshot; cli
       <h3 className="text-sm font-semibold">« {grid.keyword} »</h3>
       <GeogridSummaryText grid={grid} clientName={clientName} />
       <p className="mt-1 text-xs text-muted">
-        {grid.size} × {grid.size} points sur {fr((grid.size - 1) * grid.spacingKm)} km{grid.center.origin === "competitors" ? " · centré sur les concurrents (fiche du client non localisée)" : " · centré sur la fiche du client"}
+        {grid.size} × {grid.size} points sur {fr((grid.size - 1) * grid.spacingKm)} km · {geogridCenterLabel(grid.center)}
       </p>
       <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <div className="w-full max-w-md">

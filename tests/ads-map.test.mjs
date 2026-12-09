@@ -102,9 +102,15 @@ test("service: manual launch for a client without Google Ads; refused without zo
   const full = createFakeSupabase({ metric_snapshots: [{ id: "g", client_id: "c1", provider: "local-geogrid", metric_key: "k:couvreur", fetched_at: now.toISOString(), data: { keyword: "couvreur", center: { lat: 45.78, lng: 4.96, origin: "listing" } } }], audit_logs: [], client_connections: [] });
   const launched = await service().runAdsMapTick(now, { db: full.client, transport }, context);
   assert.equal(launched.posted, 1); assert.equal(launched.searches, 25, "map searches used when none chosen");
+  // Fiche loin de la zone : la carte Maps en file (centre « zone ») l'emporte sur les anciennes grilles centrées sur la fiche.
+  const zoned = createFakeSupabase({ metric_snapshots: [{ id: "g", client_id: "c2", provider: "local-geogrid", metric_key: "k:x", fetched_at: now.toISOString(), data: { keyword: "dératisation", center: { lat: 42.785, lng: 2.453, origin: "listing" } } }],
+    audit_logs: [{ id: "a", action: "local_geogrid.queued", resource_id: "c2", created_at: now.toISOString(), metadata: { center: { lat: 42.685, lng: 2.909, origin: "zone", listingKm: 37.6 } } }], client_connections: [] });
+  const z = await service().runAdsMapTick(now, { db: zoned.client, transport }, { ...context, targets: [{ ...context.targets[0], clientId: "c2" }], clientId: "c2" });
+  assert.equal(z.posted, 1);
+  assert.equal(posts.at(-1)[12].lat, 42.685); assert.equal(zoned.tables.metric_snapshots.find((r) => r.provider === "ads-map").data.center.listingKm, 37.6);
   const capped = createFakeSupabase({ metric_snapshots: [1, 2, 3].map((i) => ({ id: `m${i}`, client_id: "c1", provider: "ads-map", metric_key: "monthly", fetched_at: new Date(now.getTime() - i * 86_400_000).toISOString(), data: {} })), audit_logs: [], client_connections: [] });
   const limit = await service().runAdsMapTick(now, { db: capped.client, transport }, context);
-  assert.equal(limit.problem, "limit"); assert.equal(posts.length, 1);
+  assert.equal(limit.problem, "limit"); assert.equal(posts.length, 2);
 });
 
 test("wiring: launch entry, result anchor, panel in the Concurrence tab, PDF pages", () => {

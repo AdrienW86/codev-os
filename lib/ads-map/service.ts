@@ -72,10 +72,15 @@ export async function runAdsMapTick(now:Date,deps:AdsMapDeps,context:AdsMapConte
 }
 
 async function post(deps:AdsMapDeps,target:LocalTarget,settings:WatchSettings,now:Date):Promise<{ok:true;searches:number;capped?:boolean}|{ok:false;problem:ProviderProblem|'no_zone'|'no_keyword'}>{
- const grids=await deps.db.from('metric_snapshots').select('data').eq('client_id',target.clientId).eq('provider','local-geogrid').order('fetched_at',{ascending:false}).limit(6);
+ const [grids,queued]=await Promise.all([
+  deps.db.from('metric_snapshots').select('data').eq('client_id',target.clientId).eq('provider','local-geogrid').order('fetched_at',{ascending:false}).limit(6),
+  // Centre choisi pour la prochaine carte Maps (déjà en file) : à jour même si aucune grille n'est encore assemblée.
+  deps.db.from('audit_logs').select('metadata').eq('action','local_geogrid.queued').eq('resource_id',target.clientId).order('created_at',{ascending:false}).limit(1),
+ ]);
  const rows=(grids.error?[]:grids.data??[]) as {data?:{center?:unknown;keyword?:unknown}}[];
- // Zone : centre de la dernière carte Google Maps (zone de clientèle, sinon fiche, sinon concurrents).
- const center=adsMapCenter(rows.map(row=>row.data?.center));
+ const latestQueued=((queued.error?[]:queued.data??[]) as {metadata?:{center?:unknown}|null}[])[0]?.metadata?.center;
+ // Zone : zone de clientèle d'abord (carte en file ou relevée), sinon fiche, sinon concurrents.
+ const center=adsMapCenter([latestQueued,...rows.map(row=>row.data?.center)]);
  if(!center)return {ok:false,problem:'no_zone'};
  const keywords=adsMapKeywords(settings.mapKeywords??[],rows.flatMap(row=>typeof row.data?.keyword==='string'?[row.data.keyword]:[]));
  if(!keywords.length)return {ok:false,problem:'no_keyword'};

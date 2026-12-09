@@ -31,10 +31,10 @@ test("decision: assemble when all points are back, or after 3 h with some; aband
   assert.equal(g.queueDecision({ ready: 0, total: 49, postedAt, now: at(24) }), "expire");
 });
 
-function harness() {
+function harness(competition = { client: { lat: 42.78, lng: 2.89 }, competitors: [] }) {
   const db = createFakeSupabase({
     clients: [{ id: C1, name: "PN", company_name: "Protection Nuisibles", activity: "Lutte anti-nuisibles", geographic_area: "Perpignan", website: "https://protection-nuisibles.fr" }],
-    metric_snapshots: [{ client_id: C1, provider: "local-competition", metric_key: "dataforseo-maps", period_end: "2026-11-30", fetched_at: "2026-11-30T09:00:00Z", data: { client: { lat: 42.78, lng: 2.89 }, competitors: [] } }],
+    metric_snapshots: [{ client_id: C1, provider: "local-competition", metric_key: "dataforseo-maps", period_end: "2026-11-30", fetched_at: "2026-11-30T09:00:00Z", data: competition }],
     audit_logs: [],
   });
   const svc = loadTs("lib/local-geogrid/service.ts", {
@@ -121,4 +121,21 @@ test("transport: one POST for the batch (priority 1, tag), GET for ready list an
   assert.deepEqual(plain(calls[0].body), [{ keyword: "couvreur", location_coordinate: "42.700000,2.900000,14z", language_code: "fr", device: "mobile", os: "android", depth: 20, priority: 1, tag: `geogrid|${C1}|k:couvreur|0|abcdef12` }]);
   assert.ok(calls.every((c) => c.auth === `Basic ${Buffer.from("l:p").toString("base64")}`));
   assert.equal(t.localCompetitionTransport({}, fetchImpl).mapsQueue, null);
+});
+
+test("service: a grid centred on the customers' zone is posted once, then waits and is assembled (no re-post every tick)", async () => {
+  const h = harness({ client: { lat: 42.785, lng: 2.453 }, competitors: [{ lat: 42.70, lng: 2.89 }, { lat: 42.68, lng: 2.92 }] });
+  h.log.readyLimit = 0;
+  const s1 = await h.svc.runLocalGeogridTick(h.clock.now, { db: h.db.client, transport: h.transport, meter: h.meter });
+  assert.equal(s1.queued, 1);
+  const queued = h.db.tables.audit_logs.find((r) => r.action === "local_geogrid.queued");
+  assert.equal(queued.metadata.center.origin, "zone"); assert.ok(queued.metadata.center.listingKm > 20);
+  h.clock.now = new Date("2026-12-01T10:15:00Z");
+  const s2 = await h.svc.runLocalGeogridTick(h.clock.now, { db: h.db.client, transport: h.transport, meter: h.meter });
+  assert.equal(s2.waiting, 1); assert.equal(h.log.post, 1, "the zone batch is recognised as open, not paid again");
+  h.log.readyLimit = 49; h.clock.now = new Date("2026-12-01T10:30:00Z");
+  const s3 = await h.svc.runLocalGeogridTick(h.clock.now, { db: h.db.client, transport: h.transport, meter: h.meter });
+  assert.equal(s3.collected, 1); assert.equal(h.log.post, 1);
+  const row = h.db.tables.metric_snapshots.find((r) => r.provider === "local-geogrid");
+  assert.equal(row.data.center.origin, "zone"); assert.ok(row.data.center.listingKm > 20);
 });

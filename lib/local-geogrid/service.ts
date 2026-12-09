@@ -155,8 +155,9 @@ type Batch={clientId:string;key:string;keyword:string;batch:string;points:number
 function readBatch(clientId:string|null,metadata:unknown,at:string):Batch|null{
  const m=(metadata??{}) as Record<string,unknown>,c=(m.center??{}) as Record<string,unknown>;
  if(!clientId||typeof m.key!=='string'||typeof m.keyword!=='string'||typeof m.batch!=='string'||typeof m.points!=='number')return null;
- if(typeof c.lat!=='number'||typeof c.lng!=='number'||(c.origin!=='listing'&&c.origin!=='competitors'))return null;
- return {clientId,key:m.key,keyword:m.keyword,batch:m.batch,points:m.points,center:{lat:c.lat,lng:c.lng,origin:c.origin},at};
+ // « zone » compris : sans elle, le lot d'une grille centrée sur la zone n'était pas reconnu et repartait à chaque passage.
+ if(typeof c.lat!=='number'||typeof c.lng!=='number'||(c.origin!=='listing'&&c.origin!=='competitors'&&c.origin!=='zone'))return null;
+ return {clientId,key:m.key,keyword:m.keyword,batch:m.batch,points:m.points,center:{lat:c.lat,lng:c.lng,origin:c.origin,...(typeof c.listingKm==='number'?{listingKm:c.listingKm}:{})},at};
 }
 
 // Mode Standard : 1) assemble au plus une grille dont les points sont revenus ; 2) envoie la grille suivante (un seul envoi
@@ -207,7 +208,7 @@ async function runQueued(now:Date,deps:LocalGeogridDeps,queue:MapsQueue,ctx:{sum
  // Moins de la moitié des points acceptés : la grille ne pourrait pas être assemblée, échec journalisé (nouvel essai dans 24 h).
  if(accepted<=points.length/2){summary.failed++;await writeAudit(ACTOR,{action:FAILURE_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,failed:points.length,queue:true,accepted,...dataForSeoCodes(reply?.status??null,reply?.body)}}).catch(()=>undefined);return summary;}
  // Sans cette trace, le lot payé serait renvoyé au passage suivant : à défaut, un échec bloque la recherche 24 h.
- await writeAudit(ACTOR,{action:POSTED_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,keyword:next.keyword,batch,points:points.length,accepted,center:{lat:next.center.lat,lng:next.center.lng,origin:next.center.origin}}})
+ await writeAudit(ACTOR,{action:POSTED_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,keyword:next.keyword,batch,points:points.length,accepted,center:{lat:next.center.lat,lng:next.center.lng,origin:next.center.origin,...(next.center.listingKm!==undefined?{listingKm:next.center.listingKm}:{})}}})
   .catch(()=>writeAudit(ACTOR,{action:FAILURE_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,failed:points.length,queue:true,untracked:true}}).catch(()=>undefined));
  summary.queued++;
  return summary;

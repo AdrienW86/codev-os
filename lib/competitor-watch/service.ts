@@ -22,6 +22,8 @@ import {structuredResponse,withAiScope} from '@/lib/ai/metered';
 import {withCharter} from '@/lib/harness/charter';
 import {productionCompetitorRanksDeps,runCompetitorRanksTick,type CompetitorRanksDeps,type CompetitorRanksSummary} from '@/lib/competitor-ranks/service';
 import {RANKS_PROVIDER,RANKS_WEEKLY,ranksAsSerp,readRanksReport} from '@/lib/competitor-ranks/model';
+import {runAdsMapTick,type AdsMapDeps,type AdsMapSummary} from '@/lib/ads-map/service';
+import {ranksTransport} from '@/lib/integrations/dataforseo-queue';
 import {
  PLACES_RETENTION_DAYS,WATCH_METRIC,WATCH_PROVIDER,WATCH_SYNTHESIS_INSTRUCTIONS,anonymizeReport,buildWatchReport,pickCompetitionPair,preferredChildSitemaps,
  readOrganicSerp,readSettings,readSitemapEntries,readWatchReport,trackedCompetitors,validateWatchSynthesis,watchDue,watchKeywords,watchSynthesisPayload,watchSynthesisSchema,
@@ -34,7 +36,7 @@ export const WATCH_SETTINGS_TABLE='client_competitor_watch';
 const ORGANIC_TASK_USD=estimateTaskUsd('live',20);
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 
-export type CompetitorWatchSummary={disabled?:'agent';reports:number;failed:number;pending:number;recommendations:number;anonymized:number;ai:number;ranks?:CompetitorRanksSummary|{error:true}};
+export type CompetitorWatchSummary={disabled?:'agent';reports:number;failed:number;pending:number;recommendations:number;anonymized:number;ai:number;ranks?:CompetitorRanksSummary|{error:true};adsMap?:AdsMapSummary|{error:true}};
 type Page={status:number|null;body:string};
 export type CompetitorWatchDeps={
  db:SupabaseClient;serp:OrganicSearch|null;
@@ -44,10 +46,16 @@ export type CompetitorWatchDeps={
  synthesize:(clientId:string,report:WatchReport)=>Promise<{summary:string|null;reason?:string}>;
  /** Suivi hebdomadaire des positions Google (absent = non lancé). */
  ranks?:CompetitorRanksDeps|null;
+ /** Carte des annonces Google (absent = non lancée). */
+ adsMap?:AdsMapDeps|null;
 };
 export function productionCompetitorWatchDeps():CompetitorWatchDeps{
  const db=getSupabaseServerClient() as unknown as SupabaseClient;
- return {db,serp:organicSerpTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),meter:dataForSeoMeter(db),fetchPage:fetchSitePage,synthesize:synthesizeWatch,ranks:productionCompetitorRanksDeps(db,dataForSeoMeter(db))};
+ return {db,serp:organicSerpTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),meter:dataForSeoMeter(db),fetchPage:fetchSitePage,synthesize:synthesizeWatch,ranks:productionCompetitorRanksDeps(db,dataForSeoMeter(db)),adsMap:productionAdsMapDeps(db)};
+}
+export function productionAdsMapDeps(db?:SupabaseClient):AdsMapDeps{
+ const client=db??getSupabaseServerClient() as unknown as SupabaseClient;
+ return {db:client,transport:ranksTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),meter:dataForSeoMeter(client)};
 }
 
 type ClientRow={id:string;name:string|null;company_name:string|null;activity:string|null;geographic_area:string|null;website:string|null};
@@ -57,6 +65,15 @@ export async function loadWatchSettings(db:SupabaseClient):Promise<{installed:bo
  const {data,error}=await db.from(WATCH_SETTINGS_TABLE).select('*').limit(1000);
  if(error){if(missingTable(error))return {installed:false,byClient:new Map()};throw Error('competitor watch settings read');}
  return {installed:true,byClient:new Map(((data??[]) as {client_id:string}[]).map(row=>[row.client_id,readSettings(row)]))};
+}
+
+/** Lancement manuel de la carte des annonces Google pour un client (même dépôt que le passage programmé). */
+export async function launchAdsMap(clientId:string,now=new Date(),deps:AdsMapDeps=productionAdsMapDeps()):Promise<AdsMapSummary&{ineligible?:boolean}>{
+ const [clients,settings]=await Promise.all([deps.db.from('clients').select('id,name,company_name,activity,geographic_area,website').eq('id',clientId).limit(1),loadWatchSettings(deps.db)]);
+ if(clients.error)throw Error('ads map client read');
+ const targets=((clients.data??[]) as ClientRow[]).map(competitionTarget).filter((t):t is LocalTarget=>t!==null);
+ if(!targets.length)return {posted:0,searches:0,collected:0,waiting:0,failed:0,ineligible:true};
+ return runAdsMapTick(now,deps,{targets,settingsOf:id=>settings.byClient.get(id)??readSettings(null),clientId});
 }
 
 // options.clientId : lancement manuel pour ce client, sans attendre l'échéance (réglage « désactivé » respecté).
@@ -81,6 +98,8 @@ export async function runCompetitorWatchTick(now=new Date(),deps:CompetitorWatch
  const targets=((clients.data??[]) as ClientRow[]).map(competitionTarget).filter((t):t is LocalTarget=>t!==null);
  // Positions Google de la semaine (dépôt et récupération des relevés DataForSEO) : un échec n'arrête pas la veille du mois.
  if(deps.ranks)summary.ranks=await runCompetitorRanksTick(now,deps.ranks,{targets,settingsOf,clientId:options.clientId}).catch(()=>({error:true as const}));
+ // Carte des annonces Google : récupération à chaque passage, dépôt mensuel (la veille manuelle ne la relance pas).
+ if(deps.adsMap)summary.adsMap=await runAdsMapTick(now,deps.adsMap,{targets,settingsOf}).catch(()=>({error:true as const}));
  const due=targets.filter(t=>settingsOf(t.clientId).enabled&&(!options.clientId||t.clientId===options.clientId))
   .filter(t=>Boolean(options.clientId)||watchDue({lastAt:lastAt.get(t.clientId)??null,lastFailureAt:lastFailure.get(t.clientId)??null},now))
   .sort((a,b)=>(lastAt.get(a.clientId)??'').localeCompare(lastAt.get(b.clientId)??''));

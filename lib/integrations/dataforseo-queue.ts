@@ -17,12 +17,15 @@ export type RanksTransport={
   * la carte Google Maps) ; les annonces Google Ads ciblées sur la ville ne s'affichent qu'aux internautes de la zone.
   */
  post:(keywords:readonly string[],near?:{lat:number;lng:number}|null)=>Promise<{status:number;body:unknown}>;
+ /** Dépose une recherche par point (carte des annonces Google) : chaque tâche part de son propre point, 100 au plus. */
+ postAt:(jobs:readonly {keyword:string;lat:number;lng:number}[])=>Promise<{status:number;body:unknown}>;
  /** Résultat d'une tâche déposée (lecture gratuite). */
  get:(taskId:string)=>Promise<{status:number;body:unknown}>;
  /** Solde du compte (lecture gratuite). */
  balance:()=>Promise<{status:number;body:unknown}>;
 };
 
+const validPoint=(p:{lat:number;lng:number})=>Number.isFinite(p.lat)&&Number.isFinite(p.lng)&&Math.abs(p.lat)<=90&&Math.abs(p.lng)<=180;
 const validKeyword=(keyword:string)=>typeof keyword==='string'&&keyword.trim().length>=3&&keyword.length<=120&&!/[\u0000-\u001f]/.test(keyword);
 
 export function ranksTransport(keys:{login?:string|null;password?:string|null},fetchImpl:FetchLike=fetch):RanksTransport|null{
@@ -38,11 +41,15 @@ export function ranksTransport(keys:{login?:string|null;password?:string|null},f
  return {
   post:async(keywords,near)=>{
    if(!keywords.length||keywords.length>100||!keywords.every(validKeyword))throw Error('invalid search');
-   if(near&&!(Number.isFinite(near.lat)&&Number.isFinite(near.lng)&&Math.abs(near.lat)<=90&&Math.abs(near.lng)<=180))throw Error('invalid coordinate');
+   if(near&&!validPoint(near))throw Error('invalid coordinate');
    // Sans point : location_code 2250 = France (la ville est dans la recherche). Avec point : recherche faite depuis la
    // zone du client (« latitude,longitude,rayon »). Ordinateur, 20 premiers résultats (2 pages facturées).
    const where=near?{location_coordinate:`${near.lat.toFixed(6)},${near.lng.toFixed(6)},200`}:{location_code:2250};
    return call(DATAFORSEO_TASK_POST_URL,{method:'POST',body:JSON.stringify(keywords.map((keyword,i)=>({keyword:keyword.trim(),...where,language_code:'fr',device:'desktop',os:'windows',depth:20,tag:`k${i}`})))});
+  },
+  postAt:async(jobs)=>{
+   if(!jobs.length||jobs.length>100||!jobs.every(job=>validKeyword(job.keyword)&&validPoint(job)))throw Error('invalid search');
+   return call(DATAFORSEO_TASK_POST_URL,{method:'POST',body:JSON.stringify(jobs.map((job,i)=>({keyword:job.keyword.trim(),location_coordinate:`${job.lat.toFixed(6)},${job.lng.toFixed(6)},200`,language_code:'fr',device:'desktop',os:'windows',depth:20,tag:`p${i}`})))});
   },
   get:async(taskId)=>{
    if(!TASK_ID.test(taskId))throw Error('invalid task');

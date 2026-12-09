@@ -10,7 +10,7 @@ const worldY = (lat: number) => { const s = Math.sin((lat * Math.PI) / 180); ret
 export type StreetMapDot = { className: string; label: ReactNode; title: string; small?: boolean };
 export type StreetMapPin = { lat: number; lng: number; label: string; title: string };
 
-export function StreetMap({ grid, dot, pins = [], ariaLabel }: { grid: GeogridSnapshot; dot: (index: number) => StreetMapDot; pins?: StreetMapPin[]; ariaLabel: string }) {
+export function StreetMap({ grid, dot, pins = [], ariaLabel }: { grid: Pick<GeogridSnapshot, "center" | "size" | "spacingKm">; dot: (index: number) => StreetMapDot; pins?: StreetMapPin[]; ariaLabel: string }) {
   const half = ((grid.size - 1) / 2 + 0.5) * grid.spacingKm;
   const dLat = half / 111.32, dLng = half / (111.32 * Math.cos((grid.center.lat * Math.PI) / 180));
   const minX = worldX(grid.center.lng - dLng), maxX = worldX(grid.center.lng + dLng), minY = worldY(grid.center.lat + dLat), maxY = worldY(grid.center.lat - dLat);

@@ -187,6 +187,8 @@ function service(overrides = {}) {
     "./model": m,
     "@/lib/competitor-ranks/service": { productionCompetitorRanksDeps: () => null, runCompetitorRanksTick: async () => ({ posted: 0, searches: 0, collected: 0, waiting: 0, failed: 0 }) },
     "@/lib/competitor-ranks/model": loadTs("lib/competitor-ranks/model.ts", { "@/lib/local-competition/model": lc }),
+    "@/lib/ads-map/service": { runAdsMapTick: async () => ({ posted: 0, searches: 0, collected: 0, waiting: 0, failed: 0 }) },
+    "@/lib/integrations/dataforseo-queue": { ranksTransport: () => null },
   });
   return { svc, audits, recommendations };
 }

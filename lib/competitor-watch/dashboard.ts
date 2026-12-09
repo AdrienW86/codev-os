@@ -9,6 +9,8 @@ import {WATCH_SETTINGS_TABLE} from './service';
 import {RANKS_PENDING,RANKS_PROVIDER,RANKS_WEEKLY,readBalance,readRanksReport,type ProviderProblem,type RanksReport} from '@/lib/competitor-ranks/model';
 import {RANKS_FAILURE_ACTION} from '@/lib/competitor-ranks/service';
 import {ranksTransport} from '@/lib/integrations/dataforseo-queue';
+import {ADS_MAP_PENDING,ADS_MAP_PROVIDER,ADS_MAP_REPORT,readAdsMap,type AdsMapReport} from '@/lib/ads-map/model';
+import {ADS_MAP_FAILURE_ACTION} from '@/lib/ads-map/service';
 
 export type CompetitorWatchDashboard={
  report:WatchReport|null;previous:{at:string;findings:number}[];settings:WatchSettings;settingsInstalled:boolean;
@@ -16,13 +18,15 @@ export type CompetitorWatchDashboard={
  ineligible:string|null;dataforseo:boolean;
  /** Suivi hebdomadaire des positions Google et annonces (dernier relevé, état du relevé en cours, solde DataForSEO). */
  ranks:{report:RanksReport|null;pendingSince:string|null;lastFailure:{at:string;kind:ProviderProblem|'capped'|'other'}|null;balance:number|null};
+ /** Carte des annonces Google (dernière carte, relevé en cours, campagne Google Ads du client sur la semaine relevée la plus récente). */
+ adsMap:{report:AdsMapReport|null;pendingSince:string|null;lastFailure:{at:string;kind:string}|null;campaign:{periodStart:string;periodEnd:string;cost:number;clicks:number;impressions:number;conversions:number;campaigns:number}|null};
 };
 const missingColumn=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42703'||e?.code==='PGRST204'||/map_keywords/i.test(e?.message??'');};
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 
 export async function getCompetitorWatchDashboard(clientId:string):Promise<CompetitorWatchDashboard>{
  const db=getSupabaseServerClient() as unknown as SupabaseClient;
- const [client,reports,settings,weekly,pending,failure,balance]=await Promise.all([
+ const [client,reports,settings,weekly,pending,failure,balance,adsMap,adsPending,adsFailure,adsWeek]=await Promise.all([
   db.from('clients').select('id,name,company_name,activity,geographic_area,website').eq('id',clientId).maybeSingle(),
   db.from('metric_snapshots').select('fetched_at,data').eq('client_id',clientId).eq('provider',WATCH_PROVIDER).order('fetched_at',{ascending:false}).limit(6),
   db.from(WATCH_SETTINGS_TABLE).select('*').eq('client_id',clientId).maybeSingle(),
@@ -30,6 +34,10 @@ export async function getCompetitorWatchDashboard(clientId:string):Promise<Compe
   db.from('metric_snapshots').select('fetched_at').eq('client_id',clientId).eq('provider',RANKS_PROVIDER).eq('metric_key',RANKS_PENDING).limit(1),
   db.from('audit_logs').select('created_at,metadata').eq('action',RANKS_FAILURE_ACTION).eq('resource_id',clientId).order('created_at',{ascending:false}).limit(1),
   dataforseoBalance(),
+  db.from('metric_snapshots').select('data').eq('client_id',clientId).eq('provider',ADS_MAP_PROVIDER).eq('metric_key',ADS_MAP_REPORT).order('fetched_at',{ascending:false}).limit(1),
+  db.from('metric_snapshots').select('fetched_at').eq('client_id',clientId).eq('provider',ADS_MAP_PROVIDER).eq('metric_key',ADS_MAP_PENDING).limit(1),
+  db.from('audit_logs').select('created_at,metadata').eq('action',ADS_MAP_FAILURE_ACTION).eq('resource_id',clientId).order('created_at',{ascending:false}).limit(1),
+  db.from('metric_snapshots').select('period_start,period_end,data').eq('client_id',clientId).eq('provider','google-ads').eq('metric_key','weekly_summary').order('period_end',{ascending:false}).limit(1),
  ]);
  if(client.error||reports.error||(settings.error&&!missingTable(settings.error)))throw Error('Veille concurrence illisible.');
  const rows=((reports.data??[]) as {fetched_at:string;data:unknown}[]).flatMap(row=>{const report=readWatchReport(row.data);return report?[{at:row.fetched_at,report}]:[];});
@@ -46,7 +54,20 @@ export async function getCompetitorWatchDashboard(clientId:string):Promise<Compe
    lastFailure:failureOf(failure.error?null:(failure.data?.[0] as {created_at:string;metadata:unknown}|undefined)??null),
    balance,
   },
+  adsMap:{
+   report:adsMap.error?null:readAdsMap((adsMap.data?.[0] as {data?:unknown}|undefined)?.data),
+   pendingSince:adsPending.error?null:((adsPending.data?.[0] as {fetched_at?:string}|undefined)?.fetched_at??null),
+   lastFailure:adsFailure.error||!adsFailure.data?.[0]?null:{at:(adsFailure.data[0] as {created_at:string}).created_at,kind:String(((adsFailure.data[0] as {metadata:unknown}).metadata as {kind?:unknown}|null)?.kind??'other')},
+   campaign:adsWeek.error?null:campaignOf(adsWeek.data?.[0] as {period_start:string;period_end:string;data:unknown}|undefined),
+  },
  };
+}
+
+function campaignOf(row:{period_start:string;period_end:string;data:unknown}|undefined){
+ const d=(row?.data??null) as Record<string,unknown>|null;
+ const n=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:null;
+ if(!row||!d||n(d.cost)===null||n(d.clicks)===null)return null;
+ return {periodStart:row.period_start,periodEnd:row.period_end,cost:n(d.cost)!,clicks:n(d.clicks)!,impressions:n(d.impressions)??0,conversions:n(d.conversions)??0,campaigns:n(d.campaigns)??0};
 }
 
 function failureOf(row:{created_at:string;metadata:unknown}|null):{at:string;kind:ProviderProblem|'capped'|'other'}|null{

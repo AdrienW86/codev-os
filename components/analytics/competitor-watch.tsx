@@ -7,6 +7,7 @@ import { mapsLine, type WatchCompetitor, type WatchReport } from "@/lib/competit
 import { sourceLabels } from "@/lib/local-competition/model";
 import { CompetitorWatchSettingsForm } from "./competitor-watch-settings";
 import { CompetitorRanksPanel } from "./competitor-ranks";
+import { AdsMapPanel } from "./ads-map";
 
 const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" }).format(new Date(iso));
 const rank = (value: number | null) => (value === null ? "au-delà de la 20e" : `${value}${value === 1 ? "re" : "e"}`);
@@ -94,6 +95,7 @@ export function CompetitorWatchView({ state, clients, current }: { state: Compet
         )}
       </section>
       <CompetitorRanksPanel state={state} />
+      <AdsMapPanel state={state} clientId={current} clientName={clients.find((client) => client.id === current)?.name ?? "le client"} />
       <section id="reglages" className="scroll-mt-24">
         <h2 className="mb-3 text-lg font-semibold">Réglages du client</h2>
         <Panel className="p-5">

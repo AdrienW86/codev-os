@@ -39,6 +39,9 @@ export function loadTs(path, mocks = {}, globals = {}) {
       if (name === "@/lib/notifications/alerts") return { notifyServiceAlert: async () => true, serviceAlertHref: () => "/notifications" };
       // Audit du jour : module pur (texte du push).
       if (name === "@/lib/agency/daily-audit") return loadTs("lib/agency/daily-audit.ts");
+      // Agent Stratège concurrence : règles pures ; le dernier plan (base) est absent sauf si un test fournit le sien.
+      if (name === "@/lib/competitor-strategy/model") return loadTs("lib/competitor-strategy/model.ts");
+      if (name === "@/lib/competitor-strategy/service") return { latestStrategy: async () => null };
       if (["zod", "react", "react/jsx-runtime", "node:crypto"].includes(name)) return require(name);
       throw new Error(`Unexpected import: ${name}`);
     },

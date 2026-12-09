@@ -13,7 +13,7 @@ export function GeogridSummaryText({ grid, clientName, now = new Date() }: { gri
   if (s.centerRank !== undefined) sentences.push(s.centerRank === null ? `Quelqu'un qui cherche « ${grid.keyword} » près de la fiche ne voit pas ${name} dans les 20 premiers résultats.` : `Quelqu'un qui cherche « ${grid.keyword} » près de la fiche voit ${name} ${place(s.centerRank)}.`);
   if (!s.found) sentences.push(`${Name} n'apparaît dans les 20 premiers depuis aucun des ${s.measured} points relevés.`);
   else {
-    sentences.push(s.top3 ? `${Name} est dans les 3 premiers sur ${s.top3} des ${s.measured} points relevés${s.top3Km ? `, jusqu'à ${fr(s.top3Km)} km de la fiche environ` : ""}.` : `${Name} n'est dans les 3 premiers sur aucun point.`);
+    sentences.push(s.top3 ? `${Name} est dans les 3 premiers sur ${s.top3} des ${s.measured} points relevés${s.top3Km ? `, jusqu'à ${fr(s.top3Km)} km ${grid.center.origin === "listing" ? "de la fiche" : "du centre de la zone"} environ` : ""}.` : `${Name} n'est dans les 3 premiers sur aucun point.`);
     if (s.found < s.measured) sentences.push(`Plus loin${s.foundKm && s.foundKm !== s.top3Km ? ` (au-delà de ${fr(s.foundKm)} km environ)` : ""}, il n'apparaît plus dans les 20 premiers.`);
   }
   if (s.unanswered) sentences.push(`Sur ${s.unanswered} des ${grid.cells.length} points (marqués « ? »), Google n'a affiché aucune fiche pour cette recherche : ces points ne sont pas comptés.`);

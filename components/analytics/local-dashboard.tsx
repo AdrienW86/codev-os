@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Panel } from "@/components/ui/primitives";
 import { EmptyState } from "@/components/ui/states";
 import type { LocalDashboard } from "@/lib/local-geogrid/dashboard";
-import { geogridTone, type GeogridSnapshot } from "@/lib/local-geogrid/model";
+import { geogridCenterLabel, geogridTone, type GeogridSnapshot } from "@/lib/local-geogrid/model";
 import { sourceLabels } from "@/lib/local-competition/model";
 import { CompetitorMapSection } from "./competitor-map";
 import { GeogridSummaryText } from "./geogrid-summary";
@@ -23,7 +23,7 @@ export function GeogridCard({ grid, plain = false, clientName }: { grid: Geogrid
   return (
     <Frame className={plain ? "" : "p-5"}>
       <h3 className="text-sm font-semibold">« {grid.keyword} »</h3>
-      <p className="mt-1 text-xs text-muted">Relevé du {day(grid.checkedAt)} · {grid.size} × {grid.size} points sur {fr((grid.size - 1) * grid.spacingKm)} km{grid.center.origin === "competitors" ? " · centré sur les concurrents (fiche non localisée)" : ""}</p>
+      <p className="mt-1 text-xs text-muted">Relevé du {day(grid.checkedAt)} · {grid.size} × {grid.size} points sur {fr((grid.size - 1) * grid.spacingKm)} km{grid.center.origin === "listing" ? "" : ` · ${geogridCenterLabel(grid.center)}`}</p>
       <GeogridSummaryText grid={grid} clientName={clientName} />
       <div className="mt-3">
         <StreetMap grid={grid} ariaLabel={`Dans le top 3 sur ${grid.top3} points sur ${measured}`} dot={(i) => {

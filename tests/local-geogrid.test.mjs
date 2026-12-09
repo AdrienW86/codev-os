@@ -291,3 +291,18 @@ test("map searches chosen in the client settings replace the automatic choice", 
   assert.match(readFileSync("supabase/migrations/20261243000000_competitor_watch_map_keywords.sql", "utf8"), /add column if not exists map_keywords jsonb/);
   assert.match(readFileSync("lib/local-geogrid/service.ts", "utf8"), /manual:manualBy\.get\(target\.clientId\)/);
 });
+
+test("listing pinned far from the competitors (siège, zone de service) → grid centred on the customers' zone, distance kept", () => {
+  // Protection Nuisibles : fiche à 42.785,2.453 (arrière-pays), concurrents « lutte anti-nuisibles Perpignan » vers 42.68,2.91.
+  const snap = { client: { lat: 42.785347, lng: 2.453251 }, competitors: [{ lat: 42.697219, lng: 2.909647 }, { lat: 42.681444, lng: 2.896885 }, { lat: 42.68143, lng: 2.933554 }] };
+  const c = g.geogridCenter(snap);
+  assert.equal(c.origin, "zone");
+  assert.ok(c.listingKm > 35 && c.listingKm < 42, String(c.listingKm));
+  assert.ok(Math.abs(c.lat - 42.6867) < 0.01 && Math.abs(c.lng - 2.9134) < 0.01);
+  // Jrenov : fiche à Décines, concurrents vers Lyon centre (~11 km) → la fiche reste le centre.
+  assert.equal(g.geogridCenter({ client: { lat: 45.784946, lng: 4.960848 }, competitors: [{ lat: 45.76, lng: 4.83 }, { lat: 45.765, lng: 4.82 }] }).origin, "listing");
+  const grid = g.readGeogrid(plain(g.buildGeogrid({ keyword: "dératisation", center: c, ranks: Array(49).fill(null), now })));
+  assert.equal(grid.center.origin, "zone");
+  assert.match(g.geogridCenterLabel(grid.center), /zone des concurrents.*placée à 3\d,\d km/);
+  assert.match(readFileSync("lib/competitor-ranks/service.ts", "utf8"), /centers\.find\(c=>c\.origin==='zone'\)/);
+});

@@ -2,7 +2,7 @@
 // comparatif des annonces Google relevées sur les recherches du client. Rendu PUR à partir des relevés archivés, aucune
 // donnée inventée : ce qui manque est écrit comme manquant. Mêmes primitives PDF que les rapports (Helvetica, WinAnsi).
 import { assemblePdf, BOTTOM, clean, escapeFile, fold, hexText, LEFT, LINE_W, MAX_PAGES, PAGE_H, PAGE_W, RIGHT, textWidth, type Font } from "@/lib/reports/pdf";
-import { advertiserStats, rivalStats, type GeogridSnapshot } from "./model";
+import { advertiserStats, geogridCenterLabel, rivalStats, type GeogridSnapshot } from "./model";
 import type { RanksReport } from "@/lib/competitor-ranks/model";
 
 const INK = "0.14 0.18 0.24", MUTED = "0.43 0.47 0.53", ACCENT = "0.14 0.49 1", NAVY = "0.035 0.065 0.11", SOFT = "0.95 0.97 0.99", RULE = "0.83 0.86 0.88";
@@ -98,7 +98,7 @@ export function renderCompetitorMapPdf(input: CompetitorMapPdfInput): Buffer {
     const measured = grid.cells.length - grid.failed.length, failed = new Set(grid.failed);
     const stats = rivalStats(grid), ads = advertiserStats(grid);
     heading(`Recherche « ${grid.keyword} »`, 0);
-    paragraph(`Relevé du ${day(grid.checkedAt)} · ${size} × ${size} = ${grid.cells.length} points espacés de ${fr(grid.spacingKm)} km, soit une zone de ${fr((size - 1) * grid.spacingKm)} × ${fr((size - 1) * grid.spacingKm)} km ${grid.center.origin === "listing" ? "centrée sur votre fiche Google" : "centrée sur les concurrents (votre fiche n'a pas été localisée)"}.`, 8.8, 12.5, 0, "F1", MUTED);
+    paragraph(`Relevé du ${day(grid.checkedAt)} · ${size} × ${size} = ${grid.cells.length} points espacés de ${fr(grid.spacingKm)} km, soit une zone de ${fr((size - 1) * grid.spacingKm)} × ${fr((size - 1) * grid.spacingKm)} km ${geogridCenterLabel(grid.center, "votre fiche Google")}.`, 8.8, 12.5, 0, "F1", MUTED);
     y -= 10;
     text("Votre position depuis chaque point", LEFT, y, 9.6, "F2", INK);
     text("Le concurrent classé 1er depuis chaque point", LEFT + side + gap, y, 9.6, "F2", INK);

@@ -118,7 +118,8 @@ async function post(deps:CompetitorRanksDeps,target:LocalTarget,now:Date):Promis
  // concurrence locale) : les annonces ciblées sur sa zone apparaissent. Si DataForSEO refuse ce point, la recherche
  // repart à l'échelle de la France.
  const centers=((grids.error?[]:grids.data??[]) as {data?:{center?:{lat?:unknown;lng?:unknown;origin?:unknown}}}[]).map(row=>row.data?.center).filter(c=>typeof c?.lat==='number'&&typeof c.lng==='number') as {lat:number;lng:number;origin?:unknown}[];
- const near=centers.find(c=>c.origin==='listing')??centers[0];
+ // Zone de clientèle d'abord (fiche placée loin, voir geogridCenter), puis fiche, puis concurrents.
+ const near=centers.find(c=>c.origin==='zone')??centers.find(c=>c.origin==='listing')??centers[0];
  let response=await deps.transport!.post(keywords,near?{lat:near.lat,lng:near.lng}:null);
  let read=readPostResponse(response.status,response.body,keywords);
  let localized=Boolean(near);

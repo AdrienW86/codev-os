@@ -50,6 +50,7 @@ export const launchTasks: readonly LaunchTask[] = [
   { id: "newsletter", agent: "newsletter", label: "Préparer une newsletter", effect: "Ouvre les newsletters pour en générer une. L’envoi reste à votre validation.", scope: "client-or-global", covers: {}, href: () => "/emailing" },
   { id: "ai-mode", agent: "seo", label: "Visibilité dans Google AI Mode", effect: "Pose maintenant les 3 recherches suivies du client à Google AI Mode et note si son site est cité. Appels DataForSEO facturés, dans le plafond du mois.", scope: "client", covers: { step: "ai_mode" } },
   { id: "competitor-watch", agent: "competitor-watch", label: "Veille concurrence du mois", effect: "Prépare maintenant le rapport de veille des concurrents du client et dépose le relevé des positions Google de la semaine (20 recherches DataForSEO au plus, quelques centimes, si configuré).", scope: "client", covers: { step: "competitor_watch" }, paid: true },
+  { id: "ads-map", agent: "competitor-watch", label: "Carte des annonces Google", effect: "Pose les 3 recherches suivies du client à Google depuis 25 points de sa zone (5 × 5, tous les 6 km) et note qui affiche une annonce Google Ads et où. 75 recherches DataForSEO, environ 0,09 $, résultats d’ici une heure.", scope: "client", covers: { step: "competitor_watch" }, paid: true },
   { id: "veille", agent: "veille", label: "Actualiser la veille", effect: "Récupère maintenant les dernières actualités tech, IA, SEO et Ads.", scope: "global", covers: { runType: "news.fetch" } },
 ];
 

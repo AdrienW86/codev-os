@@ -23,7 +23,7 @@ import { runLocalCompetitionTick, productionLocalCompetitionDeps } from "@/lib/l
 import { runLocalGeogridTick, productionLocalGeogridDeps } from "@/lib/local-geogrid/service";
 import { runAiModeTick, productionAiModeDeps } from "@/lib/ai-mode/service";
 import { readAiModeSnapshot } from "@/lib/ai-mode/model";
-import { runCompetitorWatchTick, productionCompetitorWatchDeps } from "@/lib/competitor-watch/service";
+import { runCompetitorWatchTick, productionCompetitorWatchDeps, launchAdsMap } from "@/lib/competitor-watch/service";
 import { readWatchReport } from "@/lib/competitor-watch/model";
 import { runArchitectTick, productionArchitectDeps } from "@/lib/architect/service";
 import { ARCHITECT_PROVIDER, eur as architectEur, readArchitectReport } from "@/lib/architect/model";
@@ -117,6 +117,17 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "ai-mode": return { ok: true, message: count(await runAiModeTick(now, productionAiModeDeps(), { clientId: need() }).then((r) => ({ ...r, aiMode: r.checked })), ["aiMode", "cited", "failed"]) };
     case "google-reviews": return { ok: true, message: count(await runGoogleReviewsTick(now, productionReviewsDeps(), { clientId: need(), deadline: Date.now() + 100_000 }), ["newReviews", "negatives", "drafted", "published", "requestsSent", "failed"]), href: `/avis?client=${clientId}` };
     case "competitor-watch": { const r = await runCompetitorWatchTick(now, productionCompetitorWatchDeps(), { clientId: need() }); return { ok: true, message: count(r, ["reports", "recommendations", "failed"]) + rankLaunchNote(r.ranks) }; }
+    case "ads-map": {
+      const r = await launchAdsMap(need(), now);
+      if (r.ineligible) return { ok: false, message: "Client sans activité, ville ou site renseignés : carte impossible." };
+      if (r.problem === "limit") return { ok: false, message: "Déjà 3 cartes des annonces sur 30 jours pour ce client : nouvel essai plus tard." };
+      if (r.problem === "no_zone") return { ok: false, message: "Zone du client inconnue : lancez d’abord la carte de positions Google Maps." };
+      if (r.problem === "no_keyword") return { ok: false, message: "Aucune recherche suivie : renseignez les recherches de la carte dans Concurrence → Réglages." };
+      if (r.problem === "no_credit") return { ok: false, message: "Crédit DataForSEO épuisé : rechargez le compte." };
+      if (r.capped) return { ok: false, message: "Plafond DataForSEO du mois atteint : carte reportée." };
+      if (r.posted) return { ok: true, message: `${r.searches} recherches déposées : la carte des annonces s’affiche d’ici une heure dans Concurrence.` };
+      return { ok: r.failed === 0, message: r.failed ? "Dépôt refusé par DataForSEO." : "Une carte est déjà en cours de relevé pour ce client." };
+    }
     case "ai-architect": { const r = await runArchitectTick(now, productionArchitectDeps(), { clientId: need() }); return { ok: r.failed === 0 && !r.disabled, message: r.disabled ? "Architecte IA en pause avec l’Agent Rapport." : r.reports ? count(r, ["findings", "recommendations"]) : r.failed ? "Revue impossible pour ce client (lecture en échec)." : "IA coupée pour ce client (plafond 0 €) : aucune revue.", href: "/validation" }; }
     case "lighthouse": return { ok: true, message: count(await runLighthouseTick(now, { clientId: need() }), ["audited", "failed", "alerts"]), href: "/performance" };
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };

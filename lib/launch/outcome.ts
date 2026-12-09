@@ -73,6 +73,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "local-competition": return q("/analytics?source=local", "#concurrence-locale");
     case "local-geogrid": return q("/analytics?source=local", "#carte-positions");
     case "competitor-watch": return q("/analytics?source=competition");
+    case "ads-map": return q("/analytics?source=competition", "#carte-annonces");
     case "ai-mode": return q("/analytics?source=ai");
     case "lighthouse": return "/performance";
     case "google-reviews": return clientId ? `/avis?client=${clientId}` : "/avis";

@@ -4,6 +4,7 @@
 import { assemblePdf, BOTTOM, clean, escapeFile, fold, hexText, LEFT, LINE_W, MAX_PAGES, PAGE_H, PAGE_W, RIGHT, textWidth, type Font } from "@/lib/reports/pdf";
 import { advertiserStats, geogridCenterLabel, rivalStats, type GeogridSnapshot } from "./model";
 import type { RanksReport } from "@/lib/competitor-ranks/model";
+import { adsMapSentence, type AdsMapReport } from "@/lib/ads-map/model";
 
 const INK = "0.14 0.18 0.24", MUTED = "0.43 0.47 0.53", ACCENT = "0.14 0.49 1", NAVY = "0.035 0.065 0.11", SOFT = "0.95 0.97 0.99", RULE = "0.83 0.86 0.88";
 /** Mêmes teintes que l'écran (chart-1 à chart-6), puis gris pour les suivants ; blanc = le client est 1er. */
@@ -20,6 +21,8 @@ export type CompetitorMapPdfInput = {
   grids: GeogridSnapshot[];
   located: { query: string; checkedAt: string; found: { name: string } | null } | null;
   ranks: RanksReport | null;
+  /** Carte des annonces Google (absente = page non imprimée). */
+  adsMap?: AdsMapReport | null;
 };
 
 export const competitorMapPdfFilename = (clientName: string, at: Date) => `carte-concurrents-${escapeFile(clientName) || "client"}-${at.toISOString().slice(0, 10)}.pdf`;
@@ -176,6 +179,60 @@ export function renderCompetitorMapPdf(input: CompetitorMapPdfInput): Buffer {
       y -= 13;
     }
     else paragraph(`Aucune annonce Google Maps vue sur les ${measured} points relevés.`, 9, 12.5, 0, "F1", MUTED);
+    y -= 8;
+  }
+
+  // Carte des annonces Google : une mini-carte par recherche, puis les annonceurs et leur présence.
+  const adsMap = input.adsMap;
+  if (adsMap && adsMap.keywords.length) {
+    nextPage();
+    heading("Qui fait de la publicité Google, et où", 0);
+    paragraph(`Relevé du ${day(adsMap.postedAt)} · chaque recherche posée à Google depuis ${adsMap.size} × ${adsMap.size} points espacés de ${fr(adsMap.spacingKm)} km (zone de ${fr((adsMap.size - 1) * adsMap.spacingKm)} × ${fr((adsMap.size - 1) * adsMap.spacingKm)} km ${geogridCenterLabel(adsMap.center, "votre fiche Google")}), sur ordinateur. Chiffre = nombre d'annonces Google Ads vues depuis ce point.`, 8.8, 12.5, 0, "F1", MUTED);
+    y -= 10;
+    const count = adsMap.keywords.length, gap = 14, side = Math.min(170, (LINE_W - gap * (count - 1)) / count), cell = side / adsMap.size, r = cell * 0.36;
+    ensure(side + 40);
+    adsMap.keywords.forEach((row, k) => text(fold(`« ${row.keyword} »`, side, 9, "F2")[0], LEFT + k * (side + gap), y, 9, "F2", INK));
+    y -= 8;
+    const top = y;
+    adsMap.keywords.forEach((row, k) => {
+      const x0 = LEFT + k * (side + gap);
+      rect(x0, top - side, side, side, "0.96 0.97 0.98");
+      cmds.push(`${RULE} RG 0.6 w ${f2(x0)} ${f2(top - side)} ${f2(side)} ${f2(side)} re S`);
+      row.cells.forEach((c, i) => {
+        const cx = x0 + ((i % adsMap.size) + 0.5) * cell, cy = top - (Math.floor(i / adsMap.size) + 0.5) * cell;
+        if (!c) { circle(cx, cy, r * 0.8, UNKNOWN); centered("?", cx, cy - 3, 8, "F2", INK); return; }
+        const total = c.ads.length + (c.client !== null ? 1 : 0);
+        if (!total) { circle(cx, cy, r * 0.35, ABSENT); return; }
+        circle(cx, cy, r, c.client !== null ? GOOD : POOR, "1 1 1", 1);
+        centered(String(total), cx, cy - 3.4, 9.5, "F2", "1 1 1");
+      });
+    });
+    y = top - side - 14;
+    let lx = LEFT;
+    for (const [color, label] of [[GOOD, "votre annonce est affichée"], [POOR, "seuls des concurrents s'affichent"], [ABSENT, "aucune annonce"], [UNKNOWN, "point non relevé"]] as const) {
+      circle(lx + 4, y + 2.4, 4, color); lx += 11; text(label, lx, y, 7.2, "F1", MUTED); lx += textWidth(label, 7.2, "F1") + 12;
+    }
+    y -= 18;
+    for (const row of adsMap.keywords) { paragraph(adsMapSentence(row, adsMap, client), 9, 12.5); y -= 2; }
+    y -= 6;
+    heading("Annonceurs vus", 40);
+    const total = adsMap.totals.measured;
+    const share = (n: number) => (total ? `${fr((n / total) * 100, 0)} %` : "—");
+    const line = (name: string, value: string, keywords: string, bold: boolean) => {
+      const lines = fold(keywords, LINE_W - 250, 8.4);
+      ensure(lines.length * 11 + 6);
+      text(fold(name, 170, 8.8, "F2")[0], LEFT + 6, y, 8.8, "F2", bold ? "0.10 0.32 0.64" : INK);
+      text(value, LEFT + 182, y, 8.8, bold ? "F2" : "F1", INK);
+      lines.forEach((l, i) => text(l, LEFT + 250, y - i * 11, 8.4, "F1", MUTED));
+      y -= lines.length * 11 + 4;
+      cmds.push(`${RULE} RG 0.4 w ${LEFT} ${f2(y + 7)} m ${PAGE_W - RIGHT} ${f2(y + 7)} l S`);
+    };
+    ensure(20); rect(LEFT, y - 4, LINE_W, 15, SOFT);
+    text("ANNONCEUR", LEFT + 6, y, 7.6, "F2", MUTED); text("PRÉSENCE", LEFT + 182, y, 7.6, "F2", MUTED); text("RECHERCHES", LEFT + 250, y, 7.6, "F2", MUTED); y -= 16;
+    line(`${client} (vous)`, `${share(adsMap.totals.client)} (${adsMap.totals.client}/${total})`, adsMap.keywords.filter((row) => row.client).map((row) => row.keyword).join(", ") || "aucune", true);
+    for (const ad of adsMap.advertisers.slice(0, 15)) line(ad.domain, `${share(ad.points)} (${ad.points}/${total})`, ad.keywords.join(", "), false);
+    y -= 4;
+    paragraph("Présence = part des points relevés (toutes recherches confondues) où l'annonce s'affiche. Relevé à un moment donné : l'affichage d'une annonce dépend du budget restant, de l'heure et des enchères. C'est une tendance fiable, pas une photo exacte de chaque recherche.", 7.8, 11, 0, "F1", MUTED);
     y -= 8;
   }
 

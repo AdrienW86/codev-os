@@ -111,7 +111,7 @@ const distanceKm = (a: GeoPoint, b: GeoPoint) => Math.hypot((a.lat - b.lat) * 11
 /** Phrase courte sur le centre de la grille, pour l'écran et le PDF. */
 export function geogridCenterLabel(center: GeogridSnapshot["center"], who = "la fiche du client"): string {
   if (center.origin === "listing") return `centrée sur ${who}`;
-  if (center.origin === "zone") return `centrée sur la zone des concurrents, là où cherchent les clients (${who} est placée à ${String(center.listingKm ?? "?").replace(".", ",")} km de là sur Google Maps)`;
+  if (center.origin === "zone") return `centrée sur la zone des concurrents, là où cherchent les clients${center.listingKm === undefined ? "" : ` (${who} est placée à ${String(center.listingKm).replace(".", ",")} km de là sur Google Maps)`}`;
   return `centrée sur les concurrents (${who} n'a pas été retrouvée sur Google Maps)`;
 }
 

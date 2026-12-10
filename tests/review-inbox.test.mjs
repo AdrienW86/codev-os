@@ -100,9 +100,11 @@ test("décisions automatiques : le planificateur approuve sans jamais envoyer ni
   assert.match(route, /step\("auto_decisions"/);
 });
 
-test("la boîte est dans la navigation et l'archivage des rapports remplacés n'envoie rien", () => {
+test("la boîte est rattachée à la page À faire et l'archivage des rapports remplacés n'envoie rien", () => {
   const service = readFileSync("lib/review/inbox-service.ts", "utf8");
   assert.match(service, /archiveReport\(actor, id\)/);
   assert.doesNotMatch(service, /sendReport|transportApprovedReport|approveReport/);
-  assert.match(readFileSync("components/layout/navigation.tsx", "utf8"), /href: "\/validation", label: "À valider"/);
+  // Page unique « À faire » : /validation reste la liste complète, rattachée à l'entrée « À faire » du menu.
+  assert.match(readFileSync("components/layout/navigation.tsx", "utf8"), /href: "\/dashboard", label: "À faire"[^\n]*"\/validation"/);
+  assert.match(readFileSync("components/dashboard/overview-blocks.tsx", "utf8"), /href=\{card\.href\}/);
 });

@@ -39,3 +39,19 @@ test("bloc agents : état le plus grave par équipe et agents à regarder", () =
     { id: "veille", name: "Veille", state: "manual", problems: [] },
   ]);
 });
+
+test("page À faire : clients avec un point à régler, blocages d'abord, sans répéter les décisions ; total des trois sources", () => {
+  const audits = [
+    { clientId: "a", name: "Alpha", problems: [{ id: "decisions", severity: "watch" }, { id: "images", severity: "watch" }] },
+    { clientId: "b", name: "Beta", problems: [{ id: "social", severity: "watch" }] },
+    { clientId: "c", name: "Gamma", problems: [{ id: "leads", severity: "blocked" }, { id: "site", severity: "watch" }] },
+    { clientId: "d", name: "Delta", problems: [] },
+  ];
+  const todo = overview.todoAudits(audits);
+  assert.deepEqual(json(todo.map((a) => [a.name, a.problems.map((p) => p.id)])), [["Gamma", ["leads", "site"]], ["Beta", ["social"]]]);
+  assert.equal(overview.todoAudits(null), null);
+  assert.equal(overview.todoTotal([{ manual: 2 }], todo, 1), 6);
+  assert.equal(overview.todoTotal([], [], 0), 0);
+  assert.equal(overview.todoTotal(null, todo, 1), null);
+  assert.equal(overview.todoTotal([], todo, null), null);
+});

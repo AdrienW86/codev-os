@@ -104,8 +104,9 @@ test("buildWorkItems maps every source to a business section and an existing rou
 test("V2 navigation lists the daily-use entries and keeps legacy routes reachable", () => {
   const navigation = read("components/layout/navigation.tsx");
   const hrefs = [...navigation.matchAll(/href: "([^"]+)", label: "([^"]+)"/g)].map((match) => [match[1], match[2]]);
-  // V4 : 6 entrées essentielles (fiche client au centre), le reste replié sous « Tous les outils ».
-  assert.deepEqual(hrefs.slice(0, 6), [["/dashboard", "Accueil"], ["/clients", "Clients"], ["/validation", "À valider"], ["/lancer", "Lancer une action"], ["/reports", "Rapports"], ["/settings", "Paramètres"]]);
+  // V5 : une seule page « À faire » (décisions, audit du jour, alertes) ; « À valider » n'est plus une entrée à part.
+  assert.deepEqual(hrefs.slice(0, 5), [["/dashboard", "À faire"], ["/clients", "Clients"], ["/lancer", "Lancer une action"], ["/reports", "Rapports"], ["/settings", "Paramètres"]]);
+  assert.match(navigation, /matches: \["\/notifications", "\/audit", "\/validation"/);
   for (const route of ["/publications", "/agenda", "/leads", "/acquisition", "/advertising", "/avis", "/analytics", "/performance", "/studio", "/finance", "/agents", "/work"])
     assert.ok(hrefs.some(([href]) => href === route), `${route} reste accessible`);
   assert.deepEqual([...navigation.matchAll(/group: "([^"]+)"/g)].map((m) => m[1]).filter((g, i, all) => all.indexOf(g) === i), ["Essentiel", "Outils"]);
@@ -113,7 +114,7 @@ test("V2 navigation lists the daily-use entries and keeps legacy routes reachabl
   // Téléphone : barre d'onglets fixe (Accueil, Clients, Calendrier, Lancer, Menu) au-dessus de laquelle restent le
   // Directeur IA et les messages ; le contenu garde une marge basse pour ne jamais passer dessous.
   assert.match(navigation, /export function MobileTabBar/);
-  assert.deepEqual([...navigation.matchAll(/\{ label: "([^"]+)", href: "([^"]+)", icon: "[a-z]+", prefix:/g)].map((m) => m[1]), ["Accueil", "Clients", "Calendrier", "Lancer"]);
+  assert.deepEqual([...navigation.matchAll(/\{ label: "([^"]+)", href: "([^"]+)", icon: "[a-z]+", prefix:/g)].map((m) => m[1]), ["À faire", "Clients", "Calendrier", "Lancer"]);
   const layout = read("app/(cockpit)/layout.tsx");
   assert.match(layout, /<MobileTabBar \/>/); assert.match(layout, /pb-28 sm:px-8 sm:pt-10 lg:pb-10/);
   assert.match(read("components/assistant/persistent-voice-director.tsx"), /bottom-\[calc\(4\.5rem\+env\(safe-area-inset-bottom\)\)\]/);

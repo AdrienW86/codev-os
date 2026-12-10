@@ -32,6 +32,20 @@ export function budgetOf(lines: readonly SpendLine[], cap: number | null): Budge
 /** Plafond réglé explicitement à 0 € : l'IA est coupée pour ce client (seuls les agents sans IA tournent). */
 export const aiDisabledForClient = (budget: Pick<Budget, "cap" | "capIsDefault"> | null) => Boolean(budget && !budget.capIsDefault && budget.cap === 0);
 
+/**
+ * Agents qui gardent l'IA quand elle est coupée pour le client (plafond 0 €), chacun dans sa propre enveloppe mensuelle
+ * en euros. Réponses aux avis Google ouvertes à tous les clients (décision de l'administrateur, 2026-12-10) : appels
+ * courts, quelques centimes par avis. Plafond client au-dessus de 0 € : la règle commune s'applique, sans exception.
+ */
+export const AI_OFF_AGENT_ALLOWANCES_EUR: Readonly<Record<string, number>> = { reviews: 3 };
+
+/** L'agent peut-il appeler l'IA pour ce client ? Plafond du client, ou enveloppe propre de l'agent quand l'IA est coupée. */
+export function agentAllowed(budget: Budget, agent: string): boolean {
+  const allowance = AI_OFF_AGENT_ALLOWANCES_EUR[agent];
+  if (allowance === undefined || !aiDisabledForClient(budget)) return budget.allowed;
+  return round((budget.byAgent[agent] ?? 0) + CALL_GUARD_EUR) <= allowance;
+}
+
 /** Saisie du plafond : nombre en euros, 0 à 200, deux décimales (virgule acceptée). */
 export function parseCap(value: unknown): number | null {
   if (typeof value !== "string") return null;

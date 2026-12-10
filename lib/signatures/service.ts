@@ -17,10 +17,10 @@ import { BUILTIN_TEMPLATES, builtinTemplate } from "./templates";
 import { renderSignedPdf } from "./pdf";
 
 // Agent Documents à signer : modèles, demandes de signature, page publique du signataire, preuve et PDF scellé,
-// relances. Tables de la migration 20261244000000_signature_documents.sql (client non typé, comme les modules récents).
+// relances. Tables de la migration 20261245000000_signature_documents.sql (client non typé, comme les modules récents).
 const db = () => getSupabaseServerClient() as unknown as SupabaseClient;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const MIGRATION = "Migration 20261244000000_signature_documents à appliquer.";
+const MIGRATION = "Migration 20261245000000_signature_documents à appliquer.";
 const SYSTEM: Actor = { kind: "system", worker: "signature-agent" };
 const missingTable = (error: unknown) => {
   const e = error as { code?: string; message?: string } | null;

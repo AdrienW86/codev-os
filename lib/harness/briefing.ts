@@ -381,7 +381,7 @@ export function leadsSignals(rows: readonly LeadRow[] | null, now: Date): Briefi
 export type SignatureRow = { status: string; sent_at: string | null; signed_at: string | null; created_at: string };
 /** Agent Documents à signer : documents envoyés, signés et en attente (30 jours), sans relire leur contenu. */
 export function signaturesSignals(rows: readonly SignatureRow[] | null, now: Date): BriefingSignals {
-  if (rows === null) return { facts: [], gaps: ["Agent Documents à signer non installé (migration 20261244000000)."] };
+  if (rows === null) return { facts: [], gaps: ["Agent Documents à signer non installé (migration 20261245000000)."] };
   const signed = rows.filter((row) => row.status === "signed" && withinDays(row.signed_at ?? "", now, 30));
   const waiting = rows.filter((row) => row.status === "sent");
   const facts: BriefingFact[] = [];

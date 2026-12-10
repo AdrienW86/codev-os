@@ -32,7 +32,7 @@ export default async function SignaturesPage({ searchParams }: { searchParams: P
   return <>
     <PageHeading eyebrow="Agent Documents à signer" title="Documents à signer" description="Mandats, contrats et autorisations préparés depuis un modèle, envoyés au client pour signature électronique (code par e-mail), relancés automatiquement, et rendus en PDF avec certificat de signature." />
     {params.msg && <p role="status" className={`mb-4 rounded-lg border border-border p-3 text-sm ${params.ok === "1" ? "text-success" : "text-danger"}`}>{params.msg}</p>}
-    {!view ? <p className="text-sm text-danger">Lecture impossible.</p> : !view.ready ? <p className="text-sm text-warning">Migration 20261244000000_signature_documents à appliquer.</p> :
+    {!view ? <p className="text-sm text-danger">Lecture impossible.</p> : !view.ready ? <p className="text-sm text-warning">Migration 20261245000000_signature_documents à appliquer.</p> :
       <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
         <div className="min-w-0 space-y-4">
           <Warnings view={view} />

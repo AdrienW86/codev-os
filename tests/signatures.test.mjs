@@ -163,7 +163,7 @@ test("PDF signé : document puis certificat avec empreinte, journal et IP", () =
 });
 
 test("migration : RLS, aucun accès anonyme, journal en ajout seul, document signé figé", () => {
-  const sql = readFileSync(new URL("../supabase/migrations/20261244000000_signature_documents.sql", import.meta.url), "utf8");
+  const sql = readFileSync(new URL("../supabase/migrations/20261245000000_signature_documents.sql", import.meta.url), "utf8");
   for (const table of ["signature_settings", "signature_templates", "signature_requests", "signature_events"]) assert.match(sql, new RegExp(`alter table public\\.${table} enable row level security`));
   assert.match(sql, /revoke all on public\.signature_settings, public\.signature_templates, public\.signature_requests, public\.signature_events from anon, authenticated/);
   assert.match(sql, /before update or delete on public\.signature_events/);

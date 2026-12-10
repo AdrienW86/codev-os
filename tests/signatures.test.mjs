@@ -34,11 +34,22 @@ test("modèles fournis : tous valides, identité de l’agence reprise des régl
     assert.equal(parsed.ok, true, template.key);
     const by = (key) => parsed.fields.find((f) => f.key === key)?.by;
     assert.equal(by("agence_siret"), "settings");
-    assert.equal(by("siret_du_client"), "signer");
-    assert.equal(by("nom_du_signataire"), "signer");
+    assert.ok(parsed.fields.some((f) => f.by === "signer" && f.kind === "siret"), `${template.key} : SIRET complété par le signataire`);
     assert.ok(parsed.fields.some((f) => f.by === "agency"), `${template.key} : au moins un engagement rempli par l’agence`);
     assert.match(template.body, /1366 et 1367 du Code civil/);
   }
+});
+
+test("pouvoir INPI : entreprise individuelle, trois modifications à cocher, rien d’autre", () => {
+  const template = t.builtinTemplate("pouvoir-inpi-ei");
+  const { fields } = m.parseTemplate(template.body);
+  assert.deepEqual(json(fields.filter((f) => f.kind === "yesno").map((f) => f.key)), ["changement_de_nom_commercial_oui_non", "modification_de_l_activite_oui_non", "changement_d_adresse_oui_non"]);
+  assert.ok(fields.filter((f) => f.kind === "yesno").every((f) => f.by === "agency"), "l’étendue du pouvoir est fixée par l’agence");
+  assert.match(template.body, /n’est autorisé à accomplir aucune autre formalité/);
+  assert.deepEqual(json(m.cleanValue("yesno", "Oui")), { ok: true, value: "oui" });
+  assert.equal(m.cleanValue("yesno", "peut-être").ok, false);
+  const f = fields.find((x) => x.key === "changement_d_adresse_oui_non");
+  assert.equal(m.renderDocument("{{Changement d’adresse (oui/non)}}", [f], { [f.key]: "non" }), "NON");
 });
 
 test("valeurs : dates, SIRET (clé de Luhn), e-mails et caractères de contrôle", () => {

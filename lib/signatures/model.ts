@@ -8,12 +8,12 @@ import { createHash, createHmac, randomInt, timingSafeEqual } from "node:crypto"
 //   {{Libellé}}       rempli par l'agence avant l'envoi (prix, prestations, durée…) ; jamais modifiable par le client ;
 //   {{?Libellé}}      rempli par le signataire (son identité : raison sociale, SIRET, adresse, nom et qualité) ;
 //   {{@agence_nom}}   repris des réglages de l'agence (agence_nom, agence_forme, agence_siret, agence_adresse, agence_representant).
-// Un libellé qui contient « date » attend une date. Mise en forme : « # Titre », « ## Sous-titre », « - puce ».
+// Un libellé qui contient « date » attend une date ; « (oui/non) », une case oui ou non. Mise en forme : « # Titre », « ## Sous-titre », « - puce ».
 
 type Env = Record<string, string | undefined>;
 
 export type FieldBy = "agency" | "signer" | "settings";
-export type FieldKind = "text" | "date" | "siret" | "email";
+export type FieldKind = "text" | "date" | "siret" | "email" | "yesno";
 export type FieldDef = { key: string; label: string; by: FieldBy; kind: FieldKind };
 export type FieldValues = Record<string, string>;
 export type SignatureStatus = "draft" | "sent" | "signed" | "declined" | "expired" | "cancelled";
@@ -49,6 +49,7 @@ export function fieldKey(label: string): string {
 }
 function kindOf(label: string): FieldKind {
   const l = label.toLowerCase();
+  if (/\(oui\s*\/\s*non\)/.test(l)) return "yesno";
   if (/\bdate\b/.test(l)) return "date";
   if (/\bsiret\b/.test(l)) return "siret";
   if (/e-?mail/.test(l)) return "email";
@@ -87,6 +88,11 @@ export function cleanValue(kind: FieldKind, raw: unknown): { ok: true; value: st
   const value = raw.replace(CONTROL, " ").replace(/\s+/g, " ").trim();
   if (!value) return { ok: true, value: null };
   if (value.length > MAX_VALUE) return { ok: false, error: `${MAX_VALUE} caractères au plus.` };
+  if (kind === "yesno") {
+    const answer = value.toLowerCase();
+    if (answer !== "oui" && answer !== "non") return { ok: false, error: "répondre oui ou non." };
+    return { ok: true, value: answer };
+  }
   if (kind === "date") {
     const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) ?? (() => { const fr = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value); return fr ? [value, fr[3], fr[2], fr[1]] : null; })();
     if (!iso) return { ok: false, error: "date attendue (JJ/MM/AAAA)." };
@@ -119,7 +125,7 @@ function luhn(digits: string): boolean {
 }
 
 const frDate = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}` : day;
-const display = (field: FieldDef, value: string) => field.kind === "date" ? frDate(value)
+const display = (field: FieldDef, value: string) => field.kind === "date" ? frDate(value) : field.kind === "yesno" ? (value === "oui" ? "OUI" : "NON")
   : field.kind === "siret" ? value.replace(/^(\d{3})(\d{3})(\d{3})(\d{5})$/, "$1 $2 $3 $4") : value;
 
 /** Valeurs de l'agence reprises des réglages ({{@agence_…}}). */

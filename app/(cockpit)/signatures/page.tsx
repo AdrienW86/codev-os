@@ -131,7 +131,9 @@ function FieldInputs({ title, fields, values, required = false }: { title: strin
   return <fieldset className="space-y-2">
     {title && <legend className="font-medium">{title}</legend>}
     {fields.map((f) => <label key={f.key} className="block">{f.label}
-      <input name={`f_${f.key}`} type={f.kind === "date" ? "date" : f.kind === "email" ? "email" : "text"} required={required} maxLength={600} defaultValue={values[f.key] ?? ""} className={`${input} mt-1`} />
+      {f.kind === "yesno"
+        ? <select name={`f_${f.key}`} required={required} defaultValue={values[f.key] ?? ""} className={`${input} mt-1`}><option value="">Choisir…</option><option value="oui">Oui</option><option value="non">Non</option></select>
+        : <input name={`f_${f.key}`} type={f.kind === "date" ? "date" : f.kind === "email" ? "email" : "text"} required={required} maxLength={600} defaultValue={values[f.key] ?? ""} className={`${input} mt-1`} />}
     </label>)}
   </fieldset>;
 }
@@ -179,7 +181,7 @@ function TemplatesPanel({ view, editTemplate }: { view: SignaturesView; editTemp
       <label className="block">Titre<input name="title" required maxLength={160} defaultValue={editTemplate?.title ?? ""} className={`${input} mt-1`} /></label>
       <label className="block">Description<input name="description" maxLength={400} defaultValue={editTemplate?.description ?? ""} className={`${input} mt-1`} /></label>
       <label className="block">Texte<textarea name="body" required rows={10} defaultValue={editTemplate?.body ?? ""} className={`${input} mt-1 font-mono text-xs`} /></label>
-      <p className="text-xs text-muted">{"{{Prix mensuel HT}}"} : rempli par l’agence. {"{{?SIRET du client}}"} : rempli par le client. {"{{@agence_nom}}"}, {"{{@agence_siret}}"}, {"{{@agence_adresse}}"}, {"{{@agence_representant}}"}, {"{{@agence_forme}}"} : repris des réglages. « # » titre, « ## » article, « - » puce. Exemple de clé : {fieldKey("Prix mensuel HT")}.</p>
+      <p className="text-xs text-muted">{"{{Prix mensuel HT}}"} : rempli par l’agence. {"{{?SIRET du client}}"} : rempli par le client. {"{{@agence_nom}}"}, {"{{@agence_siret}}"}, {"{{@agence_adresse}}"}, {"{{@agence_representant}}"}, {"{{@agence_forme}}"} : repris des réglages. « (oui/non) » dans un libellé : case oui ou non. « # » titre, « ## » article, « - » puce. Exemple de clé : {fieldKey("Prix mensuel HT")}.</p>
       <button className={`${button} bg-accent-strong text-accent-foreground`}>Enregistrer le modèle</button>
     </form>
   </Panel>;

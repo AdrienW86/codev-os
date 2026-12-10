@@ -118,6 +118,48 @@ L’autorisation est donnée à compter du {{Date de début}}, pour la durée de
 
 ${CLOSING}`,
   },
+  {
+    key: "pouvoir-inpi-ei",
+    title: "Pouvoir pour formalités INPI (entreprise individuelle)",
+    description: "L’entrepreneur individuel autorise l’agence à déclarer pour lui, sur le guichet unique, un changement de nom commercial, d’activité ou d’adresse, et rien d’autre.",
+    body: `# Pouvoir pour formalités au guichet unique - entreprise individuelle
+
+## Le mandant
+
+Je soussigné(e) {{?Nom et prénom de l’entrepreneur}}, né(e) le {{?Date de naissance}} à {{?Lieu de naissance}}, entrepreneur individuel immatriculé sous le SIRET {{?SIRET de l’entreprise}}, dont l’adresse professionnelle actuelle est {{?Adresse professionnelle actuelle}}, ci-après « le Mandant »,
+
+## Le mandataire
+
+donne pouvoir à {{@agence_nom}}, {{@agence_forme}}, immatriculée sous le SIRET {{@agence_siret}}, dont le siège est situé {{@agence_adresse}}, représentée par {{@agence_representant}}, ci-après « le Mandataire »,
+
+## Objet du pouvoir
+
+pour déposer en mon nom, sur le guichet unique des formalités des entreprises géré par l’INPI, la déclaration de modification de mon entreprise individuelle portant uniquement sur les points suivants :
+
+- Changement de nom commercial : {{Changement de nom commercial (oui/non)}}. Nouveau nom commercial : {{Nouveau nom commercial (ou sans objet)}}.
+- Modification de l’activité : {{Modification de l’activité (oui/non)}}. Nouvelle activité : {{Nouvelle activité (ou sans objet)}}.
+- Changement d’adresse : {{Changement d’adresse (oui/non)}}. Nouvelle adresse : {{Nouvelle adresse (ou sans objet)}}.
+
+Date d’effet souhaitée de la modification : {{Date d’effet de la modification}}.
+
+## Étendue du pouvoir
+
+Le Mandataire est autorisé à remplir et signer la déclaration de modification, à y joindre les pièces justificatives que je lui ai remises, à répondre aux demandes de régularisation et à suivre le dossier jusqu’à son enregistrement.
+
+Le Mandataire n’est autorisé à accomplir aucune autre formalité, notamment aucune création, cessation, mise en sommeil, modification de mon identité ou de mon régime fiscal et social. Les éventuels frais de formalité restent à ma charge.
+
+## Déclarations du Mandant
+
+Je certifie l’exactitude des informations à déclarer et je remets au Mandataire une copie de ma pièce d’identité en cours de validité, ainsi que les justificatifs nécessaires (par exemple un justificatif de la nouvelle adresse).
+
+## Durée
+
+Le présent pouvoir vaut pour cette seule formalité, jusqu’à son enregistrement, et au plus tard jusqu’au {{Date de fin de validité du pouvoir}}. Je peux le révoquer à tout moment par écrit (e-mail compris).
+
+## Signature électronique
+
+Le présent pouvoir est signé électroniquement par le Mandant au moyen d’un procédé d’identification par code à usage unique envoyé à son adresse e-mail, auquel il reconnaît la même valeur qu’à une signature manuscrite (articles 1366 et 1367 du Code civil). Le certificat de signature joint (date, heure, adresse e-mail, empreinte du document) en fait partie intégrante.`,
+  },
 ];
 
 export const builtinTemplate = (key: string) => BUILTIN_TEMPLATES.find((t) => t.key === key) ?? null;

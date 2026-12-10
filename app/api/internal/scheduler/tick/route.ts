@@ -34,6 +34,7 @@ import { runGbpProfileTick } from "@/lib/gbp-profile/service";
 import { runBillingFollowupTick } from "@/lib/billing-followup/service";
 import { runSocialCommentsTick } from "@/lib/social-comments/service";
 import { runLocalCitationsTick } from "@/lib/local-citations/service";
+import { runSignaturesTick } from "@/lib/signatures/service";
 import { runLocalSeoTick } from "@/lib/local-seo/service";
 import { runLocalCompetitionTick } from "@/lib/local-competition/service";
 import { runLocalGeogridTick } from "@/lib/local-geogrid/service";
@@ -185,9 +186,11 @@ async function handle(request: Request) {
   const socialComments = await step("social_comments", () => runSocialCommentsTick(new Date()), "Relevé des commentaires différé.");
   // Agent Citations locales : un client par passage, une fois par mois (6 recherches DataForSEO dans le plafond existant).
   const localCitations = await step("local_citations", () => runLocalCitationsTick(new Date()), "Contrôle des annuaires différé.");
+  // Agent Documents à signer : relances (J+3, J+7, heures de bureau) et expiration des liens ; rien ne part sans document envoyé.
+  const signatures = await step("signatures", () => runSignaturesTick(new Date()), "Relances des documents à signer différées.");
   await finishSchedulerRun({ startedAt, finishedAt: new Date(), steps }).catch(() => false);
   const ok = !Object.values(steps).some((s) => s?.status === "failed");
-  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, qontoPayments, billingFollowup, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, competitorStrategy, aiMode, googleReviews, competitorWatch, aiArchitect, appAudit, lighthouse, siteHealth, conversionTracking, gbpProfile, socialComments, localCitations, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
+  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, qontoPayments, billingFollowup, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, competitorStrategy, aiMode, googleReviews, competitorWatch, aiArchitect, appAudit, lighthouse, siteHealth, conversionTracking, gbpProfile, socialComments, localCitations, signatures, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
     { status: steps.automations?.status === "failed" ? 500 : 200, headers });
 }
 

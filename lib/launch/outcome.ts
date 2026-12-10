@@ -88,6 +88,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "veille": return "/news";
     case "prospection": case "prospection-email": case "prospection-writer": return "/acquisition";
     case "leads": return q("/leads");
+    case "signatures": return "/signatures";
     default: return null;
   }
 }

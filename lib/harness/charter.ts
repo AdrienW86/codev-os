@@ -26,7 +26,7 @@ export type HarnessAgentId =
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
   | "seo" | "gbp-profile" | "local-citations" | "monitoring" | "reviews" | "social-comments"
   | "google-ads" | "conversion-tracking"
-  | "leads"
+  | "leads" | "signatures"
   | "prospection" | "prospection-writer" | "prospection-email" | "newsletter" | "copywriter" | "fact-check" | "editorial-review"
   | "veille" | "competitor-watch";
 
@@ -215,6 +215,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Réception des demandes (formulaire du site, e-mail transféré ou reçu, saisie manuelle)", "Qualification : prestation du client concernée, urgence, lieu, informations manquantes, citations de la demande", "Première réponse au prospect avec les questions utiles au devis", "Alerte immédiate de l’artisan avec le résumé de la demande", "Au plus deux relances (2 puis 3 jours ouvrés), arrêtées dès que le prospect répond"],
     never: ["Ne donne aucun prix, délai, date de passage ou garantie qui ne figure pas dans les faits confirmés du client", "N’envoie rien sans validation, sauf pour un client qui a choisi la réponse automatique", "Ne relance jamais un prospect qui a répondu, demandé l’arrêt ou dont l’adresse est exclue", "Ne promet jamais que le client réalise une prestation absente de ses faits confirmés"],
     triggers: [{ kind: "step", step: "leads" }, { kind: "manual" }], clientSettings: "Demandes de devis → réglages du client",
+  },
+  {
+    id: "signatures", name: "Agent Documents à signer", team: "commercial", expertise: "Juriste d’agence et gestionnaire des contrats (signature électronique simple, preuve)",
+    mission: "Préparer les mandats, contrats et autorisations à partir d’un modèle, les faire signer électroniquement par le client et conserver la preuve de chaque signature.",
+    does: ["Document final rempli depuis un modèle (engagements remplis par l’agence, identité complétée par le client)", "Envoi d’un lien personnel depuis une adresse du domaine de l’agence", "Code à usage unique par e-mail, consentement exprès, empreinte SHA-256 du texte signé", "PDF scellé avec certificat de signature envoyé au client et à l’agence", "Relances à J+3 et J+7, expiration du lien après 30 jours"],
+    never: ["N’envoie aucun document sans action de l’administrateur", "Ne modifie jamais un document signé ni son journal de preuve", "N’invente aucune mention légale : l’identité de l’agence vient de ses réglages, les engagements de l’administrateur"],
+    triggers: [{ kind: "step", step: "signatures" }, { kind: "manual" }], clientSettings: "Documents à signer → réglages",
   },
   {
     id: "prospection", name: "Agent Prospection", team: "prospection", expertise: "Business developer B2B",

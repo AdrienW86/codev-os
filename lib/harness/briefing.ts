@@ -378,6 +378,18 @@ export function leadsSignals(rows: readonly LeadRow[] | null, now: Date): Briefi
   return { facts, gaps: recent.length ? [] : ["Aucune demande de devis reçue sur 30 jours (formulaire relié ?)."] };
 }
 
+export type SignatureRow = { status: string; sent_at: string | null; signed_at: string | null; created_at: string };
+/** Agent Documents à signer : documents envoyés, signés et en attente (30 jours), sans relire leur contenu. */
+export function signaturesSignals(rows: readonly SignatureRow[] | null, now: Date): BriefingSignals {
+  if (rows === null) return { facts: [], gaps: ["Agent Documents à signer non installé (migration 20261245000000)."] };
+  const signed = rows.filter((row) => row.status === "signed" && withinDays(row.signed_at ?? "", now, 30));
+  const waiting = rows.filter((row) => row.status === "sent");
+  const facts: BriefingFact[] = [];
+  if (signed.length) facts.push({ statement: `${plural(signed.length, "document signé", "documents signés")} sur 30 jours.`, at: latest(signed.map((row) => row.signed_at ?? row.created_at)), href: "/signatures" });
+  if (waiting.length) facts.push({ statement: `${plural(waiting.length, "document attend", "documents attendent")} la signature du client (relances automatiques).`, at: latest(waiting.map((row) => row.sent_at ?? row.created_at)), href: "/signatures" });
+  return { facts, gaps: [] };
+}
+
 export type IncidentRow = { status: string; detected_at: string };
 export function directorSignals(rows: readonly IncidentRow[]): BriefingSignals {
   const open = rows.filter((row) => row.status !== "resolved");

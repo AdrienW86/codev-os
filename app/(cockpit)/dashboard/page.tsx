@@ -75,6 +75,12 @@ export default async function DashboardPage() {
           <TeamBlock teams={teams} />
         </div>
       </details>
+      <p className="text-center text-xs text-muted" data-home-history>
+        Historiques : <Link href="/validation" className="text-accent hover:underline">décisions</Link>{" · "}
+        <Link href="/work" className="text-accent hover:underline">travail des agents</Link>{" · "}
+        <Link href="/notifications" className="text-accent hover:underline">alertes</Link>{" · "}
+        <Link href="/news" className="text-accent hover:underline">veille IA et SEO</Link>
+      </p>
     </div>
   );
 }

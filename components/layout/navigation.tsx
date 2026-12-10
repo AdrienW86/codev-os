@@ -4,30 +4,31 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Fragment, useRef } from "react";
 import { Icon, type IconName } from "@/components/ui/icon";
+import { SignOutButton } from "@clerk/nextjs";
 
-// Navigation V4 : six entrées essentielles, la fiche client au centre (chaque client regroupe ses services, rapports
-// et réglages). Les autres outils restent à un clic, repliés sous « Tous les outils » ; aucune page retirée.
+// Navigation V5 (2026-12-10) : six entrées essentielles, « À faire » regroupe tout ce qui attend l'administrateur et la
+// fiche client ses services. Les outils transverses restent à un clic, repliés, chacun avec sa propre icône ;
+// aucune page retirée (historiques et veille sont reliés depuis « À faire »).
 type NavGroup = "Essentiel" | "Outils";
 type NavEntry = { href: string; label: string; icon: IconName; group: NavGroup; matches?: string[] };
 const navigation: NavEntry[] = [
-  { href: "/dashboard", label: "À faire", icon: "home", group: "Essentiel", matches: ["/notifications", "/audit", "/validation", "/work", "/tasks", "/recommendations", "/actions"] },
+  { href: "/dashboard", label: "À faire", icon: "home", group: "Essentiel", matches: ["/notifications", "/audit", "/validation", "/work", "/tasks", "/recommendations", "/actions", "/news"] },
   { href: "/clients", label: "Clients", icon: "clients", group: "Essentiel", matches: ["/projects"] },
+  { href: "/publications", label: "Publications", icon: "publications", group: "Essentiel" },
   { href: "/lancer", label: "Lancer une action", icon: "send", group: "Essentiel" },
   { href: "/reports", label: "Rapports", icon: "reports", group: "Essentiel" },
-  { href: "/settings", label: "Paramètres", icon: "settings", group: "Essentiel", matches: ["/agents"] },
-  { href: "/publications", label: "Publications", icon: "publications", group: "Outils" },
-  { href: "/agenda", label: "Agenda", icon: "calendar", group: "Outils" },
-  { href: "/leads", label: "Demandes de devis", icon: "send", group: "Outils" },
+  { href: "/settings", label: "Paramètres", icon: "settings", group: "Essentiel" },
+  { href: "/leads", label: "Demandes de devis", icon: "mail", group: "Outils" },
   { href: "/signatures", label: "Documents à signer", icon: "check", group: "Outils" },
-  { href: "/acquisition", label: "Prospection", icon: "clients", group: "Outils" },
+  { href: "/avis", label: "Avis Google", icon: "target", group: "Outils" },
   { href: "/advertising", label: "Campagnes publicitaires", icon: "ads", group: "Outils" },
-  { href: "/avis", label: "Avis Google", icon: "check", group: "Outils" },
   { href: "/analytics", label: "Données et performances", icon: "analytics", group: "Outils" },
   { href: "/performance", label: "Audits de sites", icon: "monitor", group: "Outils" },
-  { href: "/studio", label: "Studio vidéo", icon: "monitor", group: "Outils" },
-  { href: "/finance", label: "Prestations & Finance", icon: "reports", group: "Outils" },
+  { href: "/acquisition", label: "Prospection", icon: "users", group: "Outils" },
+  { href: "/agenda", label: "Agenda", icon: "calendar", group: "Outils" },
+  { href: "/studio", label: "Studio vidéo", icon: "content", group: "Outils" },
+  { href: "/finance", label: "Prestations & Finance", icon: "file", group: "Outils" },
   { href: "/agents", label: "Agents", icon: "agents", group: "Outils" },
-  { href: "/work", label: "Travail", icon: "work", group: "Outils" },
 ];
 
 const within = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
@@ -37,7 +38,7 @@ const subClass = (active: boolean) => `ml-9 block rounded-lg px-3 py-1.5 text-xs
 function NavigationLinks({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const isActive = ({ href, matches = [] }: NavEntry) => within(pathname, href) || matches.some((path) => within(pathname, path));
-  // Un outil n'est jamais signalé deux fois : /agents et /work allument l'entrée essentielle, pas l'outil.
+  // Un outil n'est jamais signalé deux fois : un outil actif n'allume que lui-même.
   const essentials = navigation.filter((entry) => entry.group === "Essentiel");
   const tools = navigation.filter((entry) => entry.group === "Outils");
   const toolOpen = tools.some((entry) => within(pathname, entry.href));
@@ -115,19 +116,22 @@ export function MobileNavigation() {
       </summary>
       <div className="px-4 pb-4">
         <NavigationLinks onNavigate={() => { if (ref.current) ref.current.open = false; }} />
+        {/* L'en-tête (cloche, compte) n'est pas affiché sur téléphone : la déconnexion reste ici. */}
+        <SignOutButton redirectUrl="/sign-in"><button type="button" className="mt-4 w-full rounded-lg border border-border px-3 py-2.5 text-left text-sm text-muted hover:text-foreground">Déconnexion</button></SignOutButton>
       </div>
     </details>
   );
 }
 
-// Barre d'onglets du téléphone : les 4 destinations du quotidien toujours à portée de pouce, plus le menu complet.
+// Barre d'onglets du téléphone (V5) : 3 destinations du quotidien plus le menu complet. « À faire » porte la pastille des
+// alertes non lues (la cloche de l'en-tête n'est plus affichée sur téléphone). Les relances se font depuis le point à
+// régler lui-même, sur « À faire » ; « Lancer une action » reste dans le menu.
 const tabs: { href: string; label: string; icon: IconName; prefix: string }[] = [
   { label: "À faire", href: "/dashboard", icon: "home", prefix: "/dashboard" },
   { label: "Clients", href: "/clients", icon: "clients", prefix: "/clients" },
   { label: "Calendrier", href: "/publications/published", icon: "calendar", prefix: "/publications/published" },
-  { label: "Lancer", href: "/lancer", icon: "send", prefix: "/lancer" },
 ];
-export function MobileTabBar() {
+export function MobileTabBar({ alerts = null }: { alerts?: number | null }) {
   const pathname = usePathname();
   const openMenu = () => {
     const menu = document.getElementById("mobile-menu") as HTMLDetailsElement | null;
@@ -139,8 +143,9 @@ export function MobileTabBar() {
     <nav aria-label="Navigation rapide" data-mobile-tabbar className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
       {tabs.map((tab) => {
         const active = within(pathname, tab.prefix);
-        return <Link key={tab.href} href={tab.href} aria-current={active ? "page" : undefined} className={`${item} ${active ? "font-semibold text-accent-hover" : "text-muted"}`}>
-          <Icon name={tab.icon} width={20} height={20} />{tab.label}</Link>;
+        const badge = tab.href === "/dashboard" && alerts ? alerts : 0;
+        return <Link key={tab.href} href={tab.href} aria-current={active ? "page" : undefined} aria-label={badge ? `${tab.label} : ${badge} alerte${badge > 1 ? "s" : ""} non lue${badge > 1 ? "s" : ""}` : undefined} className={`${item} ${active ? "font-semibold text-accent-hover" : "text-muted"}`}>
+          <span className="relative"><Icon name={tab.icon} width={20} height={20} />{badge > 0 && <span data-tab-badge className="absolute -top-1.5 -right-2.5 min-w-4 rounded-full bg-accent-strong px-1 text-[10px] leading-4 font-semibold text-accent-foreground tabular-nums">{badge > 99 ? "99+" : badge}</span>}</span>{tab.label}</Link>;
       })}
       <button type="button" onClick={openMenu} className={`${item} text-muted`} aria-controls="mobile-menu"><Icon name="menu" width={20} height={20} />Menu</button>
     </nav>

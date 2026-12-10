@@ -106,18 +106,23 @@ test("V2 navigation lists the daily-use entries and keeps legacy routes reachabl
   const navigation = read("components/layout/navigation.tsx");
   const hrefs = [...navigation.matchAll(/href: "([^"]+)", label: "([^"]+)"/g)].map((match) => [match[1], match[2]]);
   // V5 : une seule page « À faire » (décisions, audit du jour, alertes) ; « À valider » n'est plus une entrée à part.
-  assert.deepEqual(hrefs.slice(0, 5), [["/dashboard", "À faire"], ["/clients", "Clients"], ["/lancer", "Lancer une action"], ["/reports", "Rapports"], ["/settings", "Paramètres"]]);
+  assert.deepEqual(hrefs.slice(0, 6), [["/dashboard", "À faire"], ["/clients", "Clients"], ["/publications", "Publications"], ["/lancer", "Lancer une action"], ["/reports", "Rapports"], ["/settings", "Paramètres"]]);
+  // Chaque entrée a sa propre icône ; aucune page n'est orpheline (historiques et veille reliés depuis « À faire »).
+  const icons = [...navigation.matchAll(/label: "[^"]+", icon: "([a-z]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(icons).size, icons.length);
+  for (const route of ["/validation", "/work", "/notifications", "/news"]) assert.match(read("app/(cockpit)/dashboard/page.tsx"), new RegExp(`href="${route}"`));
   assert.match(navigation, /matches: \["\/notifications", "\/audit", "\/validation"/);
-  for (const route of ["/publications", "/agenda", "/leads", "/acquisition", "/advertising", "/avis", "/analytics", "/performance", "/studio", "/finance", "/agents", "/work"])
+  for (const route of ["/publications", "/agenda", "/leads", "/acquisition", "/advertising", "/avis", "/analytics", "/performance", "/studio", "/finance", "/agents"])
     assert.ok(hrefs.some(([href]) => href === route), `${route} reste accessible`);
   assert.deepEqual([...navigation.matchAll(/group: "([^"]+)"/g)].map((m) => m[1]).filter((g, i, all) => all.indexOf(g) === i), ["Essentiel", "Outils"]);
   assert.match(navigation, /data-nav-tools/);
   // Téléphone : barre d'onglets fixe (Accueil, Clients, Calendrier, Lancer, Menu) au-dessus de laquelle restent le
   // Directeur IA et les messages ; le contenu garde une marge basse pour ne jamais passer dessous.
   assert.match(navigation, /export function MobileTabBar/);
-  assert.deepEqual([...navigation.matchAll(/\{ label: "([^"]+)", href: "([^"]+)", icon: "[a-z]+", prefix:/g)].map((m) => m[1]), ["À faire", "Clients", "Calendrier", "Lancer"]);
+  assert.deepEqual([...navigation.matchAll(/\{ label: "([^"]+)", href: "([^"]+)", icon: "[a-z]+", prefix:/g)].map((m) => m[1]), ["À faire", "Clients", "Calendrier"]);
+  assert.match(navigation, /data-tab-badge/);
   const layout = read("app/(cockpit)/layout.tsx");
-  assert.match(layout, /<MobileTabBar \/>/); assert.match(layout, /pb-28 sm:px-8 sm:pt-10 lg:pb-10/);
+  assert.match(layout, /<MobileTabBar alerts=\{alerts\} \/>/); assert.match(layout, /pb-28 sm:px-8 sm:pt-10 lg:pb-10/);
   assert.match(read("components/assistant/persistent-voice-director.tsx"), /bottom-\[calc\(4\.5rem\+env\(safe-area-inset-bottom\)\)\]/);
   for (const route of ["projects", "tasks", "recommendations", "actions", "dashboard", "clients", "publications", "studio", "agents", "settings", "work", "agenda", "reports", "analytics", "performance", "finance", "emailing", "leads"]) {
     assert.ok(existsSync(new URL(`../app/(cockpit)/${route}/page.tsx`, import.meta.url)), `${route} page exists`);

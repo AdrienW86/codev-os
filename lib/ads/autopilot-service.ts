@@ -9,6 +9,7 @@ import { getActiveScenario } from "@/lib/simulation/server";
 import { writeAudit } from "@/lib/core/audit";
 import type { Actor } from "@/lib/core/actor";
 import { executeApprovedAdsChange } from "@/lib/ads/write-foundation";
+import { negativesFromRecommendation } from "@/lib/ads/recommendation-negatives";
 import { AUTOPILOT_MODES, DEFAULT_MAX_PER_CAMPAIGN_WEEK, type AutopilotCandidate, type AutopilotMode, type PauseCandidate, type PauseJournalEntry } from "@/lib/ads/autopilot";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -99,10 +100,13 @@ export async function applyKeywordPauses(actor: Actor, input: { clientId: string
 }
 
 /** Applique les candidats (déjà filtrés par planAutopilot) : journal d'abord, une mutation par campagne, relecture des noms de ressources. */
-export async function applyAutopilot(actor: Actor, input: { clientId: string; account: string; managerId: string | null; candidates: AutopilotCandidate[]; jobId: string | null }) {
+export async function applyAutopilot(actor: Actor, input: { clientId: string; account: string; managerId: string | null; candidates: AutopilotCandidate[]; jobId: string | null; requireAutopilotSwitch?: boolean }) {
   const result = { applied: 0, uncertain: 0, skipped: 0 };
   if (!input.candidates.length) return result;
-  if (!autopilotServerEnabled()) { result.skipped = input.candidates.length; return result; }
+  // Décision humaine (clic sur une recommandation) : seul l'interrupteur d'écriture Google Ads compte ; le pilote
+  // automatique, lui, exige en plus CODEV_GOOGLE_ADS_AUTOPILOT.
+  const allowed = input.requireAutopilotSwitch === false ? process.env.CODEV_GOOGLE_ADS_WRITES_ENABLED === "true" : autopilotServerEnabled();
+  if (!allowed) { result.skipped = input.candidates.length; return result; }
   const byCampaign = new Map<string, AutopilotCandidate[]>();
   for (const candidate of input.candidates) byCampaign.set(candidate.campaignId, [...(byCampaign.get(candidate.campaignId) ?? []), candidate]);
   for (const [campaignId, items] of byCampaign) {
@@ -156,4 +160,38 @@ export async function undoAutopilotChange(changeId: string): Promise<{ ok: boole
   await db().from("ads_autopilot_changes").update({ status: "undone", undone_at: new Date().toISOString(), undone_by: userId }).eq("id", changeId).eq("status", "applied");
   await writeAudit({ kind: "admin", userId }, { action: "ads.autopilot.undone", resource_type: "client", resource_id: row.client_id, metadata: { changeId, keyword: row.keyword } });
   return { ok: true, message: row.kind === "keyword_pause" ? `« ${row.keyword} » est de nouveau actif.` : `« ${row.keyword} » n’est plus exclu.` };
+}
+
+/**
+ * « Exclure ces recherches » depuis une recommandation de l'Agent Google Ads (termes coûteux sans conversion ou
+ * exclus par le client) : le clic de l'administrateur est la décision. Mots-clés négatifs EXACTS sur la campagne du
+ * constat, journal d'abord, effet vérifié, annulables un par un dans Campagnes publicitaires → Pilote automatique.
+ */
+export async function applyRecommendationNegatives(recommendationId: string): Promise<{ ok: boolean; message: string }> {
+  const { userId } = await requireAdmin();
+  if (!uuid.test(recommendationId)) return { ok: false, message: "Recommandation inconnue." };
+  if (await getActiveScenario()) return { ok: false, message: "Simulation active : aucune modification Google Ads." };
+  if (process.env.CODEV_GOOGLE_ADS_WRITES_ENABLED !== "true") return { ok: false, message: "Écriture Google Ads désactivée sur le serveur (CODEV_GOOGLE_ADS_WRITES_ENABLED) : rien n’a été modifié." };
+  const { data: reco, error } = await db().from("recommendations").select("id,client_id,status,payload").eq("id", recommendationId).maybeSingle();
+  if (error || !reco) return { ok: false, message: "Recommandation introuvable." };
+  if (!["pending", "accepted"].includes(reco.status)) return { ok: false, message: "Recommandation déjà close." };
+  const journal = await autopilotJournal(reco.client_id).catch(() => null);
+  if (!journal) return { ok: false, message: "Journal du pilote automatique illisible : rien n’a été modifié." };
+  const plan = negativesFromRecommendation(reco.payload, journal.filter((entry) => entry.kind !== "keyword_pause").map((entry) => entry.keyword));
+  if (!plan) return { ok: false, message: "Aucun terme à exclure (déjà exclus ou recommandation sans terme)." };
+  const { data: connection } = await getSupabaseServerClient().from("client_connections").select("external_account_id,status,metadata").eq("client_id", reco.client_id).eq("provider", "google_ads").maybeSingle();
+  const account = String(connection?.external_account_id ?? "").replace(/-/g, "");
+  if (connection?.status !== "connected" || !/^\d{10}$/.test(account)) return { ok: false, message: "Compte Google Ads du client non connecté." };
+  const manager = (connection.metadata as { manager_customer_id?: string } | null)?.manager_customer_id?.replace(/-/g, "") ?? null;
+  const actor: Actor = { kind: "admin", userId };
+  const candidates: AutopilotCandidate[] = plan.terms.map((term) => ({ campaignId: plan.campaignId, keyword: term.keyword, matchType: "EXACT", reason: plan.kind === "excluded_terms" ? "client_exclusion" : "off_target_waste",
+    cost: term.cost ?? 0, clicks: term.clicks ?? 0, detail: "Exclusion validée par l’administrateur depuis la recommandation de l’Agent Google Ads" }));
+  const result = await applyAutopilot(actor, { clientId: reco.client_id, account, managerId: manager, candidates, jobId: null, requireAutopilotSwitch: false });
+  if (result.applied > 0) {
+    await db().from("recommendations").update({ status: "accepted" }).eq("id", reco.id).in("status", ["pending", "accepted"]);
+    await writeAudit(actor, { action: "recommendation.applied", resource_type: "recommendation", resource_id: reco.id, metadata: { kind: plan.kind, applied: result.applied, uncertain: result.uncertain, skipped: result.skipped } });
+  }
+  const saved = plan.terms.reduce((sum, term) => sum + (term.cost ?? 0), 0);
+  if (!result.applied) return { ok: false, message: result.uncertain ? "Google Ads n’a pas confirmé l’exclusion : vérifiez le journal du pilote automatique." : "Aucune exclusion appliquée (déjà au journal ou écriture refusée)." };
+  return { ok: true, message: `${result.applied} recherche(s) exclue(s) sur la campagne${saved ? ` (${saved.toFixed(2).replace(".", ",")} € dépensés sans conversion sur 30 jours)` : ""}. Annulable dans Google Ads → Gérer les campagnes (journal du pilote automatique).${result.uncertain ? ` ${result.uncertain} à vérifier.` : ""}` };
 }

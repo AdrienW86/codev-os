@@ -21,12 +21,22 @@ import { syncGoogleAnalytics } from "@/lib/integrations/google-analytics/sync";
 import { runLocalSeoTick, productionLocalSeoDeps } from "@/lib/local-seo/service";
 import { runLocalCompetitionTick, productionLocalCompetitionDeps } from "@/lib/local-competition/service";
 import { runLocalGeogridTick, productionLocalGeogridDeps } from "@/lib/local-geogrid/service";
-import { runCompetitorWatchTick, productionCompetitorWatchDeps } from "@/lib/competitor-watch/service";
+import { runCompetitorStrategyTick, productionCompetitorStrategyDeps } from "@/lib/competitor-strategy/service";
+import { runAiModeTick, productionAiModeDeps } from "@/lib/ai-mode/service";
+import { readAiModeSnapshot } from "@/lib/ai-mode/model";
+import { runCompetitorWatchTick, productionCompetitorWatchDeps, launchAdsMap } from "@/lib/competitor-watch/service";
 import { readWatchReport } from "@/lib/competitor-watch/model";
+import { loadLatestAppAudit, productionAppAuditDeps, runAppAuditTick } from "@/lib/app-audit/service";
+import { appAuditSummary } from "@/lib/app-audit/model";
 import { runArchitectTick, productionArchitectDeps } from "@/lib/architect/service";
 import { ARCHITECT_PROVIDER, eur as architectEur, readArchitectReport } from "@/lib/architect/model";
 import { runLighthouseTick } from "@/lib/performance/weekly";
 import { runSiteHealthTick } from "@/lib/site-health/service";
+import { runConversionTrackingTick } from "@/lib/conversion-tracking/service";
+import { runGbpProfileTick } from "@/lib/gbp-profile/service";
+import { runBillingFollowupTick } from "@/lib/billing-followup/service";
+import { runSocialCommentsTick } from "@/lib/social-comments/service";
+import { runLocalCitationsTick } from "@/lib/local-citations/service";
 import { runAcquisitionDiscoveryTick } from "@/lib/acquisition/background";
 import { runProspectingSendTick } from "@/lib/acquisition/send-service";
 import { runProspectingWriterTick } from "@/lib/acquisition/writer-service";
@@ -65,9 +75,13 @@ async function details(taskId: string, clientId: string | null, since: string): 
     case "local-seo": { const rows = await recent("local_seo_snapshots", "fetched_at", "location_title,metrics,reviews,fetched_at"); return rows.length ? localSignals(rows).facts.map((f) => f.statement) : ["Aucune statistique de fiche Google enregistrée par ce relevé (fiche non connectée ou Google sans réponse)."]; }
     case "local-competition": return competitionSignals(await recent("metric_snapshots", "fetched_at", "metric_key,fetched_at,data", (q) => q.eq("provider", "local-competition"))).facts.map((f) => f.statement);
     case "local-geogrid": return geogridSignals(await recent("metric_snapshots", "fetched_at", "metric_key,fetched_at,data", (q) => q.eq("provider", "local-geogrid"))).map((f) => f.statement);
+    case "ai-mode": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "ai-mode")); const snap = row ? readAiModeSnapshot((row as { data: unknown }).data) : null; return snap ? snap.rows.map((r) => `« ${r.keyword} » : ${r.cited === null ? "non relevé" : r.cited ? "site cité par AI Mode" : "site non cité par AI Mode"}`) : ["Aucun relevé enregistré (suivi désactivé pour ce client, ou plafond DataForSEO atteint)."]; }
     case "competitor-watch": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "competitor-watch")); const report = row ? readWatchReport((row as { data: unknown }).data) : null; return report ? [`${report.competitors.length} concurrent(s) suivi(s), ${report.findings.length} constat(s).`, ...report.findings.slice(0, 4).map((f) => `${f.title} : ${f.action}`)] : ["Aucun rapport enregistré (aucun concurrent relevé : lancez d’abord « Relever la concurrence locale »)."]; }
+    case "app-audit": { const latest = await loadLatestAppAudit().catch(() => null); return latest ? [appAuditSummary(latest.report), ...latest.report.findings.slice(0, 5).map((f) => f.title)] : []; }
     case "ai-architect": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", ARCHITECT_PROVIDER)); const report = row ? readArchitectReport((row as { data: unknown }).data) : null; return report ? [`Semaine close le ${report.periodEnd} : ${architectEur(report.totals.eur)} € d’IA, ${report.totals.calls} appels.`, ...report.findings.slice(0, 5).map((f) => f.title)] : []; }
     case "lighthouse": { const rows = await recent("performance_audits", "analyzed_at", "strategy,scores,analyzed_at"); return lighthouseDetails(rows.filter((r: { strategy: string }, i, all: { strategy: string }[]) => all.findIndex((o) => o.strategy === r.strategy) === i)); }
+    case "gbp-profile": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "gbp-profile")); const data = (row as { data?: { score?: number; findings?: { title: string; fix: string }[] } } | undefined)?.data; return data ? [`Score de la fiche : ${data.score ?? "?"}/100.`, ...(data.findings?.length ? data.findings.slice(0, 6).map((f) => `${f.title} : ${f.fix}`) : ["Aucun écart sur la fiche."])] : ["Aucun audit enregistré (fiche Google non connectée, ou Google n'a pas répondu)."]; }
+    case "conversion-tracking": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "conversion-tracking")); const data = (row as { data?: { score?: number; findings?: { title: string; fix: string }[] } } | undefined)?.data; return data ? [`Score de mesure : ${data.score ?? "?"}/100.`, ...(data.findings?.length ? data.findings.slice(0, 5).map((f) => `${f.title} : ${f.fix}`) : ["Aucun écart de mesure détecté."])] : ["Aucun contrôle enregistré (site injoignable ou client sans site)."]; }
     case "site-health": { const [row] = await recent("site_health_checks", "checked_at", "url,score,findings,checked_at"); return siteHealthDetails(row ?? null); }
     default: return [];
   }
@@ -87,6 +101,7 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
   const now = new Date();
   const need = () => { if (!clientId) throw new Error("client required"); return clientId; };
   switch (task.id) {
+    case "billing-followup": return { ok: true, message: count(await runBillingFollowupTick(now, { force: true }), ["clients", "alerts", "resolved"]) };
     case "harness-control": return { ok: true, message: count(await runHarnessControl(now, { force: true }), ["findings", "opened", "resolved", "failed"]) };
     case "auto-decisions": return { ok: true, message: count(await runAutoDecisions(now), ["approved", "archived", "failed"]) };
     case "publication-photo": return { ok: true, message: count(await runPhotoAgentTick(now, undefined, { manual: true }), ["candidates", "generated", "budget", "failed"]), href: "/publications/images" };
@@ -111,11 +126,29 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "local-seo": return { ok: true, message: count(await runLocalSeoTick(now, productionLocalSeoDeps(), { clientId: need() }), ["collected", "failed", "alerts"]) };
     case "local-competition": return { ok: true, message: count(await runLocalCompetitionTick(now, productionLocalCompetitionDeps(), { clientId: need() }), ["collected", "failed", "alerts"]) };
     case "local-geogrid": return { ok: true, message: count(await runLocalGeogridTick(now, productionLocalGeogridDeps(), { clientId: need() }), ["collected", "points", "failed"]) };
+    case "competitor-strategy": { const r = await runCompetitorStrategyTick(now, productionCompetitorStrategyDeps(), { clientId: need() }); return r.planned ? { ok: true, message: `Plan d’attaque recalculé : ${r.targets ?? 0} commune(s) à conquérir.` } : { ok: false, message: r.disabled ? "Agent SEO en pause : plan non calculé." : r.failed ? "Plan non calculé (communes introuvables ou lecture impossible) : nouvel essai plus tard." : "Aucune carte Google Maps de moins de 14 jours pour ce client : lancez d’abord la carte de positions." }; }
+    case "ai-mode": return { ok: true, message: count(await runAiModeTick(now, productionAiModeDeps(), { clientId: need() }).then((r) => ({ ...r, aiMode: r.checked })), ["aiMode", "cited", "failed"]) };
     case "google-reviews": return { ok: true, message: count(await runGoogleReviewsTick(now, productionReviewsDeps(), { clientId: need(), deadline: Date.now() + 100_000 }), ["newReviews", "negatives", "drafted", "published", "requestsSent", "failed"]), href: `/avis?client=${clientId}` };
     case "competitor-watch": { const r = await runCompetitorWatchTick(now, productionCompetitorWatchDeps(), { clientId: need() }); return { ok: true, message: count(r, ["reports", "recommendations", "failed"]) + rankLaunchNote(r.ranks) }; }
+    case "ads-map": {
+      const r = await launchAdsMap(need(), now);
+      if (r.ineligible) return { ok: false, message: "Client sans activité, ville ou site renseignés : carte impossible." };
+      if (r.problem === "limit") return { ok: false, message: "Déjà 3 cartes des annonces sur 30 jours pour ce client : nouvel essai plus tard." };
+      if (r.problem === "no_zone") return { ok: false, message: "Zone du client inconnue : lancez d’abord la carte de positions Google Maps." };
+      if (r.problem === "no_keyword") return { ok: false, message: "Aucune recherche suivie : renseignez les recherches de la carte dans Concurrence → Réglages." };
+      if (r.problem === "no_credit") return { ok: false, message: "Crédit DataForSEO épuisé : rechargez le compte." };
+      if (r.capped) return { ok: false, message: "Plafond DataForSEO du mois atteint : carte reportée." };
+      if (r.posted) return { ok: true, message: `${r.searches} recherches déposées : la carte des annonces s’affiche d’ici une heure dans Concurrence.` };
+      return { ok: r.failed === 0, message: r.failed ? "Dépôt refusé par DataForSEO." : "Une carte est déjà en cours de relevé pour ce client." };
+    }
+    case "app-audit": { const r = await runAppAuditTick(now, productionAppAuditDeps(), { force: true }); return r.failed ? { ok: false, message: "Audit impossible (lecture en échec) : nouvel essai possible dans quelques minutes." } : { ok: true, message: r.findings ? `Terminé : ${r.findings} constat(s)${r.high ? ` dont ${r.high} bloquant(s)` : ""}, chacun avec une amélioration proposée.` : "Terminé : tout fonctionne, aucune amélioration urgente.", href: "/audit#application" }; }
     case "ai-architect": { const r = await runArchitectTick(now, productionArchitectDeps(), { clientId: need() }); return { ok: r.failed === 0 && !r.disabled, message: r.disabled ? "Architecte IA en pause avec l’Agent Rapport." : r.reports ? count(r, ["findings", "recommendations"]) : r.failed ? "Revue impossible pour ce client (lecture en échec)." : "IA coupée pour ce client (plafond 0 €) : aucune revue.", href: "/validation" }; }
     case "lighthouse": return { ok: true, message: count(await runLighthouseTick(now, { clientId: need() }), ["audited", "failed", "alerts"]), href: "/performance" };
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };
+    case "local-citations": return { ok: true, message: count(await runLocalCitationsTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
+    case "social-comments": return { ok: true, message: count(await runSocialCommentsTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
+    case "gbp-profile": return { ok: true, message: count(await runGbpProfileTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
+    case "conversion-tracking": return { ok: true, message: count(await runConversionTrackingTick(now, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "prospection-writer": return { ok: true, message: count(await runProspectingWriterTick({ deadline: Date.now() + 55_000 }), ["written", "template"]), href: "/acquisition" };
     case "prospection-email": return { ok: true, message: count(await runProspectingSendTick(new Date()), ["sent", "failed", "stopped"]), href: "/acquisition" };
     case "leads": return { ok: true, message: count(await runLeadsTick(new Date(), { deadline: Date.now() + 50_000 }), ["processed", "followups", "auto_sent", "closed", "failed"]), href: "/leads" };

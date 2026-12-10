@@ -17,6 +17,8 @@ export type PreviousPublication={subject:string;texts:{platform:PublicationPlatf
 // Everything the generator may receive: only facts actually stored (no fictitious fallback), no secret.
 export type AgentV2GeneratorInput={/** Client (routage du modèle, jamais transmis au modèle). */clientId?:string;client:{name:string;activity:string|null;zone:string|null};project:{name:string};services:string[];rules:string;
  channelRules:{platform:PublicationPlatform;rules:string}[];occurrences:OpenOccurrenceCandidate[];media:AgentMediaCandidate[];previousSubjects:string[];
+ /** Communes à conquérir (Agent Stratège concurrence) : lieux citables, mesurés sur Google Maps dans la zone du client. */
+ localTargets?:{place:string;keyword:string;status:'reachable'|'lost'}[];
  previousPublications?:PreviousPublication[];priorityTopics?:string[];
  // Mémoire client (lot 1 du socle éditorial) : faits confirmés citables, et ce que le client ne veut jamais voir écrit.
  confirmedFacts?:string[];clientExclusions?:string[];

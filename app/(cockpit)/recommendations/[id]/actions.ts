@@ -143,3 +143,16 @@ export async function confirmAgentProposalAction(_previousState: RecommendationA
   revalidatePath("/agents", "layout");
   return { message: result.message };
 }
+
+/** « Exclure ces recherches » : le clic est la décision de l'administrateur (mots-clés négatifs exacts, annulables). */
+export async function excludeRecommendationTermsAction(_previousState: RecommendationActionState, formData: FormData): Promise<RecommendationActionState> {
+  await requireAdmin();
+  const id = singleString(formData, "id");
+  if (!id) return { message: "Recommandation inconnue." };
+  const { applyRecommendationNegatives } = await import("@/lib/ads/autopilot-service");
+  const result = await applyRecommendationNegatives(id);
+  revalidatePath(`/recommendations/${id}`);
+  revalidatePath("/recommendations");
+  revalidatePath("/validation");
+  return { message: result.message };
+}

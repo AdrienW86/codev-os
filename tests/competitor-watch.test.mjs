@@ -17,8 +17,11 @@ const snap = (checkedAt, rank, own, competitors, source = "dataforseo-maps") => 
 const comp = (rank, name, reviews, domain = null, rating = 4.6) => ({ rank, name, placeId: null, rating, reviews, domain });
 
 test("settings: defaults (active, Maps competitors) and manual lines « Nom | site »", () => {
-  assert.deepEqual(plain(m.readSettings(null)), { enabled: true, competitors: [] });
-  assert.deepEqual(plain(m.readSettings({ enabled: false, competitors: [{ name: "Toiture Pro", domain: "https://www.toiturepro66.fr/" }, { name: "x" }] })), { enabled: false, competitors: [{ name: "Toiture Pro", domain: "toiturepro66.fr" }] });
+  assert.deepEqual(plain(m.readSettings(null)), { enabled: true, competitors: [], mapKeywords: [] });
+  assert.deepEqual(plain(m.readSettings({ enabled: false, competitors: [{ name: "Toiture Pro", domain: "https://www.toiturepro66.fr/" }, { name: "x" }] })), { enabled: false, competitors: [{ name: "Toiture Pro", domain: "toiturepro66.fr" }], mapKeywords: [] });
+  assert.deepEqual(plain(m.readSettings({ enabled: true, competitors: [], map_keywords: ["Couvreur Meyzieu", "couvreur meyzieu", "x", 3] }).mapKeywords), ["couvreur meyzieu"]);
+  assert.deepEqual(plain(m.parseMapKeywordLines("Couvreur\ncouvreur Meyzieu\n\ncouvreur")), { ok: true, keywords: ["couvreur", "couvreur meyzieu"] });
+  assert.equal(m.parseMapKeywordLines("a1a\nb1b\nc1c\nd1d").ok, false);
   const parsed = m.parseCompetitorLines("Toiture Pro 66 | toiturepro66.fr\nCouvreur Martin\n\nToiture pro 66");
   assert.deepEqual(plain(parsed), { ok: true, competitors: [{ name: "Toiture Pro 66", domain: "toiturepro66.fr" }, { name: "Couvreur Martin", domain: null }] });
   assert.equal(m.parseCompetitorLines("A | pas un site").ok, false);
@@ -184,6 +187,8 @@ function service(overrides = {}) {
     "./model": m,
     "@/lib/competitor-ranks/service": { productionCompetitorRanksDeps: () => null, runCompetitorRanksTick: async () => ({ posted: 0, searches: 0, collected: 0, waiting: 0, failed: 0 }) },
     "@/lib/competitor-ranks/model": loadTs("lib/competitor-ranks/model.ts", { "@/lib/local-competition/model": lc }),
+    "@/lib/ads-map/service": { runAdsMapTick: async () => ({ posted: 0, searches: 0, collected: 0, waiting: 0, failed: 0 }) },
+    "@/lib/integrations/dataforseo-queue": { ranksTransport: () => null },
   });
   return { svc, audits, recommendations };
 }

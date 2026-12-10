@@ -12,7 +12,7 @@ export type InboxSection = {
   /** Total en attente, et part qui attend vraiment une main humaine (0 pour une section automatique). */
   count: number; manual: number; note: string | null; href: string; items: InboxItem[];
 };
-export type InboxSourceId = "reports" | "client-bilans" | "ads-reports" | "recommendations" | "actions" | "ads" | "publications" | "generated-images" | "prospection" | "leads" | "newsletters" | "google-reviews" | "ai-budget" | "seo" | "photos" | "alerts";
+export type InboxSourceId = "reports" | "client-bilans" | "ads-reports" | "recommendations" | "actions" | "ads" | "publications" | "generated-images" | "prospection" | "leads" | "newsletters" | "google-reviews" | "ai-budget" | "seo" | "photos" | "alerts" | "app-audit";
 export type Inbox = { sections: InboxSection[]; manualTotal: number; unavailable: number; superseded: string[] };
 
 type Named = { id: string; name: string | null };
@@ -41,6 +41,8 @@ export type InboxInput = {
   seoAgentId: string | null;
   photos: readonly { client_id: string | null }[] | null;
   alerts: readonly { id: string; client_id: string; title: string; detected_at: string }[] | null;
+  /** Constats du dernier audit hebdomadaire de l'application (moins de 8 jours). Absent : aucun audit, aucune section. */
+  appAudit?: readonly { id: string; title: string }[] | null;
 };
 
 const ITEMS = 8;
@@ -79,6 +81,7 @@ const AUTO = {
   seo: "Consultables dans l’Agent SEO ; seule une modification du site qui en découle reste à confirmer.",
   photos: "La décision de l’analyse s’applique (purge après la durée de conservation) ; visibles dans la photothèque.",
   alerts: "Information du chef de projet, suivie dans l’état des agents.",
+  appAudit: "Améliorations proposées par l’audit hebdomadaire de l’application : rien n’est appliqué sans vous.",
 } as const;
 
 export function buildInbox(input: InboxInput): Inbox {
@@ -139,6 +142,8 @@ export function buildInbox(input: InboxInput): Inbox {
   add({ id: "seo", label: "Opportunités SEO", agent: "seo", crucial: null, href: input.seoAgentId ? `/agents/${input.seoAgentId}/opportunities` : "/agents", rows: input.seo, items: () => [], note: () => AUTO.seo });
   add({ id: "photos", label: "Photos en quarantaine ou non classées", agent: "media-library", crucial: null, href: "/clients", rows: input.photos, items: () => [], note: () => AUTO.photos });
   add({ id: "alerts", label: "Alertes du chef de projet", agent: "director", crucial: null, href: "/work?kind=incident", rows: input.alerts, items: () => [], note: () => AUTO.alerts });
+
+  if (input.appAudit !== undefined) add({ id: "app-audit", label: "Améliorations proposées pour CODE-V OS", agent: "app-audit", crucial: null, href: "/audit#application", rows: input.appAudit, items: () => [], note: () => AUTO.appAudit });
 
   const order = (s: InboxSection) => (s.status === "unavailable" ? 1 : s.manual > 0 ? 0 : s.crucial ? 2 : 3);
   sections.sort((a, b) => order(a) - order(b));

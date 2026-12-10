@@ -26,11 +26,22 @@ const occurrences=(text:string,keyword:string)=>{
 };
 
 /**
+ * Gain attendu d'un article sur une recherche, selon la position actuelle du site : « à portée » (4 à 30, bas de
+ * première page à troisième page) = un article dédié peut la faire monter ; déjà dans les 3 premiers = peu à gagner ;
+ * au-delà de 30 = long à gagner. Sans position connue : neutre.
+ */
+export function targetGain(position:number|null):number{
+ if(position===null||!Number.isFinite(position))return 1;
+ return position<4?0.3:position<=30?1.5:0.6;
+}
+
+/**
  * Requête cible : une recherche réellement tapée par des internautes (dernier instantané Search Console), sur la
  * prestation de l'article, ni marque du client (tous les mots de son nom), ni intention risquée, pas déjà couverte par un article publié ;
- * la plus vue (au moins 10 impressions). null si rien ne convient : l'article vise alors la prestation.
+ * celle où un article rapporte le plus (impressions × gain selon la position, doublé pour une recherche signalée par
+ * l'Agent SEO ou l'Agent Google Ads), au moins 10 impressions. null si rien ne convient : l'article vise alors la prestation.
  */
-export function pickTargetQuery(queries:readonly OrganicQueryRow[]|null,options:{service:string;clientName:string;usedTitles:readonly string[]}):TargetQuery|null{
+export function pickTargetQuery(queries:readonly OrganicQueryRow[]|null,options:{service:string;clientName:string;usedTitles:readonly string[];priority?:readonly string[]}):TargetQuery|null{
  if(!queries?.length)return null;
  const brand=tokens(options.clientName).filter(w=>w.length>=4);
  const candidates=queries.filter(q=>{
@@ -40,7 +51,9 @@ export function pickTargetQuery(queries:readonly OrganicQueryRow[]|null,options:
   if(!aboutService(q.query,options.service))return false;
   return !options.usedTitles.some(t=>mentions(t,q.query));
  });
- const best=[...candidates].sort((a,b)=>b.impressions-a.impressions||(a.position??99)-(b.position??99)||a.query.localeCompare(b.query))[0];
+ const flagged=new Set((options.priority??[]).map(q=>normalizeText(q)));
+ const score=(q:OrganicQueryRow)=>q.impressions*targetGain(q.position)*(flagged.has(normalizeText(q.query))?2:1);
+ const best=[...candidates].sort((a,b)=>score(b)-score(a)||b.impressions-a.impressions||a.query.localeCompare(b.query))[0];
  return best?{query:best.query.trim().replace(/\s+/g,' '),impressions:best.impressions,position:best.position}:null;
 }
 
@@ -85,3 +98,21 @@ export function auditBlogArticle(article:Article,options:{keyword:string;zone?:s
 
 /** Retour donné au rédacteur IA pour un nouvel essai : les remarques, sans la note. */
 export const seoFeedback=(audit:SeoAudit)=>`note SEO ${audit.score}/100 ; à corriger : ${audit.issues.map(i=>i.message).join(' ')}`;
+
+const QUOTED=/«\s*([^»]{3,80}?)\s*»/;
+/**
+ * Recherches signalées par les autres agents, à viser en priorité : requêtes émergentes ou à faible taux de clic de
+ * l'Agent SEO (instantané Search Console « opportunities ») et recherches « à capter » de l'Agent Google Ads (peu
+ * visibles en organique). Seules les requêtes lues sont reprises ; une URL ou un texte illisible est ignoré.
+ */
+export function priorityQueries(input:{opportunities?:unknown;adsGapItems?:readonly unknown[]}):string[]{
+ const out=new Set<string>();
+ const findings=(input.opportunities as {findings?:unknown}|null|undefined)?.findings;
+ for(const f of Array.isArray(findings)?findings:[]){
+  const r=f as {key?:unknown;kind?:unknown};
+  if(typeof r?.key!=='string'||!['emerging_query','low_ctr','query_drop'].includes(String(r.kind)))continue;
+  const key=r.key.trim();if(key.length>=3&&key.length<=80&&!/^https?:\/\//i.test(key))out.add(key);
+ }
+ for(const item of input.adsGapItems??[]){if(typeof item!=='string')continue;const m=QUOTED.exec(item);if(m)out.add(m[1].trim());}
+ return [...out].slice(0,40);
+}

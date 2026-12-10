@@ -37,6 +37,8 @@ export type AuditFix =
 export type AuditProblem = { id: string; label: string; detail: string; severity: "blocked" | "watch"; fix: AuditFix | null };
 export type ClientAudit = { clientId: string; name: string; problems: AuditProblem[]; running: number };
 export type AuditExtras = { pendingImages: number; pendingRecommendations: number; pendingActions: number;
+  /** Demandes de devis reçues depuis plus d'une heure, sans aucune réponse au prospect (30 derniers jours). */
+  leadsWaiting?: number;
   /** État des paiements lu dans Qonto (factures clients) ; absent si Qonto n'est pas relié ou le client pas rapproché. */
   payment?: ClientPaymentSummary | null;
   /** Devis ou factures préparés dans Qonto (brouillons ou création refusée) en attente de ta validation. */
@@ -51,7 +53,7 @@ function fixFor(clientId: string, line: ServiceLine): AuditFix | null {
       case "google-business": case "search-console": case "audience": case "google-ads": return { kind: "link", href: `${base}?tab=agents`, label: "Connecter" };
       case "social": return { kind: "link", href: `${base}?tab=publications`, label: "Configurer les publications" };
       case "site": return { kind: "link", href: `${base}/edit`, label: "Renseigner le site" };
-      case "reports": return { kind: "link", href: "/settings/automations", label: "Planifier les rapports" };
+      case "reports": return { kind: "link", href: "/settings?tab=automations", label: "Planifier les rapports" };
       default: return null;
     }
   }
@@ -64,6 +66,9 @@ export function auditClient(client: { id: string; name: string }, lines: readonl
     .map((line) => ({ id: line.id, label: line.label, detail: line.detail, severity: line.state === "blocked" ? "blocked" as const : "watch" as const, fix: fixFor(client.id, line) }));
   if (extras.pendingImages > 0) problems.push({ id: "images", label: "Images générées", severity: "watch", fix: { kind: "link", href: "/publications/images", label: "Valider les images" },
     detail: `${extras.pendingImages} image${extras.pendingImages > 1 ? "s" : ""} créée${extras.pendingImages > 1 ? "s" : ""} pour des publications sans photo, en attente de ta validation.` });
+  // Une demande de devis sans réponse est un chantier perdu : en tête, avec le lien direct vers la réponse prête.
+  if (extras.leadsWaiting) problems.push({ id: "leads", label: "Demandes de devis sans réponse", severity: "blocked", fix: { kind: "link", href: `/leads?client=${client.id}`, label: "Répondre" },
+    detail: `${extras.leadsWaiting} demande${extras.leadsWaiting > 1 ? "s" : ""} de devis attend${extras.leadsWaiting > 1 ? "ent" : ""} une réponse depuis plus d'une heure.` });
   const decisions = extras.pendingRecommendations + extras.pendingActions;
   if (decisions > 0) problems.push({ id: "decisions", label: "Propositions des agents", severity: "watch", fix: { kind: "link", href: "/validation", label: "Décider" },
     detail: `${decisions} proposition${decisions > 1 ? "s" : ""} d'agent en attente de ta décision.` });

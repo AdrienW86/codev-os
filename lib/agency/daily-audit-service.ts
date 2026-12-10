@@ -18,13 +18,15 @@ const countBy = (rows: readonly { client_id: string | null }[] | null) => {
 
 /** Audit de tous les clients suivis, ceux qui ont un problème d'abord. */
 export async function loadDailyAudit(now = new Date()): Promise<ClientAudit[]> {
-  const [clients, services, images, recommendations, actions, payments, drafts] = await Promise.all([
+  const hourAgo = new Date(now.getTime() - 3_600_000).toISOString(), monthAgo = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const [clients, services, images, recommendations, actions, payments, leads, drafts] = await Promise.all([
     db().from("clients").select("id,name").order("name"),
     db().from("client_services").select("client_id,service_type,status,service_key,lifecycle"),
     db().from("publication_generated_images").select("client_id").eq("status", "pending_review").limit(1000),
     db().from("recommendations").select("client_id").eq("status", "pending").limit(2000),
     db().from("actions").select("client_id").eq("status", "pending_approval").limit(1000),
     loadPaymentsOverview(now).catch(() => null),
+    db().from("leads").select("client_id").in("state", ["new", "ready"]).is("first_reply_at", null).lte("received_at", hourAgo).gte("received_at", monthAgo).limit(1000),
     countDraftsByClient().catch(() => new Map<string, number>()),
   ]);
   if (clients.error || services.error) throw new Error("daily audit read");
@@ -34,6 +36,7 @@ export async function loadDailyAudit(now = new Date()): Promise<ClientAudit[]> {
   const pendingImages = countBy(images.error ? null : images.data as { client_id: string | null }[]);
   const pendingRecommendations = countBy(recommendations.error ? null : recommendations.data as { client_id: string | null }[]);
   const pendingActions = countBy(actions.error ? null : actions.data as { client_id: string | null }[]);
+  const leadsWaiting = countBy(leads.error ? null : leads.data as { client_id: string | null }[]);
 
   const audits: ClientAudit[] = [];
   for (const client of (clients.data ?? []) as { id: string; name: string }[]) {
@@ -48,6 +51,7 @@ export async function loadDailyAudit(now = new Date()): Promise<ClientAudit[]> {
       pendingImages: pendingImages.get(client.id) ?? 0,
       pendingRecommendations: pendingRecommendations.get(client.id) ?? 0,
       pendingActions: pendingActions.get(client.id) ?? 0,
+      leadsWaiting: leadsWaiting.get(client.id) ?? 0,
       payment,
       billingDrafts,
     }));

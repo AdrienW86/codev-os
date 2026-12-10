@@ -53,7 +53,7 @@ test("garde-fous : écritures coupées par défaut, brouillon d'abord, aucun vir
   // La création n'appelle jamais finalize/send : seule la validation de l'administrateur le fait.
   const create = src.slice(src.indexOf("export async function createQontoDraft"), src.indexOf("async function readDoc"));
   assert.doesNotMatch(create, /finalize|\/send/);
-  const migration = readFileSync("supabase/migrations/20261243000000_finance_qonto_documents.sql", "utf8");
+  const migration = readFileSync("supabase/migrations/20261244000000_finance_qonto_documents.sql", "utf8");
   assert.match(migration, /writes_enabled boolean not null default false/);
   assert.match(migration, /monthly_drafts boolean not null default false/);
 });

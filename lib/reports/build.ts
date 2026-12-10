@@ -4,7 +4,7 @@
 // Fonctions pures : testables sans base ni réseau.
 
 import type { ReportKind } from "@/lib/supabase/core.types";
-import { analyticsLines, articleLines, competitionLines, crossReadings, geogridLines, rankingLines, deliveryLines, emptyExtras, extrasPriorities, lighthouseLines, localLines, newsletterLines, siteHealthLines, type ReportExtras } from "@/lib/reports/insights";
+import { analyticsLines, articleLines, competitionLines, crossReadings, geogridLines, rankingLines, deliveryLines, emptyExtras, extrasPriorities, lighthouseLines, localLines, newsletterLines, prospectionLines, siteHealthLines, type ReportExtras } from "@/lib/reports/insights";
 
 /** Rapports récurrents (période close). Les rapports Google Ads ont leur propre construction (google-ads.ts). */
 export type RecurringReportKind = "weekly" | "monthly";
@@ -187,6 +187,7 @@ export function buildReport(kind: RecurringReportKind, input: ReportInput, today
   const diffusedLines = deliveryLines(extras.deliveries, p, true);
   const diffusedCount = extras.deliveries.filter((row) => inPeriod(row.published_at, p)).length;
   const editorialLines = [...articleLines(extras.articles, p), ...newsletterLines(extras.newsletters, p)];
+  const prospectingLines = prospectionLines(extras.prospection);
   const ads = input.metrics.find((metric) => metric.provider === "google-ads" && typeof metric.data.cost === "number");
   const searchClicks = input.searchConsole ? input.searchConsole.days.filter((row) => row.date >= p.start && row.date <= p.end).reduce((sum, row) => sum + row.clicks, 0) : null;
   const crossLines = crossReadings({ period: p, extras, searchClicks: input.searchConsole?.days.some((row) => row.date >= p.start && row.date <= p.end) ? searchClicks : null,
@@ -196,7 +197,7 @@ export function buildReport(kind: RecurringReportKind, input: ReportInput, today
   const priorities = [...reportPriorities(input, p, { uptime, avgResponse, overdue: overdue.length, pendingRecommendations: pendingRecommendations.length, pendingActions: pendingActions.length, openIncidents: openIncidents.length, toValidate: toValidate.length }), ...extrasPriorities(extras)]
     .sort((a, b) => a.rank - b.rank).filter((item) => !item.client || (!seenClient.has(item.client) && Boolean(seenClient.add(item.client)))).slice(0, 6);
   const empty = !completed.length && !published.length && !newRecommendations.length && !doneActions.length && !incidents.length && !runs.length && !checks.length && !metricLines.length
-    && !audienceLines.length && !qualityLines.length && !diffusedLines.length && !editorialLines.length;
+    && !audienceLines.length && !qualityLines.length && !diffusedLines.length && !editorialLines.length && !prospectingLines.length;
   const name = input.client?.name ?? "Tous les clients";
   const title = `${kind === "weekly" ? "Rapport hebdomadaire" : "Rapport mensuel"} — ${name} — ${periodLabel(kind, p)}`;
 
@@ -205,6 +206,7 @@ export function buildReport(kind: RecurringReportKind, input: ReportInput, today
     diffusedCount ? `${plural(diffusedCount, "publication diffusée sur les réseaux", "publications diffusées sur les réseaux")}`
       : published.length ? `${plural(published.length, "publication diffusée ou validée", "publications diffusées ou validées")}` : null,
     doneActions.length ? `${plural(doneActions.length, "action réalisée", "actions réalisées")}` : null,
+    extras.prospection?.firstContacts ? `${plural(extras.prospection.firstContacts, "entreprise contactée en prospection", "entreprises contactées en prospection")}` : null,
     uptime !== null ? `disponibilité du site ${uptime.toString().replace(".", ",")} %` : null,
   ].filter((line): line is string => Boolean(line));
 
@@ -223,6 +225,7 @@ export function buildReport(kind: RecurringReportKind, input: ReportInput, today
     { title: "Incidents", lines: incidents.map((item) => `${item.status === "resolved" ? "Résolu" : "Ouvert"} : ${item.title} (${item.severity})`) },
     { title: "Contenus diffusés par réseau", lines: diffusedLines },
     { title: "Blog et newsletters", lines: editorialLines },
+    { title: "Prospection e-mail", lines: prospectingLines },
     { title: "Disponibilité et performances", lines: [uptime !== null ? `Disponibilité ${uptime} % sur ${checks.length} contrôles${avgResponse !== null ? `, temps de réponse moyen ${avgResponse} ms` : ""}.` : null, ...metricLines].filter((line): line is string => Boolean(line)) },
     { title: "Audience et conversions (Google Analytics 4)", lines: audienceLines },
     { title: "Qualité du site (Lighthouse)", lines: qualityLines },
@@ -235,6 +238,7 @@ export function buildReport(kind: RecurringReportKind, input: ReportInput, today
   const clientSections: ReportSection[] = [
     { title: "Réalisé", lines: [...completed.map((task) => task.title), ...doneActions.map((item) => item.label)] },
     { title: "Contenus publiés", lines: diffusedLines.length || editorialLines.length ? [...deliveryLines(extras.deliveries, p, false), ...editorialLines] : published.map((item) => item.subject) },
+    { title: "Prospection e-mail", lines: prospectingLines },
     { title: "Résultats", lines: [uptime !== null ? `Disponibilité du site : ${uptime.toString().replace(".", ",")} %` : null, ...metricLines, ...audienceLines, ...qualityLines].filter((line): line is string => Boolean(line)) },
     { title: "Lectures croisées", lines: crossLines },
     { title: "À venir", lines: upcoming.slice(0, 5).map((task) => task.title) },

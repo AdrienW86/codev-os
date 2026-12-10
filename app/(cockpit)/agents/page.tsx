@@ -16,13 +16,15 @@ import { AgentCoveragePanel } from "@/components/agents/agent-coverage-panel";
 import { loadAgentCoverage } from "@/lib/agents/coverage-service";
 import { TeamPanel } from "@/components/agents/team-panel";
 import { loadTeam } from "@/lib/harness/team-service";
+import { AgentResultsPanel } from "@/components/agents/agent-results-panel";
+import { loadAgentResults } from "@/lib/agents/results-service";
 
 export const metadata: Metadata = { title: "Agents" };
 
 export default async function AgentsPage() {
   await requireAdmin();
   if (await getActiveScenario()) return <SimAgents />;
-  const [agents, clients, coverage, team] = await Promise.all([listAgents(), listClients(), loadAgentCoverage().catch(() => null), loadTeam().catch(() => null)]);
+  const [agents, clients, coverage, team, results] = await Promise.all([listAgents(), listClients(), loadAgentCoverage().catch(() => null), loadTeam().catch(() => null), loadAgentResults().catch(() => null)]);
   const { byBlueprint, unmatched } = matchConfiguredAgents(agents);
   const clientNames = new Map(clients.map((client) => [client.id, client.name]));
 
@@ -47,6 +49,8 @@ export default async function AgentsPage() {
         {legend.map((item) => <span key={item.label}><span aria-hidden="true" className={item.tone === "green" ? "text-success" : ""}>{item.symbol}</span> {item.label}</span>)}
         <CapabilityLegend />
       </div>
+
+      {results && <AgentResultsPanel results={results.results} />}
 
       {coverage && <AgentCoveragePanel gaps={coverage.gaps} clientNames={coverage.clientNames} />}
 

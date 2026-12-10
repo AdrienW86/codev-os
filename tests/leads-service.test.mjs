@@ -34,6 +34,7 @@ function setup({ settings = {}, ai = null, sendFails = false, suppressions = [],
     "@/lib/emailing/sender": { normalizeDomain: (v) => v ?? null, senderFromRow: () => null },
     "@/lib/acquisition/replies": replies,
     "./model": model,
+    "./attribution": loadTs("lib/leads/attribution.ts"),
   }, { process: { env: { EMAIL_FROM: "CODE-V <envoi@code-v.fr>", LEADS_INBOUND_DOMAIN: "leads.code-v.fr", RESEND_API_KEY: "re_test", ...env } } });
   return { fake, service, sent, audits, aiCalls };
 }

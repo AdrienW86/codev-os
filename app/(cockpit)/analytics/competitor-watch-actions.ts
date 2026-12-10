@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireAdminWriter, SimulationWriteBlocked } from "@/lib/core/guards";
 import { writeAudit } from "@/lib/core/audit";
-import { parseCompetitorLines } from "@/lib/competitor-watch/model";
+import { parseCompetitorLines, parseMapKeywordLines } from "@/lib/competitor-watch/model";
 import { saveCompetitorWatchSettings } from "@/lib/competitor-watch/dashboard";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -20,9 +20,11 @@ export async function saveCompetitorWatchAction(_: WatchSettingsState, form: For
   if (!uuid.test(clientId)) return { ok: false, message: "Client invalide." };
   const parsed = parseCompetitorLines(form.get("competitors"));
   if (!parsed.ok) return { ok: false, message: parsed.message };
-  const result = await saveCompetitorWatchSettings(actor.userId, clientId, { enabled: form.get("enabled") === "on", competitors: parsed.competitors });
+  const map = parseMapKeywordLines(form.get("map_keywords"));
+  if (!map.ok) return { ok: false, message: map.message };
+  const result = await saveCompetitorWatchSettings(actor.userId, clientId, { enabled: form.get("enabled") === "on", competitors: parsed.competitors, mapKeywords: map.keywords });
   if (result.ok) {
-    await writeAudit(actor, { action: "competitor_watch.settings_saved", resource_type: "client", resource_id: clientId, metadata: { enabled: form.get("enabled") === "on", competitors: parsed.competitors.length } }).catch(() => undefined);
+    await writeAudit(actor, { action: "competitor_watch.settings_saved", resource_type: "client", resource_id: clientId, metadata: { enabled: form.get("enabled") === "on", competitors: parsed.competitors.length, mapKeywords: map.keywords } }).catch(() => undefined);
     revalidatePath("/analytics");
   }
   return result;

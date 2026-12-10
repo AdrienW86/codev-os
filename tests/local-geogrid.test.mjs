@@ -150,7 +150,7 @@ test("service: a point that returns no listing at all is 'not measured', never '
 test("retry guard: the most recent failure per search is kept, whatever the read order (no probe every 15 min)", () => {
   const src = readFileSync(new URL("../lib/local-geogrid/service.ts", import.meta.url), "utf8");
   assert.match(src, /\.eq\('action',FAILURE_ACTION\)\.gte\('created_at',since\(2\)\)\.order\('created_at',\{ascending:false\}\)/);
-  assert.match(src, /if\(!lastFailure\.has\(k\)\|\|lastFailure\.get\(k\)!<row\.created_at\)lastFailure\.set\(k,row\.created_at\)/);
+  assert.match(src, /if\(!lastFailure\.has\(k\)\|\|lastFailure\.get\(k\)!<row\.created_at\)\{lastFailure\.set\(k,row\.created_at\);/);
   // Échec il y a 2 h, plus jamais relevé : pas de nouvel essai avant 24 h.
   assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: "2026-11-18T08:00:00Z" }, now), false);
   assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: "2026-11-16T08:00:00Z" }, now), true);
@@ -247,7 +247,7 @@ test("competitor map UI: tokens only, linked from the Local tab, ads on Google s
 
 test("competitor map PDF: grids, Maps ads and Google ads comparison drawn from archived readings only", () => {
   const pdfLib = loadTs("lib/reports/pdf.ts", { "./email-preview": loadTs("lib/reports/email-preview.ts", { "./recipient": loadTs("lib/reports/recipient.ts"), "./documents/model": loadTs("lib/reports/documents/model.ts") }) });
-  const pdf = loadTs("lib/local-geogrid/pdf.ts", { "@/lib/reports/pdf": pdfLib, "./model": g, "@/lib/competitor-ranks/model": {} });
+  const pdf = loadTs("lib/local-geogrid/pdf.ts", { "@/lib/reports/pdf": pdfLib, "./model": g, "@/lib/competitor-ranks/model": {}, "@/lib/ads-map/model": { adsMapSentence: () => "" } });
   const ranks = Array(49).fill(null), serps = Array(49).fill(null).map((_, i) => ({ listings: [listing(1, i % 2 ? "Toiture A" : "Toiture B"), listing(2, "Jrenov")], paid: i === 3 ? [{ name: "Pub Toit", domain: "pubtoit.fr" }] : [] }));
   ranks[24] = 1;
   const grid = g.readGeogrid(plain(g.buildGeogrid({ keyword: "couvreur", center: { lat: 45.78, lng: 4.96, origin: "listing" }, ranks, now, serps, isClient: (r) => r.name === "Jrenov" })));
@@ -259,9 +259,61 @@ test("competitor map PDF: grids, Maps ads and Google ads comparison drawn from a
   assert.ok(text(out).startsWith("%PDF-1.4"));
   assert.ok(text(out).includes(hex("TOITPRO.FR".toLowerCase())), "advertiser of the Google search listed");
   assert.ok(text(out).includes(hex("Toiture A")), "rival listed");
+  assert.ok(!text(out).includes(hex("Auction Insights : Google refuse")), "internal access gaps stay out of the client PDF");
+  assert.ok(text(out).includes(hex("Votre position depuis chaque point")) && text(out).includes(hex("1/49")), "client-facing maps and summary figures");
   assert.ok(text(out).includes(hex("Pub Toit")) || text(out).includes(hex("Annonces Google Maps vues")), "Maps ads listed");
   const empty = pdf.renderCompetitorMapPdf({ clientName: "X", generatedAt: now, grids: [], located: { query: "X Lyon", checkedAt: now.toISOString(), found: null }, ranks: null });
   assert.ok(text(empty).includes(hex("Aucune carte des concurrents")), "no data → said, nothing invented");
   assert.equal(pdf.competitorMapPdfFilename("Jrenov", now), "carte-concurrents-jrenov-2026-11-18.pdf");
   assert.match(readFileSync("app/api/analytics/competitor-map/pdf/route.ts", "utf8"), /await requireAdmin\(\)/);
+});
+
+test("map summary in plain words: rank near the listing, radius in the top 3, age of the reading; street background credited", () => {
+  const cells = Array(49).fill(null);
+  cells[24] = 1; cells[25] = 2; cells[32] = 5; // centre, 1 pas à l'est, 1 pas au sud-est
+  const grid = g.readGeogrid({ version: 1, keyword: "couvreur", checkedAt: "2026-12-02T14:15:29.638Z", size: 7, spacingKm: 1.5, depth: 20, center: { lat: 45.78, lng: 4.96, origin: "listing" }, cells, failed: [], top3: 2, found: 3, average: 2.7 });
+  const s = g.geogridSummary(grid, new Date("2026-12-07T12:00:00Z"));
+  assert.equal(s.centerRank, 1);
+  assert.equal(s.top3Km, 1.5);
+  assert.equal(s.foundKm, 2.1);
+  assert.equal(s.ageDays, 5);
+  assert.equal(g.geogridSummary({ ...grid, checkedAt: "2026-12-06T23:15:27.536Z" }, new Date("2026-12-07T12:00:00Z")).ageDays, 0, "00:15 Paris on the 7th is today, not « il y a 1 jour »");
+  const street = readFileSync("components/analytics/street-map.tsx", "utf8");
+  assert.match(street, /tile\.openstreetmap\.org/);
+  assert.match(street, /© OpenStreetMap/);
+  assert.doesNotMatch(readFileSync("components/analytics/geogrid-summary.tsx", "utf8"), /#[0-9a-f]{3,6}\b/i);
+});
+
+test("map searches chosen in the client settings replace the automatic choice", () => {
+  const auto = g.geogridKeywords({ activity: "Couvreur", company: "Jrenov", queries: [{ query: "couvreur ouest lyonnais", impressions: 50 }] });
+  assert.deepEqual(plain(auto), ["couvreur", "couvreur ouest lyonnais"]);
+  assert.deepEqual(plain(g.geogridKeywords({ activity: "Couvreur", company: "Jrenov", queries: [{ query: "couvreur ouest lyonnais", impressions: 50 }], manual: ["Couvreur", "couvreur Meyzieu", "couvreur décines-charpieu", "toiture lyon"] })), ["couvreur", "couvreur meyzieu", "couvreur décines-charpieu"]);
+  assert.match(readFileSync("supabase/migrations/20261243000000_competitor_watch_map_keywords.sql", "utf8"), /add column if not exists map_keywords jsonb/);
+  assert.match(readFileSync("lib/local-geogrid/service.ts", "utf8"), /manual:manualBy\.get\(target\.clientId\)/);
+});
+
+test("listing pinned far from the competitors (siège, zone de service) → grid centred on the customers' zone, distance kept", () => {
+  // Protection Nuisibles : fiche à 42.785,2.453 (arrière-pays), concurrents « lutte anti-nuisibles Perpignan » vers 42.68,2.91.
+  const snap = { client: { lat: 42.785347, lng: 2.453251 }, competitors: [{ lat: 42.697219, lng: 2.909647 }, { lat: 42.681444, lng: 2.896885 }, { lat: 42.68143, lng: 2.933554 }] };
+  const c = g.geogridCenter(snap);
+  assert.equal(c.origin, "zone");
+  assert.ok(c.listingKm > 35 && c.listingKm < 42, String(c.listingKm));
+  assert.ok(Math.abs(c.lat - 42.6867) < 0.01 && Math.abs(c.lng - 2.9134) < 0.01);
+  // Jrenov : fiche à Décines, concurrents vers Lyon centre (~11 km) → la fiche reste le centre.
+  assert.equal(g.geogridCenter({ client: { lat: 45.784946, lng: 4.960848 }, competitors: [{ lat: 45.76, lng: 4.83 }, { lat: 45.765, lng: 4.82 }] }).origin, "listing");
+  const grid = g.readGeogrid(plain(g.buildGeogrid({ keyword: "dératisation", center: c, ranks: Array(49).fill(null), now })));
+  assert.equal(grid.center.origin, "zone");
+  assert.match(g.geogridCenterLabel(grid.center), /zone des concurrents.*placée à 3\d,\d km/);
+  assert.match(readFileSync("lib/competitor-ranks/service.ts", "utf8"), /centers\.find\(c=>c\.origin==='zone'\)/);
+});
+
+test("empty Maps search (DataForSEO 40102): no new paid grid before 30 days, provider failures still retried after 24 h", () => {
+  const emptyMeta = { key: "k:entreprise-anti-loirs-occitanie", task: 40102, empty: 1, queue: true, failed: 49 };
+  assert.equal(g.geogridEmptyFailure(emptyMeta), true);
+  assert.equal(g.geogridEmptyFailure({ task: 40200, empty: 0, probe: true }), false);
+  assert.equal(g.geogridEmptyFailure(null), false);
+  const twoDaysAgo = "2026-11-16T10:00:00Z", fortyDaysAgo = "2026-10-09T10:00:00Z";
+  assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: twoDaysAgo, lastFailureEmpty: true }, now), false);
+  assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: twoDaysAgo, lastFailureEmpty: false }, now), true);
+  assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: fortyDaysAgo, lastFailureEmpty: true }, now), true);
 });

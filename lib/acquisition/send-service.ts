@@ -11,10 +11,10 @@ import { addressCheckFresh } from "@/lib/emailing/address-check";
 import { checkAddressesWithDns } from "@/lib/emailing/address-check-dns";
 import { evaluateAcquisitionDispatch } from "./connector-gates";
 import { resolveProspectingSender } from "./prospecting-sender";
-import { activeTransport, readProspectingSender, workspaceProtectedDomains } from "./sender-service";
+import { activeTransport, autoCheckPendingSenders, readProspectingSender, workspaceProtectedDomains } from "./sender-service";
 import { sendSmtpEmail } from "@/lib/providers/smtp";
 import { mailboxForDomain, prospectingMessageId, prospectingTransport, smtpSendingStatus } from "./mailbox";
-import { syncProspectingMailbox, type MailboxSyncResult } from "./mailbox-sync";
+import { copyToSentFolder, syncProspectingMailbox, type MailboxSyncResult } from "./mailbox-sync";
 import { runSendPlanCycle, type PlanCycleResult } from "./plan-service";
 import { FOLLOW_UP_BUSINESS_DAYS, composeProspectingText, followUpMessage, unsubscribeLink } from "./outreach-mail";
 import { auditOutreachDraft } from "./outreach";
@@ -211,17 +211,20 @@ async function reputation(workspaceId: string, now: Date) {
   return { sent: (data ?? []).length, hardBounces, complaints };
 }
 
-type TickResult = { workspaces: number; sent: number; failed: number; skipped: number; stopped: number; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } };
+type SenderCheck = Awaited<ReturnType<typeof autoCheckPendingSenders>> | { error: true };
+type TickResult = { workspaces: number; sent: number; failed: number; skipped: number; stopped: number; senderCheck?: SenderCheck; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } };
 
-export async function runProspectingSendTick(now = new Date()): Promise<TickResult | { disabled: true; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } }> {
+export async function runProspectingSendTick(now = new Date()): Promise<TickResult | { disabled: true; senderCheck?: SenderCheck; mailbox?: MailboxSyncResult | { error: true }; plan?: PlanCycleResult | { error: true } }> {
   // Boîte de prospection lue d'abord (réponses, « STOP », rebonds), même hors créneau ou envois coupés : une demande
   // d'arrêt est appliquée au plus tard au passage suivant, et un rebond compte avant les envois de ce passage.
+  // Expéditeurs en attente : boîte et DNS revérifiés seuls toutes les heures (aucun envoi n'est activé par ce contrôle).
+  const senderCheck = await autoCheckPendingSenders(now).catch(() => ({ error: true as const }));
   const mailbox = await syncProspectingMailbox(now).catch(() => { console.error("[acquisition] Lecture de la boîte de prospection impossible."); return { error: true as const }; });
   // Cycle mensuel (préparation au 20e jour, validation automatique après 5 jours sans réponse) : ne fait qu'écrire des
   // brouillons et des validations ; l'envoi reste soumis à tous les verrous ci-dessous.
   const plan = await runSendPlanCycle(now).catch(() => { console.error("[acquisition] Cycle mensuel de prospection impossible."); return { error: true as const }; });
-  const result: TickResult = { workspaces: 0, sent: 0, failed: 0, skipped: 0, stopped: 0, mailbox, plan };
-  if (!serverSendingStatus().enabled || !oauthBaseUrl()) return { disabled: true, mailbox, plan };
+  const result: TickResult = { workspaces: 0, sent: 0, failed: 0, skipped: 0, stopped: 0, senderCheck, mailbox, plan };
+  if (!serverSendingStatus().enabled || !oauthBaseUrl()) return { disabled: true, senderCheck, mailbox, plan };
   const { data, error } = await db().from("acquisition_workspaces").select(WORKSPACE_COLUMNS).eq("sending_enabled", true).eq("emergency_stop", false).limit(20);
   if (error) throw new Error("acquisition_workspaces_unavailable");
   // Envoi interrompu (passage coupé) depuis plus de 30 min. Resend : remis en file, sa clé d'idempotence (24 h) empêche
@@ -306,6 +309,8 @@ async function sendOne(
       ? await sendSmtpEmail({ to: email, subject: m.subject, text, headers, from: sender.from, replyTo: sender.replyTo, messageId: prospectingMessageId(m.id, sender.domain) }, mailboxForDomain(sender.domain)?.smtp ?? null)
       : await sendEmail({ to: email, subject: m.subject, text, headers, idempotencyKey: m.idempotency_key ?? `acq:${m.id}`, from: sender.from, replyTo: sender.replyTo });
     await db().from("acquisition_messages").update({ state: "sent", sent_at: now.toISOString(), provider_message_id: sent.id, sender_id: senderId, last_error: null }).eq("id", m.id);
+    // Copie dans « Envoyés » de la boîte Infomaniak (le SMTP ne la fait pas) : preuve visible pour le client.
+    if (sender.provider === "infomaniak" && "raw" in sent) await copyToSentFolder(mailboxForDomain(sender.domain)?.imap ?? null, sent.raw as Buffer | null).catch(() => false);
     // Relance éventuelle : programmée à J+5 ouvrés (envoyée dans les créneaux suivants, mêmes verrous).
     await db().from("acquisition_messages").update({ scheduled_for: addBusinessDays(now, FOLLOW_UP_BUSINESS_DAYS).toISOString() }).eq("parent_message_id", m.id).eq("state", "approved").is("scheduled_for", null);
     await db().from("acquisition_prospects").update({ stage: "contacted", updated_at: now.toISOString() }).eq("id", m.prospect_id).in("stage", ["approved", "draft_ready", "discovered", "verified", "qualified"]);

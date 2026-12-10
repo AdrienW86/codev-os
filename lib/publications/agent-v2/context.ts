@@ -13,6 +13,8 @@ import type {PublicationPlatform} from '../types';
 import {buildEditorialHistory,proposedPublication,type HistoryPublicationRow,type HistoryVariantRow} from '../editorial-memory';
 import {buildEditorialPlan} from '../editorial-plan';
 import {photoServices,usesWithDuplicates} from '../editorial-photos';
+import {latestStrategy} from '@/lib/competitor-strategy/service';
+import {contentTargets} from '@/lib/competitor-strategy/model';
 
 // Agent Publications v2 — context of one preparation (Lot 4.3 P7). Only facts actually stored; an absent value
 // stays null/empty (never a fictitious default). Every critical read fails closed. Each table is read once.
@@ -36,7 +38,7 @@ export async function loadAgentV2Context(projectId:string,occurrences:readonly O
  const project=await db.from('projects').select('id,client_id,name').eq('id',projectId).maybeSingle();
  if(project.error||!project.data)throw new AgentV2ContextError('context_unavailable');
  const clientId=project.data.client_id;
- const [client,config,channels,settings,recent,profile,library,assessed,libraryUses,memory,photoRecords,register]=await Promise.all([
+ const [client,config,channels,settings,recent,profile,library,assessed,libraryUses,memory,photoRecords,register,strategy]=await Promise.all([
   db.from('clients').select('name,activity,geographic_area').eq('id',clientId).maybeSingle(),
   db.from('publication_agent_projects').select('enabled,rights_confirmed,verified_services,editorial_rules,drive_folder_id').eq('project_id',projectId).eq('client_id',clientId).maybeSingle(),
   db.from('publication_project_channels').select('platform,enabled,editorial_rules').eq('project_id',projectId).eq('client_id',clientId),
@@ -50,7 +52,9 @@ export async function loadAgentV2Context(projectId:string,occurrences:readonly O
   // Fiches photo (lot 2) : facultatives ; illisibles, aucune photo n'est exclue ni confirmée (contexte d'avant).
   photoRecordsOf(clientId).catch(()=>new Map<string,PhotoRecord>()),
   // Registre éditorial (lot 3) : sujets des autres canaux (blog, newsletter, réservations) ; illisible, contexte d'avant.
-  readRegister(clientId).catch(()=>[] as RegisterEntry[])]);
+  readRegister(clientId).catch(()=>[] as RegisterEntry[]),
+  // Plan d'attaque (Agent Stratège concurrence) : facultatif ; absent ou illisible, aucune commune ciblée (contexte d'avant).
+  latestStrategy(clientId).catch(()=>null)]);
  if(client.error||!client.data||config.error||channels.error||!channels.data||settings.error||recent.error||!recent.data||profile.error||library.error||assessed.error||libraryUses.error)throw new AgentV2ContextError('context_unavailable');
  if(!config.data?.enabled||!config.data.rights_confirmed)throw new AgentV2ContextError('agent_disabled');
  const otherChannels=registerBrief(register.filter(e=>e.channel!=='social'),new Date(),20);
@@ -98,11 +102,13 @@ export async function loadAgentV2Context(projectId:string,occurrences:readonly O
  const candidates=[...catalog,...pool].map(m=>{const s=photoServices(m,services);return s.length?{...m,services:s}:m;});
  const history=buildEditorialHistory({publications:historyRows,variants:texts,libraryUses:libUses,catalogUses:uses.data,services});
  const zone=client.data.geographic_area?.trim()||null,priorityTopics=strings(profile.data?.priority_topics).slice(0,30);
- const plan=buildEditorialPlan({history,services,media:candidates,priorityTopics,zone,now,clientName:client.data.name});
+ // Communes à conquérir : vraies communes de la carte Google Maps du client, plan de moins de 21 jours, 3 au plus.
+ const localTargets=contentTargets(strategy?.report??null,now).map(t=>({place:t.commune,keyword:t.keyword,status:t.status}));
+ const plan=buildEditorialPlan({history,services,media:candidates,priorityTopics,zone,now,clientName:client.data.name,localTargets});
  return {clientId,input:{clientId,client:{name:client.data.name,activity:client.data.activity?.trim()||null,zone},project:{name:project.data.name},services,
   rules:[config.data.editorial_rules,settings.data?.editorial_brief??'',profile.data?.communication_guidelines??''].map(r=>r.trim()).filter(Boolean).join('\n').slice(0,8000),
   channelRules:enabled.flatMap(c=>c.editorial_rules?.trim()?[{platform:c.platform,rules:c.editorial_rules.trim()}]:[]),
-  occurrences:[...occurrences],media:candidates,previousSubjects:rows.map(p=>p.subject).filter((s):s is string=>Boolean(s)).slice(0,20),
+  occurrences:[...occurrences],media:candidates,previousSubjects:rows.map(p=>p.subject).filter((s):s is string=>Boolean(s)).slice(0,20),...(localTargets.length?{localTargets}:{}),
   previousPublications,priorityTopics,editorial:{history,plan},
   ...(memory?.facts.length?{confirmedFacts:memory.facts.slice(0,80)}:{}),...(memory?.exclusions.length?{clientExclusions:memory.exclusions.slice(0,30)}:{}),
   ...(otherChannels.length?{editorialRegister:otherChannels}:{})}};

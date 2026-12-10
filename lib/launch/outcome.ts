@@ -31,6 +31,8 @@ const phrases: Record<string, Phrase> = {
   requestsSent: ["demande d’avis envoyée", "demandes d’avis envoyées"],
   reports: ["rapport de veille préparé", "rapports de veille préparés"],
   recommendations: ["action proposée (à valider)", "actions proposées (à valider)"],
+  aiMode: ["relevé AI Mode enregistré", "relevés AI Mode enregistrés"],
+  cited: ["recherche où le site est cité", "recherches où le site est cité"],
   failed: ["échec", "échecs"],
   processed: ["demande de devis qualifiée", "demandes de devis qualifiées"],
   followups: ["relance préparée", "relances préparées"],
@@ -38,7 +40,7 @@ const phrases: Record<string, Phrase> = {
   closed: ["demande close sans réponse", "demandes closes sans réponse"],
 };
 
-const disabledLabels: Record<string, string> = { agent: "agent en pause", migration: "module non installé", provider: "fournisseur non configuré", google: "Google non connecté", vault: "coffre de jetons absent", credential: "clé API absente", global: "arrêt général actif", true: "désactivé" };
+const disabledLabels: Record<string, string> = { agent: "agent en pause", migration: "module non installé", provider: "fournisseur non configuré", google: "Google non connecté", vault: "coffre de jetons absent", credential: "clé API absente", global: "arrêt général actif", budget: "plafond DataForSEO du mois atteint", not_installed: "module non installé", true: "désactivé" };
 export const disabledLabel = (reason: string) => disabledLabels[reason] ?? reason;
 
 const plural = (n: number, [one, many]: Phrase) => `${n} ${n > 1 ? many : one}`;
@@ -63,20 +65,26 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "harness-control": return "/work?kind=incident";
     case "auto-decisions": return "/reports";
     case "ai-architect": return "/validation";
+    case "app-audit": return "/audit#application";
     case "publication-photo": return "/publications/images";
     case "publication-stats": return "/publications/published";
     case "search-console": return q("/analytics?source=seo");
     case "google-analytics": return q("/analytics");
-    case "local-seo": return q("/analytics?source=local", "#fiche-google");
+    case "local-seo": case "gbp-profile": case "local-citations": return q("/analytics?source=local", "#fiche-google");
     case "local-competition": return q("/analytics?source=local", "#concurrence-locale");
     case "local-geogrid": return q("/analytics?source=local", "#carte-positions");
+    case "competitor-strategy": return q("/analytics?source=local", "#plan-attaque");
     case "competitor-watch": return q("/analytics?source=competition");
+    case "ads-map": return q("/analytics?source=competition", "#carte-annonces");
+    case "ai-mode": return q("/analytics?source=ai");
     case "lighthouse": return "/performance";
+    case "billing-followup": return "/finance";
+    case "social-comments": return q("/publications");
     case "google-reviews": return clientId ? `/avis?client=${clientId}` : "/avis";
     case "site-health": return null;
     case "monitoring": return clientId ? `/clients/${clientId}?tab=health` : null;
     case "seo-analyze": return clientId ? `/recommendations?clientId=${clientId}` : "/recommendations";
-    case "ads-monitor": return q("/advertising");
+    case "ads-monitor": case "conversion-tracking": return q("/advertising");
     case "veille": return "/news";
     case "prospection": case "prospection-email": case "prospection-writer": return "/acquisition";
     case "leads": return q("/leads");

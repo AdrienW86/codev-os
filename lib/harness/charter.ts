@@ -22,10 +22,10 @@ export type HarnessTrigger =
   | { kind: "manual" };
 
 export type HarnessAgentId =
-  | "director" | "architect" | "report" | "client-bilan"
+  | "director" | "architect" | "app-audit" | "report" | "client-bilan" | "billing"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
-  | "seo" | "monitoring" | "reviews"
-  | "google-ads"
+  | "seo" | "gbp-profile" | "local-citations" | "monitoring" | "reviews" | "social-comments"
+  | "google-ads" | "conversion-tracking"
   | "leads"
   | "prospection" | "prospection-writer" | "prospection-email" | "newsletter" | "copywriter" | "fact-check" | "editorial-review"
   | "veille" | "competitor-watch";
@@ -62,9 +62,9 @@ export const harnessCharters: readonly HarnessCharter[] = [
   {
     id: "director", name: "Chef de projet", team: "pilotage", expertise: "Directeur de compte d’agence digitale senior",
     mission: "Orchestrer l’équipe pour chaque client : vérifier que chaque service souscrit est servi, que chaque agent tourne et que rien n’attend sans raison.",
-    does: ["Semaine de chaque client (échéances réelles)", "Contrôle quotidien : écart ouvert en incident, résolu dès qu’il disparaît", "Contrôle de couverture des agents", "Priorités et éléments à valider"],
+    does: ["Semaine de chaque client (échéances réelles)", "Contrôle quotidien : écart ouvert en incident, résolu dès qu’il disparaît", "Audit de midi : une seule notification par jour, une correction en un clic par problème", "Décisions automatiques : approbation des rapports internes à relire, archivage des remplacés", "Contrôle de couverture des agents", "Priorités et éléments à valider"],
     never: ["Ne publie, n’envoie et ne modifie rien lui-même", "Ne valide jamais à la place de l’administrateur", "Ne réactive jamais un agent ou une automatisation en pause"],
-    triggers: [{ kind: "step", step: "harness_control" }, { kind: "manual" }], clientSettings: "Fiche client → Agents",
+    triggers: [{ kind: "step", step: "harness_control" }, { kind: "step", step: "daily_audit" }, { kind: "step", step: "auto_decisions" }, { kind: "manual" }], clientSettings: "Fiche client → Agents",
   },
   {
     id: "architect", name: "Architecte IA", team: "pilotage", expertise: "Architecte de systèmes multi-agents et ingénieur des coûts IA (FinOps)",
@@ -72,6 +72,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Revue hebdomadaire par client dont l’IA est active (journal des appels IA, exécutions, échecs journalisés, propositions en attente, état des agents)", "Repérage des dépenses concentrées, des boucles d’appels, des réponses tronquées, des échecs répétés, des propositions en double et des agents sans activité", "Proposition chiffrée par constat : consigne, réglage (modèle, réflexion, plafond), cadence, correctif de code ou nouvel agent", "Propositions déposées dans « À valider »"],
     never: ["N’applique jamais une modification : ni consigne, ni réglage, ni code, ni planification", "Ne crée, n’active et ne met en pause aucun agent", "N’écrit aucun chiffre absent des mesures lues en base", "Ne lit aucun contenu rédigé pour le client : seulement des compteurs et des journaux"],
     triggers: [{ kind: "step", step: "ai_architect" }, { kind: "manual" }], clientSettings: "Fiche client → Agents (plafond IA : 0 € = aucune revue)",
+  },
+  {
+    id: "app-audit", name: "Agent Audit application", team: "pilotage", expertise: "Ingénieur fiabilité de production (SRE) et responsable produit SaaS senior",
+    mission: "Chaque semaine, vérifier que CODE-V OS fonctionne de bout en bout (planificateur, agents, connexions, files, automatisations) et proposer pour chaque problème ou faiblesse constatés une amélioration concrète de l’application, soumise à l’administrateur.",
+    does: ["Audit hebdomadaire de l’application entière (lundi dès 7 h) : diagnostic de production, dernier passage du planificateur, échecs journalisés sur 14 jours, jobs et automatisations en échec, incidents anciens, décisions en souffrance", "Suivi d’une semaine à l’autre : constat nouveau, qui dure (priorité relevée à 3 semaines) ou résolu", "Une amélioration proposée par constat : correctif de code, réglage, étape manuelle, cadence ou nettoyage", "Rapport sur la page « Audit du jour », compté dans « À valider »"],
+    never: ["Ne corrige, ne réactive et ne relance rien lui-même : il constate et propose", "N’appelle aucune IA et n’écrit aucun chiffre absent des données lues en base", "Ne lit ni jeton, ni valeur de variable, ni contenu rédigé pour un client : seulement des états, des compteurs et des dates", "N’envoie aucune notification en plus de l’audit quotidien de 12 h"],
+    triggers: [{ kind: "step", step: "app_audit" }, { kind: "manual" }], clientSettings: "Aucun réglage client : l’audit couvre toute l’application",
   },
   {
     id: "report", name: "Agent Rapport", team: "pilotage", expertise: "Account manager senior", registryType: "report",
@@ -85,7 +92,14 @@ export const harnessCharters: readonly HarnessCharter[] = [
     mission: "Faire du rapport mensuel de chaque client un bilan clair, lisible par un dirigeant non spécialiste, qui montre le travail livré et les résultats, prêt à envoyer après validation.",
     does: ["Bilan du mois en tête du rapport mensuel (premier PDF joint)", "Travail livré au client compté à partir des données enregistrées (publications diffusées, articles, newsletters, interventions, surveillance du site)", "Chiffres clés repris des documents des agents, avec leur évolution", "E-mail d’envoi lisible sans ouvrir les pièces jointes", "Bilans du mois écoulé à envoyer, signalés dans « À valider »"],
     never: ["N’envoie aucun bilan sans action de l’administrateur et confirmation du destinataire", "N’affiche aucun chiffre absent du rapport calculé", "Ne compte jamais comme réalisé ce qui est seulement prévu ou à valider"],
-    triggers: [{ kind: "run", runType: "report.generate" }], clientSettings: "Fiche client → e-mail du client (destinataire) ; Agent Rapport rattaché au client",
+    triggers: [{ kind: "run", runType: "report.generate" }, { kind: "step", step: "monthly_client_reports" }], clientSettings: "Fiche client → e-mail du client (destinataire) ; Agent Rapport rattaché au client",
+  },
+  {
+    id: "billing", name: "Agent Facturation", team: "pilotage", expertise: "Responsable administratif et recouvrement d’agence",
+    mission: "Chaque jour, suivre les factures clients émises dans Qonto : repérer chaque facture échue et préparer la relance adaptée au retard, et signaler la facture du mois non émise pour un client dont les services actifs ont un tarif mensuel.",
+    does: ["Lecture de la copie locale des factures Qonto (synchro en lecture seule)", "Relance graduée prête à envoyer : rappel (1 à 14 jours), relance (15 à 29 jours), dernière relance (30 jours et plus)", "Facture du mois non émise à partir du 10 pour un client à tarif mensuel", "Incident par facture, fermé dès que Qonto la voit payée"],
+    never: ["N’envoie jamais de relance au client : l’administrateur l’envoie lui-même", "N’écrit jamais chez Qonto (aucune facture créée, modifiée ni marquée payée)", "N’affiche aucun montant absent de Qonto ou des tarifs des services"],
+    triggers: [{ kind: "step", step: "qonto_payments" }, { kind: "step", step: "billing_followup" }, { kind: "manual" }], clientSettings: "Finance (rattachement Qonto) et Fiche client → Services (tarif mensuel)",
   },
   {
     id: "publications", name: "Agent Rédacteur Publications", team: "contenu", expertise: "Community manager senior", registryType: "publications",
@@ -135,16 +149,30 @@ export const harnessCharters: readonly HarnessCharter[] = [
   {
     id: "media-library", name: "Photothèque", team: "contenu", expertise: "Iconographe",
     mission: "Classer les photos du client (prestation, qualité, publiable) pour les autres agents.",
-    does: ["Synchronisation Drive", "Classement et contrôle des photos"],
+    does: ["Synchronisation Drive", "Import des photos reçues sur WhatsApp et purge des exports (étapes whatsapp, whatsapp_exports)", "Classement et contrôle des photos"],
     never: ["Ne publie aucune photo", "Ne décrit jamais une photo au-delà de ce qu’elle montre"],
     triggers: [{ kind: "step", step: "media_intelligence" }], clientSettings: "Fiche client → Photothèque",
   },
   {
     id: "seo", name: "Agent SEO", team: "site", expertise: "Consultant SEO senior", registryType: "seo",
     mission: "Analyser Search Console, Google Analytics, le contenu et la performance du site pour proposer des opportunités chiffrées.",
-    does: ["Opportunités de mots-clés", "Pages à fort potentiel", "Pages qui attirent du trafic sans demande (Google Analytics)", "PageSpeed", "Référencement local : statistiques de la fiche Google (vues, appels, clics, itinéraires), recherches qui affichent la fiche, avis", "Positions Google (Search Console) et concurrence locale sur « métier ville » (Google Places, position Google Maps via DataForSEO si configuré)", "Carte de positions Google Maps (grille 7 × 7 autour de la fiche, 3 recherches, DataForSEO)"],
+    does: ["Opportunités de mots-clés", "Citation du site dans Google AI Mode (une fois par mois, DataForSEO) et dans AI Overview (lu dans le relevé hebdomadaire des positions)", "Pages à fort potentiel", "Pages qui attirent du trafic sans demande (Google Analytics)", "PageSpeed", "Référencement local : statistiques de la fiche Google (vues, appels, clics, itinéraires), recherches qui affichent la fiche, avis", "Positions Google (Search Console) et concurrence locale sur « métier ville » (Google Places, position Google Maps via DataForSEO si configuré)", "Carte de positions Google Maps (grille 7 × 7 autour de la fiche, 3 recherches, DataForSEO)"],
     never: ["Ne modifie jamais le site", "Ne promet aucune position", "Ne répond jamais lui-même à un avis : il prépare une recommandation"],
-    triggers: [{ kind: "run", runType: "seo.analyze" }, { kind: "step", step: "search_console" }, { kind: "step", step: "google_analytics" }, { kind: "step", step: "local_seo" }, { kind: "step", step: "local_competition" }, { kind: "step", step: "local_geogrid" }], clientSettings: "Données et performances → Référencement",
+    triggers: [{ kind: "run", runType: "seo.analyze" }, { kind: "step", step: "search_console" }, { kind: "step", step: "google_analytics" }, { kind: "step", step: "local_seo" }, { kind: "step", step: "local_competition" }, { kind: "step", step: "local_geogrid" }, { kind: "step", step: "competitor_strategy" }, { kind: "step", step: "ai_mode" }], clientSettings: "Données et performances → Référencement",
+  },
+  {
+    id: "gbp-profile", name: "Agent Fiche Google", team: "site", expertise: "Consultant en référencement local spécialiste de Google Business Profile",
+    mission: "Chaque semaine, auditer la fiche Google de chaque client (épingle Maps, statut, téléphone, site, horaires, description, catégories, services, modifications de Google) et proposer les corrections.",
+    does: ["Lecture de la fiche (Business Information API, lecture seule)", "Distance entre l’épingle Maps et l’adresse déclarée (géocodage de la Géoplateforme IGN)", "Téléphone et site comparés à la fiche client CODE-V OS", "Horaires, description, catégories secondaires, services et statut d’ouverture", "Modifications proposées ou appliquées par Google à vérifier", "Incident dédoublonné et correction proposée par écart, fermés dès que la fiche est corrigée"],
+    never: ["Ne modifie jamais la fiche Google", "Ne conclut jamais qu’un champ est absent quand la lecture a échoué", "Ne rédige aucune description : il signale le manque"],
+    triggers: [{ kind: "step", step: "gbp_profile" }, { kind: "manual" }], clientSettings: "Publications → canal Google Business Profile du client",
+  },
+  {
+    id: "local-citations", name: "Agent Citations locales", team: "site", expertise: "Consultant en référencement local (citations et cohérence NAP)",
+    mission: "Chaque mois, vérifier que le client est présent sur les principaux annuaires français (PagesJaunes, Yelp, Mappy, 118 712, Cylex, Hoodspot) avec le même nom et le même téléphone que sa fiche Google.",
+    does: ["Une recherche Google « site:annuaire \"nom\" ville » par annuaire (DataForSEO, dans le plafond mensuel existant)", "Présence d’une fiche au nom du client", "Téléphone affiché comparé à celui de la fiche Google", "Incident et correction proposée par écart, fermés quand les annuaires sont de nouveau cohérents"],
+    never: ["Ne crée, ne revendique ni ne modifie aucune fiche d’annuaire", "Ne conclut jamais « absent » quand la recherche a échoué", "Ne lance aucune recherche au-delà du plafond DataForSEO"],
+    triggers: [{ kind: "step", step: "local_citations" }, { kind: "manual" }], clientSettings: "Fiche Google du client (référence nom, ville, téléphone) ; plafond DataForSEO dans Paramètres",
   },
   {
     id: "monitoring", name: "Agent Monitoring", team: "site", expertise: "Ingénieur fiabilité (SRE)", registryType: "monitoring",
@@ -161,11 +189,25 @@ export const harnessCharters: readonly HarnessCharter[] = [
     triggers: [{ kind: "step", step: "google_reviews" }, { kind: "manual" }], clientSettings: "Avis Google → réglages du client",
   },
   {
+    id: "social-comments", name: "Agent Messages et commentaires", team: "reputation", expertise: "Community manager senior (modération et relation client sur les réseaux)",
+    mission: "Toutes les 6 heures, repérer les commentaires laissés sous les posts Facebook et Instagram du client auxquels la Page n’a pas répondu, en signalant d’abord les demandes de devis, de prix ou de rappel.",
+    does: ["Lecture des commentaires des posts diffusés sur 30 jours (lecture seule, jeton de Page déjà accordé)", "Commentaire sans réponse de la Page après 4 heures", "Repérage des demandes commerciales (devis, prix, disponibilité, rappel)", "Alerte avec les liens des commentaires, fermée quand tout a une réponse"],
+    never: ["Ne répond jamais, ne masque ni ne supprime aucun commentaire", "Ne conserve ni le texte ni le nom des internautes", "Ne conclut jamais « tout est répondu » quand un post n’a pas pu être lu"],
+    triggers: [{ kind: "step", step: "social_comments" }, { kind: "manual" }], clientSettings: "Publications → comptes Facebook et Instagram du client",
+  },
+  {
     id: "google-ads", name: "Agent Google Ads", team: "publicite", expertise: "Consultant SEA certifié Google Ads", registryType: "google-ads",
     mission: "Lire les campagnes, couper le gaspillage et proposer des optimisations chiffrées à valider.",
     does: ["Analyse coûts / conversions", "Termes de recherche et mots-clés négatifs", "Budget et part d’impressions", "Comportement des visiteurs payants (Google Analytics)"],
     never: ["Ne modifie aucune campagne sans validation explicite", "Ne propose aucune hausse de budget sans coût par lead mesuré"],
     triggers: [{ kind: "run", runType: "ads.monitor" }, { kind: "manual" }], clientSettings: "Campagnes publicitaires → contexte du client",
+  },
+  {
+    id: "conversion-tracking", name: "Agent Mesure des conversions", team: "publicite", expertise: "Spécialiste du suivi des conversions (Google Tag Manager, Google Ads, Google Analytics 4)",
+    mission: "Vérifier chaque jour que ce que le client paie en publicité est bien mesuré : bonne balise Google Ads sur le site, actions de conversion actives, conversions comptées quand de vraies demandes arrivent, identifiant de clic transmis, Google Analytics 4 présent et relié.",
+    does: ["Lecture de la page d’accueil du site, de ses scripts et du conteneur Google Tag Manager publié", "Contrôle de la balise Google Ads (compte du client ou compte administrateur multicompte) et du mode de consentement", "Actions de conversion actives, clics et conversions Google Ads sur 30 jours (lecture seule)", "Rapprochement avec les demandes reçues par l’Agent Leads et leur identifiant de clic (gclid)", "Contrôle de l’import des demandes qualifiées dans Google Ads", "Incident dédoublonné et correction proposée par écart, fermés dès que la mesure est rétablie"],
+    never: ["Ne modifie jamais le site, Google Tag Manager, Google Ads ni aucun réglage", "N’alerte jamais sans mesure : un contrôle qui n’a pas pu tourner est « non vérifié »", "Ne présente jamais une balise trouvée comme une conversion qui fonctionne"],
+    triggers: [{ kind: "step", step: "conversion_tracking" }, { kind: "manual" }], clientSettings: "Campagnes publicitaires (compte Google Ads) et Demandes de devis → réglages du client",
   },
   {
     id: "leads", name: "Agent Leads", team: "commercial", expertise: "Commercial sédentaire senior du bâtiment (traitement des demandes de devis)",

@@ -5,7 +5,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { clientGbpLocations } from "@/lib/publications/gbp-client-locations";
-import { emptyExtras, readPostStats, readReportAnalytics, readReportRanking, type ReportCompetition, type ReportGeogrid, type Period, type ReportArticle, type ReportDelivery, type ReportExtras, type ReportLighthouse, type ReportNewsletter, type ReportLocal, type ReportSiteHealth } from "@/lib/reports/insights";
+import { emptyExtras, readPostStats, reportProspection, type ReportProspectionMessage, readReportAnalytics, readReportRanking, type ReportCompetition, type ReportGeogrid, type Period, type ReportArticle, type ReportDelivery, type ReportExtras, type ReportLighthouse, type ReportNewsletter, type ReportLocal, type ReportSiteHealth } from "@/lib/reports/insights";
 
 type Result<T> = { data: T[] | null; error: unknown };
 const TIMEOUT = 12_000;
@@ -83,6 +83,30 @@ export async function gatherReportExtras(clientId: string, period: Period): Prom
       if (log.resource_id && typeof query === "string" && query.trim()) queries.set(log.resource_id, query.trim());
     }
   }
+  extras.prospection = await readProspection(db, clientId, period, from, to);
   extras.articles = published.map((row): ReportArticle => ({ title: row.title, slug: row.slug, published_at: row.published_at!, target_query: queries.get(row.id) ?? null }));
   return extras;
+}
+
+/** Prospection e-mail des espaces Acquisition du client : envois et réponses de la période, rebonds lus dans email_events. */
+async function readProspection(db: SupabaseClient, clientId: string, period: Period, from: string, to: string) {
+  const workspaces = await read<{ id: string }>(db.from("acquisition_workspaces").select("id").eq("client_id", clientId).limit(20).abortSignal(AbortSignal.timeout(TIMEOUT)));
+  if (!workspaces?.length) return null;
+  const ids = workspaces.map((row) => row.id);
+  const columns = "state,step,sent_at,replied_at,reply_kind,provider_message_id";
+  const [sent, answered] = await Promise.all([
+    read<ReportProspectionMessage>(db.from("acquisition_messages").select(columns).in("workspace_id", ids).eq("state", "sent").gte("sent_at", from).lt("sent_at", to).limit(5000).abortSignal(AbortSignal.timeout(TIMEOUT))),
+    read<ReportProspectionMessage>(db.from("acquisition_messages").select(columns).in("workspace_id", ids).gte("replied_at", from).lt("replied_at", to).limit(5000).abortSignal(AbortSignal.timeout(TIMEOUT))),
+  ]);
+  if (!sent || !answered) return null;
+  const messages = [...sent, ...answered.filter((row) => row.state !== "sent" || !row.sent_at || row.sent_at < from || row.sent_at >= to)];
+  const messageIds = [...new Set(sent.map((row) => row.provider_message_id).filter((id): id is string => Boolean(id)))];
+  const events: { provider_message_id: string | null; event_type: string; detail: string | null }[] = [];
+  for (let i = 0; i < messageIds.length; i += 200) {
+    const rows = await read<{ provider_message_id: string | null; event_type: string; detail: string | null }>(db.from("email_events").select("provider_message_id,event_type,detail")
+      .in("provider_message_id", messageIds.slice(i, i + 200)).eq("event_type", "email.bounced").abortSignal(AbortSignal.timeout(TIMEOUT)));
+    if (!rows) break; // rebonds illisibles : affichés à 0, jamais estimés
+    events.push(...rows);
+  }
+  return reportProspection(messages, events, period);
 }

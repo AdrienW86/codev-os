@@ -24,18 +24,30 @@ const dayOf = (iso: string) => iso.slice(0, 10);
 // ——— Réglages du client ———
 
 export type ManualCompetitor = { name: string; domain: string | null };
-export type WatchSettings = { enabled: boolean; competitors: ManualCompetitor[] };
-export const DEFAULT_SETTINGS: WatchSettings = { enabled: true, competitors: [] };
+export type WatchSettings = { enabled: boolean; competitors: ManualCompetitor[]; mapKeywords: string[] };
+export const DEFAULT_SETTINGS: WatchSettings = { enabled: true, competitors: [], mapKeywords: [] };
+export const MAX_MAP_KEYWORDS = 3;
 
 /** Ligne de réglage lue en base (absente = réglages par défaut : veille active, concurrents repérés sur Google Maps). */
 export function readSettings(row: unknown): WatchSettings {
   const data = rec(row);
-  if (!Object.keys(data).length) return { ...DEFAULT_SETTINGS, competitors: [] };
+  if (!Object.keys(data).length) return { ...DEFAULT_SETTINGS, competitors: [], mapKeywords: [] };
   const competitors = Array.isArray(data.competitors) ? (data.competitors as unknown[]).map(rec).flatMap((item) => {
     const name = typeof item.name === "string" ? clean(item.name, 80) : "";
     return name.length >= 2 ? [{ name, domain: hostOf(item.domain) }] : [];
   }).slice(0, MAX_COMPETITORS) : [];
-  return { enabled: data.enabled !== false, competitors };
+  const mapKeywords = Array.isArray(data.map_keywords) ? [...new Set((data.map_keywords as unknown[]).flatMap((k) => (typeof k === "string" && clean(k, 60).length >= 3 ? [clean(k.toLowerCase(), 60)] : [])))].slice(0, MAX_MAP_KEYWORDS) : [];
+  return { enabled: data.enabled !== false, competitors, mapKeywords };
+}
+
+/** Recherches suivies sur la carte, une par ligne (3 au plus) ; vide = choix automatique. */
+export function parseMapKeywordLines(text: unknown): { ok: true; keywords: string[] } | { ok: false; message: string } {
+  if (typeof text !== "string") return { ok: true, keywords: [] };
+  const lines = [...new Set(text.split(/\r?\n/).map((line) => clean(line.toLowerCase(), 60)).filter(Boolean))];
+  if (lines.length > MAX_MAP_KEYWORDS) return { ok: false, message: `${MAX_MAP_KEYWORDS} recherches au plus sur la carte.` };
+  const short = lines.find((line) => line.length < 3);
+  if (short) return { ok: false, message: `Recherche trop courte : « ${short} ».` };
+  return { ok: true, keywords: lines };
 }
 
 /** Saisie « Nom | site » (une ligne par concurrent, site facultatif). */

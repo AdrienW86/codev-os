@@ -33,10 +33,15 @@ export function loadTs(path, mocks = {}, globals = {}) {
       // DataForSEO : règles pures du budget ; le journal (base) n'est fourni réel que si un test le demande.
       if (name === "@/lib/dataforseo/budget") return loadTs("lib/dataforseo/budget.ts", { "@/lib/ai/budget": loadTs("lib/ai/budget.ts", { "@/lib/scheduler/recurrence": loadTs("lib/scheduler/recurrence.ts") }) });
       if (name === "@/lib/dataforseo/ledger") return { dataForSeoMeter: () => undefined };
+      // Alertes de recul (incidents) : sans effet sauf si un test fournit les siennes.
+      if (name === "./alerts" || name === "@/lib/competitor-ranks/alerts") return { alertRankDrops: async () => ({ alerts: 0, resolved: 0 }) };
       // Notifications de défaillance par service : sans effet sauf si un test fournit la sienne.
       if (name === "@/lib/notifications/alerts") return { notifyServiceAlert: async () => true, serviceAlertHref: () => "/notifications" };
       // Audit du jour : module pur (texte du push).
       if (name === "@/lib/agency/daily-audit") return loadTs("lib/agency/daily-audit.ts");
+      // Agent Stratège concurrence : règles pures ; le dernier plan (base) est absent sauf si un test fournit le sien.
+      if (name === "@/lib/competitor-strategy/model") return loadTs("lib/competitor-strategy/model.ts");
+      if (name === "@/lib/competitor-strategy/service") return { latestStrategy: async () => null };
       if (["zod", "react", "react/jsx-runtime", "node:crypto"].includes(name)) return require(name);
       throw new Error(`Unexpected import: ${name}`);
     },

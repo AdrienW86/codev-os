@@ -27,7 +27,7 @@ import {clientSender,senderFromRow} from '@/lib/emailing/sender';
 import {isBlockedBy,normalizeEmail} from '@/lib/emailing/policy';
 import {
  LOCATION_NAME,MAX_DRAFT_ATTEMPTS,REPLY_SCHEMA,REQUEST_COOLDOWN_DAYS,REQUEST_RETENTION_DAYS,autoPublishAt,isNegative,negativeSeverity,parseRequestForm,parseSettingsForm,planSync,
- readGbpReviews,readNewReviewUri,renderRequest,replyFailureLabels,replyInput,replyInstructions,requestSendAfter,reviewFingerprint,reviewLink,settingsFromRow,syncDue,validateReply,
+ readGbpReviews,readNewReviewUri,syncFailureLabel,renderRequest,replyFailureLabels,replyInput,replyInstructions,requestSendAfter,reviewFingerprint,reviewLink,settingsFromRow,syncDue,validateReply,
  type ReplyContext,type ReviewSettings,type ReviewStatus,type StoredReview,
 } from './model';
 
@@ -107,7 +107,7 @@ async function syncClient(db:SupabaseClient,deps:ReviewsDeps,clientId:string,loc
    for(const update of plan.updates)await db.from('google_reviews').update({...update.patch,updated_at:now.toISOString()}).eq('id',update.id);
    for(const review of plan.negatives){summary.negatives++;await alertNegative(db,clientId,review,location.display_name);}
    for(const name of plan.answered)await resolveIncident(ACTOR,reviewFingerprint(clientId,name)).catch(()=>0);
-  }catch{error='relevé interrompu';}
+  }catch(failure){error=syncFailureLabel(failure);console.error('[google-reviews] Relevé interrompu :',error);}
  }
  await db.from('google_review_settings').upsert({client_id:clientId,last_sync_at:now.toISOString(),last_sync_error:error,...(detected&&detected!==settings.detectedReviewUrl?{detected_review_url:detected}:{})},{onConflict:'client_id'});
  if(error)summary.failed++;else summary.synced++;

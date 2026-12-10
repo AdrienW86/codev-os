@@ -37,7 +37,7 @@ factures émises directement dans Qonto.
   signale les brouillons à valider.
 - Réglages (table `finance_qonto_settings`) : écritures coupées par défaut, TVA (fraction Qonto « 0.2 »), mention
   d'exonération, conditions de paiement, délais. Jamais de virement, de marquage « payé » ni d'annulation automatique.
-- Mise en route : appliquer `20261243000000_finance_qonto_documents.sql`, puis cocher « Autoriser CODE-V OS… » dans /finance.
+- Mise en route : appliquer `20261244000000_finance_qonto_documents.sql`, puis cocher « Autoriser CODE-V OS… » dans /finance.
 - Formats vérifiés d'après la documentation Qonto et le client open source qontoctl 3.0.1 ; docs.qonto.com n'est pas joignable
   depuis l'environnement cloud. Toute erreur de format est affichée telle que Qonto la renvoie, sur le document concerné.
 - Récurrence native Qonto (`/v2/recurring_invoices`, envoi automatique) non utilisée : chaque facture passe par ta validation.

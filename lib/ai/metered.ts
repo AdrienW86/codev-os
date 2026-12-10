@@ -6,7 +6,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { structuredResponse as rawStructuredResponse, type StructuredOptions } from "@/lib/integrations/publications-openai";
 import type { HarnessAgentId } from "@/lib/harness/charter";
-import { budgetOf, estimateCallCostEur, monthStart, parseCap, type Budget, type SpendLine } from "./budget";
+import { agentAllowed, budgetOf, estimateCallCostEur, monthStart, parseCap, type Budget, type SpendLine } from "./budget";
 import type { AIProvider } from "./types";
 import { claudeEnabledFor } from "./client-routing";
 import { modelForAgent } from "./models";
@@ -58,14 +58,14 @@ async function record(scope: Scope, usage: Usage | undefined) {
   if (error && !missingTable(error)) console.error("[ai] Consommation IA non journalisée.");
 }
 
-/** structuredResponse mesuré : refusé avant l'appel si le plafond du client serait dépassé, journalisé après. */
+/** structuredResponse mesuré : refusé avant l'appel si le plafond du client (ou l'enveloppe de l'agent quand l'IA est coupée) serait dépassé, journalisé après. */
 export async function structuredResponse(instructions: string, input: unknown, schema: unknown, options: StructuredOptions = {}) {
   const scope = scopes.getStore();
   // L'agent du périmètre choisit le modèle (famille rédaction, vision…) quand l'appelant ne le précise pas.
   if (scope) options = { ...options, agent: options.agent ?? scope.agent, clientId: options.clientId ?? scope.clientId };
   if (scope) {
     const budget = await clientAiBudget(scope.clientId);
-    if (budget && !budget.allowed) throw Object.assign(new Error(AI_BUDGET_EXCEEDED), { retryable: false });
+    if (budget && !agentAllowed(budget, scope.agent)) throw Object.assign(new Error(AI_BUDGET_EXCEEDED), { retryable: false });
   }
   try {
     const result = await rawStructuredResponse(instructions, input, schema, options);
@@ -91,7 +91,7 @@ export function meteredProvider(provider: AIProvider | null): AIProvider | null 
       const scope = scopes.getStore();
       if (scope) {
         const budget = await clientAiBudget(scope.clientId);
-        if (budget && !budget.allowed) throw Object.assign(new Error(AI_BUDGET_EXCEEDED), { retryable: false });
+        if (budget && !agentAllowed(budget, scope.agent)) throw Object.assign(new Error(AI_BUDGET_EXCEEDED), { retryable: false });
       }
       // Client activé sur Claude (fiche client → Agents) : même appel, sur le modèle Claude de la famille de l'agent.
       const used = scope ? await claudeProviderFor(scope, provider) : provider;

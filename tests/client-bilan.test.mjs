@@ -133,3 +133,13 @@ test("briefing : bilans préparés, envoyés et en attente ; écart si aucun bil
   assert.deepEqual(plain(signals.facts.map((fact) => fact.statement)), ["2 bilans mensuels préparés sur 40 jours.", "1 bilan envoyé au client.", "1 bilan attend votre envoi."]);
   assert.equal(briefing.bilanSignals([], now).gaps.length, 1);
 });
+
+test("bilan : la prospection e-mail de la période figure dans le travail réalisé (corps de l'e-mail et PDF)", () => {
+  const withProspection = { ...input, extras: { ...input.extras, prospection: { firstContacts: 12, followUps: 3, replies: 2, stops: 1, hardBounces: 0 } } };
+  const item = plain(bilan.bilanWork(withProspection, period)).find((row) => row.domain === "Prospection e-mail");
+  assert.deepEqual(item, { domain: "Prospection e-mail", done: "12 entreprises contactées, 3 relances, 2 réponses reçues", count: 12, kpi: "Entreprises contactées" });
+  const none = { ...input, extras: { ...input.extras, prospection: { firstContacts: 0, followUps: 0, replies: 1, stops: 0, hardBounces: 0 } } };
+  assert.ok(!bilan.bilanWork(none, period).some((row) => row.domain === "Prospection e-mail"));
+  const doc = bilan.buildClientBilan({ clientName: "Jrenov", period, input: withProspection, client, documents: [search] });
+  assert.ok(doc.tables.some((table) => table.rows.some((row) => row.join(" ").includes("12 entreprises contactées"))));
+});

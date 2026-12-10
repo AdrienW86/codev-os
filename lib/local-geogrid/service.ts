@@ -13,7 +13,7 @@ import {localCompetitionTransport,type LocalCompetitionTransport} from '@/lib/in
 import {dataForSeoMeter,type DataForSeoMeter} from '@/lib/dataforseo/ledger';
 import {estimateTaskUsd,responseCostUsd} from '@/lib/dataforseo/budget';
 import {COMPETITION_PROVIDER,competitionTarget,dataForSeoCodes,findClient,readDataForSeoResults,readMapsPaid,type LocalTarget} from '@/lib/local-competition/model';
-import {GEOGRID_PROVIDER,LISTING_INTERVAL_DAYS,LISTING_KEY,LISTING_PROVIDER,acceptedTasks,buildGeogrid,geogridCenter,geogridDue,geogridKey,geogridKeywords,geogridPoints,listingQuery,queueBatch,queueDecision,queueTag,readListingLocation,readReadyTasks,type ListingLocation,type PointSerp} from './model';
+import {GEOGRID_PROVIDER,LISTING_INTERVAL_DAYS,LISTING_KEY,LISTING_PROVIDER,acceptedTasks,buildGeogrid,geogridCenter,geogridDue,geogridEmptyFailure,GEOGRID_EMPTY_RETRY_DAYS,geogridKey,geogridKeywords,geogridPoints,listingQuery,queueBatch,queueDecision,queueTag,readListingLocation,readReadyTasks,type ListingLocation,type PointSerp} from './model';
 import type {MapsQueue} from '@/lib/integrations/local-competition';
 
 const ACTOR:Actor={kind:'system',worker:'local-geogrid-weekly'};
@@ -45,7 +45,7 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
  if(!agent||!agent.enabled||agent.status!=='Actif')return {...summary,disabled:'agent'};
  const since=(days:number)=>new Date(now.getTime()-days*86_400_000).toISOString();
  const queue=options.clientId?null:deps.transport.mapsQueue??null;
- const [clients,competition,queries,history,failures,posted,listings]=await Promise.all([
+ const [clients,competition,queries,history,failures,posted,listings,settings,empties]=await Promise.all([
   deps.db.from('clients').select('id,name,company_name,activity,geographic_area,website').limit(500),
   deps.db.from('metric_snapshots').select('client_id,fetched_at,data').eq('provider',COMPETITION_PROVIDER).eq('metric_key','dataforseo-maps').gte('fetched_at',since(30)).order('fetched_at',{ascending:false}).limit(500),
   deps.db.from('metric_snapshots').select('client_id,fetched_at,queries:data->queries').eq('provider','search-console').eq('metric_key','performance').gte('fetched_at',since(60)).order('fetched_at',{ascending:false}).limit(200),
@@ -53,7 +53,13 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
   deps.db.from('audit_logs').select('resource_id,metadata,created_at').eq('action',FAILURE_ACTION).gte('created_at',since(2)).order('created_at',{ascending:false}).limit(500),
   queue?deps.db.from('audit_logs').select('resource_id,metadata,created_at').eq('action',POSTED_ACTION).gte('created_at',since(2)).order('created_at',{ascending:false}).limit(500):Promise.resolve({data:[],error:null}),
   deps.db.from('metric_snapshots').select('client_id,fetched_at,data').eq('provider',LISTING_PROVIDER).eq('metric_key',LISTING_KEY).gte('fetched_at',since(LISTING_INTERVAL_DAYS)).order('fetched_at',{ascending:false}).limit(500),
+  // Réglages facultatifs (table ou colonne absente = choix automatique des recherches).
+  deps.db.from('client_competitor_watch').select('*').limit(1000),
+  // Recherches sans résultat Google Maps sur 30 jours : lues à part (la fenêtre des échecs ordinaires est de 2 jours).
+  deps.db.from('audit_logs').select('resource_id,metadata,created_at').eq('action',FAILURE_ACTION).eq('metadata->>task','40102').gte('created_at',since(GEOGRID_EMPTY_RETRY_DAYS)).order('created_at',{ascending:false}).limit(500),
  ]);
+ const manualBy=new Map<string,string[]>();
+ for(const row of (settings?.error?[]:(settings?.data??[])) as {client_id:string;map_keywords?:unknown}[])if(Array.isArray(row.map_keywords))manualBy.set(row.client_id,row.map_keywords.filter((k):k is string=>typeof k==='string'));
  if(clients.error||competition.error||history.error)throw Error('local geogrid read');
  const locatedBy=new Map<string,ListingLocation>();
  for(const row of (listings.error?[]:(listings.data??[])) as {client_id:string;data:unknown}[]){const read=readListingLocation(row.data);if(read&&!locatedBy.has(row.client_id))locatedBy.set(row.client_id,read);}
@@ -81,7 +87,8 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
  for(const row of (history.data??[]) as {client_id:string;metric_key:string;fetched_at:string;origin?:string|null}[]){const k=`${row.client_id}|${row.metric_key}`;if(!lastAt.has(k)||lastAt.get(k)!<row.fetched_at){lastAt.set(k,row.fetched_at);lastOrigin.set(k,row.origin??null);}}
  // Échec le plus récent par recherche, quel que soit l'ordre de lecture : retenir un échec plus ancien relançait la
  // sonde centrale à chaque passage (toutes les 15 min) au lieu d'une fois par 24 h.
- for(const row of (failures.data??[]) as {resource_id:string|null;metadata:unknown;created_at:string}[]){const key=(row.metadata as {key?:unknown}|null)?.key;if(!row.resource_id||typeof key!=='string')continue;const k=`${row.resource_id}|${key}`;if(!lastFailure.has(k)||lastFailure.get(k)!<row.created_at)lastFailure.set(k,row.created_at);}
+ const emptyFailure=new Set<string>();
+ for(const row of [...((empties?.error?[]:(empties?.data??[])) as {resource_id:string|null;metadata:unknown;created_at:string}[]),...((failures.data??[]) as {resource_id:string|null;metadata:unknown;created_at:string}[])]){const key=(row.metadata as {key?:unknown}|null)?.key;if(!row.resource_id||typeof key!=='string')continue;const k=`${row.resource_id}|${key}`;if(!lastFailure.has(k)||lastFailure.get(k)!<row.created_at){lastFailure.set(k,row.created_at);if(geogridEmptyFailure(row.metadata))emptyFailure.add(k);else emptyFailure.delete(k);}}
  // Lots en file d'attente encore ouverts : le plus récent par recherche, plus récent que son dernier relevé ou échec.
  const open:Batch[]=[];const seen=new Set<string>();
  for(const row of (posted.error?[]:(posted.data??[])) as {resource_id:string|null;metadata:unknown;created_at:string}[]){
@@ -96,12 +103,12 @@ export async function runLocalGeogridTick(now=new Date(),deps:LocalGeogridDeps=p
   if(target)targets.set(target.clientId,target);
   const center=target?centerBy.get(target.clientId):null;
   if(!target||!center||(options.clientId&&target.clientId!==options.clientId))continue;
-  for(const keyword of geogridKeywords({activity:target.activity,company:target.company,queries:queriesBy.get(target.clientId)??[]})){
+  for(const keyword of geogridKeywords({activity:target.activity,company:target.company,queries:queriesBy.get(target.clientId)??[],manual:manualBy.get(target.clientId)})){
    const key=geogridKey(keyword),k=`${target.clientId}|${key}`;
    if(openKeys.has(k))continue;
    // Grille centrée sur les concurrents alors que la fiche est désormais localisée : relevée de nouveau sans attendre la semaine.
-   const recentered=center.origin==='listing'&&lastOrigin.get(k)==='competitors';
-   if(Boolean(options.clientId)||geogridDue({lastAt:recentered?null:lastAt.get(k)??null,lastFailureAt:lastFailure.get(k)??null},now))due.push({target,keyword,key,center});
+   const recentered=(center.origin==='listing'&&lastOrigin.get(k)==='competitors')||(center.origin==='zone'&&lastOrigin.get(k)!=='zone');
+   if(Boolean(options.clientId)||geogridDue({lastAt:recentered?null:lastAt.get(k)??null,lastFailureAt:lastFailure.get(k)??null,lastFailureEmpty:emptyFailure.has(k)},now))due.push({target,keyword,key,center});
   }
  }
  summary.pending=Math.max(0,due.length-1);
@@ -151,8 +158,9 @@ type Batch={clientId:string;key:string;keyword:string;batch:string;points:number
 function readBatch(clientId:string|null,metadata:unknown,at:string):Batch|null{
  const m=(metadata??{}) as Record<string,unknown>,c=(m.center??{}) as Record<string,unknown>;
  if(!clientId||typeof m.key!=='string'||typeof m.keyword!=='string'||typeof m.batch!=='string'||typeof m.points!=='number')return null;
- if(typeof c.lat!=='number'||typeof c.lng!=='number'||(c.origin!=='listing'&&c.origin!=='competitors'))return null;
- return {clientId,key:m.key,keyword:m.keyword,batch:m.batch,points:m.points,center:{lat:c.lat,lng:c.lng,origin:c.origin},at};
+ // « zone » compris : sans elle, le lot d'une grille centrée sur la zone n'était pas reconnu et repartait à chaque passage.
+ if(typeof c.lat!=='number'||typeof c.lng!=='number'||(c.origin!=='listing'&&c.origin!=='competitors'&&c.origin!=='zone'))return null;
+ return {clientId,key:m.key,keyword:m.keyword,batch:m.batch,points:m.points,center:{lat:c.lat,lng:c.lng,origin:c.origin,...(typeof c.listingKm==='number'?{listingKm:c.listingKm}:{})},at};
 }
 
 // Mode Standard : 1) assemble au plus une grille dont les points sont revenus ; 2) envoie la grille suivante (un seul envoi
@@ -203,7 +211,7 @@ async function runQueued(now:Date,deps:LocalGeogridDeps,queue:MapsQueue,ctx:{sum
  // Moins de la moitié des points acceptés : la grille ne pourrait pas être assemblée, échec journalisé (nouvel essai dans 24 h).
  if(accepted<=points.length/2){summary.failed++;await writeAudit(ACTOR,{action:FAILURE_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,failed:points.length,queue:true,accepted,...dataForSeoCodes(reply?.status??null,reply?.body)}}).catch(()=>undefined);return summary;}
  // Sans cette trace, le lot payé serait renvoyé au passage suivant : à défaut, un échec bloque la recherche 24 h.
- await writeAudit(ACTOR,{action:POSTED_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,keyword:next.keyword,batch,points:points.length,accepted,center:{lat:next.center.lat,lng:next.center.lng,origin:next.center.origin}}})
+ await writeAudit(ACTOR,{action:POSTED_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,keyword:next.keyword,batch,points:points.length,accepted,center:{lat:next.center.lat,lng:next.center.lng,origin:next.center.origin,...(next.center.listingKm!==undefined?{listingKm:next.center.listingKm}:{})}}})
   .catch(()=>writeAudit(ACTOR,{action:FAILURE_ACTION,resource_type:'client',resource_id:next.target.clientId,metadata:{key:next.key,failed:points.length,queue:true,untracked:true}}).catch(()=>undefined));
  summary.queued++;
  return summary;

@@ -14,7 +14,7 @@ Objectif : CODE-V OS fonctionne comme une agence autonome, chaque agent étant u
 
 ## Équipes
 
-Pilotage (Chef de projet, Architecte IA, Rapport) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
+Pilotage (Chef de projet, Architecte IA, Rapport, Facturation) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Fiche Google, Citations locales, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md` ; Messages et commentaires) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
 
 L’ancien « Agent Automatisation » n’a jamais eu d’exécution : il n’a pas de charte.
 
@@ -98,3 +98,58 @@ Le pipeline qui fonctionne est conservé (préparation par lot un mois à l'avan
 - **Constats** (`evaluateArchitect`, pur, 8 au plus) : plafond du mois dépassé au rythme actuel, agent qui fait 40 % ou plus de la dépense, boucle d'appels (4 appels ou plus dans une heure, 3 heures ou plus), réponses arrêtées au même nombre de jetons (tronquées), échecs répétés (3 ou plus), propositions en double, propositions en attente depuis plus de 30 jours, agent planifié en échec ou sans activité depuis 14 jours. Chaque constat a une proposition par défaut issue de la règle.
 - **IA** : un seul appel par revue (famille stratégie, réflexion `low`, 1 500 jetons de sortie au plus, budget du client) qui réécrit les propositions à partir des constats et des chartes des agents concernés. Une proposition n'est retenue que si elle vise un constat connu et si ses montants, pourcentages et son effet attendu reprennent les mesures ; sinon la proposition de la règle reste. IA indisponible ou plafond atteint : propositions des règles.
 - **Sorties** : rapport archivé dans `metric_snapshots` (provider `ai-architect`, metric `weekly`) ; une recommandation « À valider » par constat, portée par l'Agent Rapport du registre (Rapport en pause = Architecte en pause), titre « Architecte IA : … ». Aucune migration.
+
+## Agent Mesure des conversions
+
+Équipe Publicité, sans IA. Étape `conversion_tracking` : un client par passage, une fois par jour dès 6 h (Paris), pour
+les clients qui ont un site et Google Ads ou des demandes de devis suivies. Lit la page d'accueil et ses scripts, le
+conteneur Google Tag Manager publié (`gtm.js`, public), le compte Google Ads en lecture seule (identifiant de suivi,
+actions de conversion actives, clics et conversions sur 30 jours) et les demandes de l'Agent Leads (gclid, import).
+Règles pures dans `lib/conversion-tracking/model.ts` ; relevé dans `metric_snapshots` (provider `conversion-tracking`,
+aucune migration). Écarts : balise Ads absente ou d'un autre compte, aucune action de conversion, 0 conversion malgré
+de vraies demandes (avec indice « consentement refusé par défaut »), aucune demande reçue malgré les clics, gclid non
+transmis, import des demandes coupé, GA4 absent ou non relié. Chaque écart moyen ou fort ouvre un incident « ads »
+dédoublonné (`conversion-tracking:<client>:<code>`), résolu seulement par un contrôle réellement passé. Ne modifie
+jamais le site, Tag Manager ni Google Ads. Lancement manuel : « Vérifier la mesure des conversions ».
+
+## Agent Fiche Google
+
+Équipe Site et SEO, sans IA. Étape `gbp_profile` : une fiche par passage, une fois par semaine. Lit la fiche Google
+Business Profile du client (Business Information API v1, lecture seule, connexion Google déjà accordée) et géocode son
+adresse par la Géoplateforme IGN (`data.geopf.fr/geocodage`, gratuit, sans clé). Règles pures dans
+`lib/gbp-profile/model.ts` : épingle à plus de 2 km de l'adresse, fiche fermée, téléphone ou site absent ou différent
+de la fiche client, horaires absents, description de moins de 250 caractères, aucune catégorie secondaire, aucun
+service, modifications de Google à vérifier. Relevé dans `metric_snapshots` (provider `gbp-profile`, aucune
+migration) ; incidents « seo » dédoublonnés `gbp-profile:<client>:<code>`. Ne modifie jamais la fiche.
+
+## Agent Facturation
+
+Équipe Pilotage, sans IA. Étape `billing_followup`, juste après la synchro Qonto, une fois par jour dès 9 h (Paris).
+Lit la copie locale des factures Qonto (`finance_qonto_invoices`, jamais d'appel ni d'écriture chez Qonto ici) et les
+tarifs mensuels des services actifs. Règles pures dans `lib/billing-followup/model.ts` : chaque facture échue ouvre un
+incident `billing:<client>:overdue:<facture>` avec une relance graduée prête à envoyer (rappel 1-14 j, relance 15-29 j,
+dernière relance 30 j et plus) déposée en recommandation via l'Agent Rapport ; la facture du mois non émise est
+signalée à partir du 10. L'incident se ferme dès que Qonto voit la facture payée. N'envoie jamais rien au client.
+Sans synchro Qonto réussie (clés `QONTO_API_LOGIN` / `QONTO_API_SECRET_KEY`, migration 20261242000000), l'étape est
+« désactivée ».
+
+## Agent Messages et commentaires
+
+Équipe Réputation, sans IA. Étape `social_comments` : un client toutes les 6 h. Lit les commentaires des posts Facebook
+et Instagram diffusés sur 30 jours (Graph API en lecture seule, transport `publications-meta-stats` étendu à
+`<post>/comments`, jeton de Page déjà accordé). Un commentaire d'un tiers sans réponse de la Page après 4 h est compté ;
+une demande de devis, de prix, de disponibilité ou de rappel passe en alerte forte. Aucun texte ni nom d'internaute
+n'est conservé (compteurs et liens). Incidents « publications » `social-comments:<client>:<code>`, fermés seulement
+après une lecture complète. Instagram peut exiger la permission `instagram_manage_comments` : sans elle, les posts
+Instagram sont « non lus » et rien n'est conclu. Ne répond jamais.
+
+## Agent Citations locales
+
+Équipe Site et SEO, sans IA. Étape `local_citations` : un client par passage, tous les 30 jours (nouvel essai 24 h après
+un échec), clients ayant une fiche Google. Une recherche Google « site:annuaire "nom" ville » par annuaire (PagesJaunes,
+Yelp, Mappy, 118 712, Cylex, Hoodspot) via DataForSEO SERP, soit 6 recherches dans le plafond mensuel existant (agent
+`local-citations` du compteur). Référence nom / ville / téléphone : dernier relevé de l'Agent Fiche Google, sinon la fiche
+client. Écarts : absent de PagesJaunes (moyen), absent d'au moins 3 autres annuaires (faible), téléphone différent de la
+référence (moyen). Une recherche ratée = annuaire « non vérifié », jamais « absent ». Instantané `metric_snapshots`
+provider `local-citations`, incidents « seo » `local-citations:<client>:<code>`. Ne crée ni ne modifie aucune fiche.
+Sans `DATAFORSEO_LOGIN` / `DATAFORSEO_PASSWORD`, l'étape est désactivée.

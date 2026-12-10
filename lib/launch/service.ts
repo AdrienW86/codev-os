@@ -33,6 +33,7 @@ import { runSiteHealthTick } from "@/lib/site-health/service";
 import { runConversionTrackingTick } from "@/lib/conversion-tracking/service";
 import { runGbpProfileTick } from "@/lib/gbp-profile/service";
 import { runBillingFollowupTick } from "@/lib/billing-followup/service";
+import { runSocialCommentsTick } from "@/lib/social-comments/service";
 import { runAcquisitionDiscoveryTick } from "@/lib/acquisition/background";
 import { runProspectingSendTick } from "@/lib/acquisition/send-service";
 import { runProspectingWriterTick } from "@/lib/acquisition/writer-service";
@@ -139,6 +140,7 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "ai-architect": { const r = await runArchitectTick(now, productionArchitectDeps(), { clientId: need() }); return { ok: r.failed === 0 && !r.disabled, message: r.disabled ? "Architecte IA en pause avec l’Agent Rapport." : r.reports ? count(r, ["findings", "recommendations"]) : r.failed ? "Revue impossible pour ce client (lecture en échec)." : "IA coupée pour ce client (plafond 0 €) : aucune revue.", href: "/validation" }; }
     case "lighthouse": return { ok: true, message: count(await runLighthouseTick(now, { clientId: need() }), ["audited", "failed", "alerts"]), href: "/performance" };
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };
+    case "social-comments": return { ok: true, message: count(await runSocialCommentsTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "gbp-profile": return { ok: true, message: count(await runGbpProfileTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "conversion-tracking": return { ok: true, message: count(await runConversionTrackingTick(now, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "prospection-writer": return { ok: true, message: count(await runProspectingWriterTick({ deadline: Date.now() + 55_000 }), ["written", "template"]), href: "/acquisition" };

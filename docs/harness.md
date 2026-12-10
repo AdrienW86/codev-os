@@ -14,7 +14,7 @@ Objectif : CODE-V OS fonctionne comme une agence autonome, chaque agent étant u
 
 ## Équipes
 
-Pilotage (Chef de projet, Architecte IA, Rapport, Facturation) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Fiche Google, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
+Pilotage (Chef de projet, Architecte IA, Rapport, Facturation) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Fiche Google, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md` ; Messages et commentaires) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
 
 L’ancien « Agent Automatisation » n’a jamais eu d’exécution : il n’a pas de charte.
 
@@ -132,3 +132,13 @@ dernière relance 30 j et plus) déposée en recommandation via l'Agent Rapport 
 signalée à partir du 10. L'incident se ferme dès que Qonto voit la facture payée. N'envoie jamais rien au client.
 Sans synchro Qonto réussie (clés `QONTO_API_LOGIN` / `QONTO_API_SECRET_KEY`, migration 20261242000000), l'étape est
 « désactivée ».
+
+## Agent Messages et commentaires
+
+Équipe Réputation, sans IA. Étape `social_comments` : un client toutes les 6 h. Lit les commentaires des posts Facebook
+et Instagram diffusés sur 30 jours (Graph API en lecture seule, transport `publications-meta-stats` étendu à
+`<post>/comments`, jeton de Page déjà accordé). Un commentaire d'un tiers sans réponse de la Page après 4 h est compté ;
+une demande de devis, de prix, de disponibilité ou de rappel passe en alerte forte. Aucun texte ni nom d'internaute
+n'est conservé (compteurs et liens). Incidents « publications » `social-comments:<client>:<code>`, fermés seulement
+après une lecture complète. Instagram peut exiger la permission `instagram_manage_comments` : sans elle, les posts
+Instagram sont « non lus » et rien n'est conclu. Ne répond jamais.

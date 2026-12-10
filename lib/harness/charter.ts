@@ -24,7 +24,7 @@ export type HarnessTrigger =
 export type HarnessAgentId =
   | "director" | "architect" | "report" | "client-bilan" | "billing"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
-  | "seo" | "gbp-profile" | "monitoring" | "reviews"
+  | "seo" | "gbp-profile" | "monitoring" | "reviews" | "social-comments"
   | "google-ads" | "conversion-tracking"
   | "leads"
   | "prospection" | "prospection-writer" | "prospection-email" | "newsletter" | "copywriter" | "fact-check" | "editorial-review"
@@ -173,6 +173,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Relevé des avis des fiches Google toutes les 2 heures", "Brouillon de réponse personnalisé à chaque nouvel avis (ton, tutoiement ou vouvoiement et signature du client)", "Alerte immédiate (notification et incident) sur un avis de 3 étoiles ou moins", "Publication de la réponse sur la fiche après validation, ou automatiquement pour les avis positifs si le client l’a choisi", "Demande d’avis par e-mail après un chantier enregistré"],
     never: ["Ne publie jamais la réponse à un avis de 3 étoiles ou moins sans validation explicite", "N’invente aucun fait, prix, délai, geste commercial ni coordonnée", "Ne promet ni remboursement ni réduction et ne conteste jamais publiquement un client", "Ne sollicite jamais deux fois la même personne en 180 jours ni une adresse désinscrite", "N’achète, ne filtre et ne conditionne jamais un avis"],
     triggers: [{ kind: "step", step: "google_reviews" }, { kind: "manual" }], clientSettings: "Avis Google → réglages du client",
+  },
+  {
+    id: "social-comments", name: "Agent Messages et commentaires", team: "reputation", expertise: "Community manager senior (modération et relation client sur les réseaux)",
+    mission: "Toutes les 6 heures, repérer les commentaires laissés sous les posts Facebook et Instagram du client auxquels la Page n’a pas répondu, en signalant d’abord les demandes de devis, de prix ou de rappel.",
+    does: ["Lecture des commentaires des posts diffusés sur 30 jours (lecture seule, jeton de Page déjà accordé)", "Commentaire sans réponse de la Page après 4 heures", "Repérage des demandes commerciales (devis, prix, disponibilité, rappel)", "Alerte avec les liens des commentaires, fermée quand tout a une réponse"],
+    never: ["Ne répond jamais, ne masque ni ne supprime aucun commentaire", "Ne conserve ni le texte ni le nom des internautes", "Ne conclut jamais « tout est répondu » quand un post n’a pas pu être lu"],
+    triggers: [{ kind: "step", step: "social_comments" }, { kind: "manual" }], clientSettings: "Publications → comptes Facebook et Instagram du client",
   },
   {
     id: "google-ads", name: "Agent Google Ads", team: "publicite", expertise: "Consultant SEA certifié Google Ads", registryType: "google-ads",

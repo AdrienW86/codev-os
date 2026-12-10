@@ -55,6 +55,11 @@ select pg_temp.fails($$insert into public.search_console_daily_metrics(client_id
 select pg_temp.fails($$insert into public.search_console_daily_metrics(client_id, property, date, clicks, impressions) values ('aaaaaaaa-0000-4000-8000-0000000000c1', 'javascript:alert(1)', '2026-10-02', 0, 2)$$, '23514', 'property format');
 insert into public.search_console_daily_metrics(client_id, property, date, clicks, impressions) values ('aaaaaaaa-0000-4000-8000-0000000000c2', 'https://www.exemple.fr/', '2026-10-01', 0, 3);
 select pg_temp.ok((select count(*) = 2 from public.search_console_daily_metrics), 'same date kept per client');
+-- Clics venus de l'IA de Google : null tant que non relevés, jamais plus de clics que d'impressions, toujours par paire.
+select pg_temp.ok((select ai_clicks is null and ai_impressions is null from public.search_console_daily_metrics where client_id = 'aaaaaaaa-0000-4000-8000-0000000000c1' and date = '2026-10-01'), 'AI columns null until collected');
+update public.search_console_daily_metrics set ai_clicks = 2, ai_impressions = 90 where client_id = 'aaaaaaaa-0000-4000-8000-0000000000c1' and date = '2026-10-01';
+select pg_temp.fails($$update public.search_console_daily_metrics set ai_clicks = 91 where client_id = 'aaaaaaaa-0000-4000-8000-0000000000c1'$$, '23514', 'AI clicks never exceed AI impressions');
+select pg_temp.fails($$update public.search_console_daily_metrics set ai_impressions = null where client_id = 'aaaaaaaa-0000-4000-8000-0000000000c1'$$, '23514', 'AI clicks and impressions stored together');
 
 -- Synchronisations : une seule quotidienne en cours ou réussie par client et par jour ; un échec permet de réessayer.
 insert into public.search_console_sync_runs(client_id, property, trigger, sync_date, status, error_kind, finished_at) values ('aaaaaaaa-0000-4000-8000-0000000000c1', 'sc-domain:exemple.fr', 'daily', '2026-10-11', 'failed', 'rate_limited', now());

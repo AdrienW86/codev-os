@@ -9,8 +9,8 @@ import { searchAnalytics, type QueryRow, type SearchDimension } from "@/lib/prov
 import { presetPeriod } from "@/lib/analytics/view-model";
 import { productionSearchConsoleDeps, searchConsoleAccess, type SearchConsoleDeps } from "@/lib/integrations/search-console/connection";
 import {
-  SEARCH_CONSOLE_METRIC_KEY, SEARCH_CONSOLE_PROVIDER, SEARCH_CONSOLE_SNAPSHOT_VERSION, addDays, aggregate, alignPeriod, dayCount, isPeriod, normalizeProperty,
-  type DailyMetrics, type DimensionRow, type Metrics, type Period, type SearchConsoleSnapshot, type SectionKey,
+  GENERATIVE_AI_DATA_START, SEARCH_CONSOLE_METRIC_KEY, SEARCH_CONSOLE_PROVIDER, SEARCH_CONSOLE_SNAPSHOT_VERSION, addDays, aggregate, alignPeriod, dayCount, isPeriod, normalizeProperty,
+  type AiDailyMetrics, type AiMetrics, type DailyMetrics, type DimensionRow, type Metrics, type Period, type SearchConsoleSnapshot, type SectionKey,
 } from "@/lib/integrations/search-console/model";
 import type { Json } from "@/lib/supabase/database.types";
 import type { SearchConsoleSyncTrigger } from "@/lib/supabase/search-console.types";
@@ -41,6 +41,24 @@ export function dailySeries(rows: QueryRow[], period: Period): DailyMetrics[] {
   }
   return days;
 }
+
+/**
+ * Série quotidienne des fonctions IA de Google : seuls les jours couverts par Google (depuis le 18 mai 2026) sont
+ * renvoyés ; un jour consolidé absent de la réponse n'a eu aucune impression IA (0). Les jours antérieurs n'existent pas.
+ */
+export function aiDailySeries(rows: QueryRow[], period: Period): AiDailyMetrics[] {
+  const byDate = new Map(rows.flatMap((row) => typeof row.keys[0] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.keys[0]) ? [[row.keys[0], row] as const] : []));
+  const days: AiDailyMetrics[] = [];
+  for (let date = period.start < GENERATIVE_AI_DATA_START ? GENERATIVE_AI_DATA_START : period.start; date <= period.end; date = addDays(date, 1)) {
+    const row = byDate.get(date);
+    days.push({ date, clicks: row?.clicks ?? 0, impressions: row?.impressions ?? 0 });
+  }
+  return days;
+}
+const aiTotals = (days: AiDailyMetrics[]): AiMetrics => {
+  const clicks = days.reduce((sum, row) => sum + row.clicks, 0), impressions = days.reduce((sum, row) => sum + row.impressions, 0);
+  return { clicks, impressions, ctr: impressions > 0 ? clicks / impressions : null };
+};
 
 /** Lignes d'une dimension avec, si disponible, la même clé sur la période précédente. */
 export function dimensionRows(current: QueryRow[], previous: QueryRow[] | null, limit: number): DimensionRow[] {
@@ -75,7 +93,10 @@ export async function syncSearchConsole(clientId: string, requested: Period, tri
   const today = now.toISOString().slice(0, 10);
   // runId : trace déjà réservée (quotidienne) ; null : pas de trace propre (période complémentaire d'une même synchronisation).
   const run = options.runId !== undefined ? options.runId : await startRun(db, clientId, property, trigger, today);
-  const call = (period: Period, dimensions: SearchDimension[], rowLimit: number) => searchAnalytics(property, { startDate: period.start, endDate: period.end, dimensions, rowLimit, dataState: "final" }, { accessToken: access.accessToken, fetchImpl: deps.fetchImpl, env: deps.env });
+  const call = (period: Period, dimensions: SearchDimension[], rowLimit: number, scope?: "generativeAi") => searchAnalytics(property, { startDate: period.start, endDate: period.end, dimensions, rowLimit, dataState: "final", ...(scope ? { scope } : {}) }, { accessToken: access.accessToken, fetchImpl: deps.fetchImpl, env: deps.env });
+  // Fonctions IA de Google : aucun appel pour une période entièrement antérieure au 18 mai 2026 (Google n'a rien).
+  const callAi = async (period: Period): Promise<AiDailyMetrics[]> => period.end < GENERATIVE_AI_DATA_START ? []
+    : aiDailySeries(await call({ start: period.start < GENERATIVE_AI_DATA_START ? GENERATIVE_AI_DATA_START : period.start, end: period.end }, ["date"], MAX_DAYS + 5, "generativeAi"), period);
   try {
     // Dernier jour consolidé (seulement si la période demandée touche les jours récents, encore incomplets).
     let lastAvailable: string | null = null;
@@ -91,6 +112,8 @@ export async function syncSearchConsole(clientId: string, requested: Period, tri
       () => call(aligned.period, ["page"], 250), () => call(aligned.previous, ["page"], 1000),
       () => call(aligned.period, ["country"], 50), () => call(aligned.period, ["device"], 10),
     ]);
+    // Clics venus de l'IA de Google : bloc facultatif, son échec (quota compris) n'empêche jamais le reste.
+    const [aiCurrent, aiPrevious] = await limited<AiDailyMetrics[]>([() => callAi(aligned.period), () => callAi(aligned.previous)], 2);
     // Accès refusé ou quota épuisé : la synchronisation entière échoue, rien de partiel n'est enregistré.
     for (const result of [previousDaily, queries, previousQueries, pages, previousPages, countries, devices]) {
       if (result.status === "rejected" && result.reason instanceof ProviderError && ["unauthorized", "rate_limited", "not_configured"].includes(result.reason.kind)) throw result.reason;
@@ -99,6 +122,10 @@ export async function syncSearchConsole(clientId: string, requested: Period, tri
     const sections: SearchConsoleSnapshot["sections"] = { daily: { ok: true } };
     const mark = (key: SectionKey, result: PromiseSettledResult<QueryRow[]>) => { sections[key] = result.status === "fulfilled" ? { ok: true } : { ok: false, error: errorMessage(result.reason) }; };
     mark("previousDaily", previousDaily); mark("queries", queries); mark("pages", pages); mark("countries", countries); mark("devices", devices);
+    const aiFailure = [aiCurrent, aiPrevious].find((result) => result.status === "rejected");
+    sections.ai = aiFailure ? { ok: false, error: errorMessage(aiFailure.reason) } : { ok: true };
+    const aiDays = aiCurrent.status === "fulfilled" ? aiCurrent.value : null;
+    const aiPreviousDays = aiPrevious.status === "fulfilled" ? aiPrevious.value : null;
     const previousSeries = value(previousDaily) ? dailySeries(value(previousDaily)!, aligned.previous) : [];
     const snapshot: SearchConsoleSnapshot = {
       version: SEARCH_CONSOLE_SNAPSHOT_VERSION, property, requested, period: aligned.period, previousPeriod: aligned.previous,
@@ -106,16 +133,24 @@ export async function syncSearchConsole(clientId: string, requested: Period, tri
       totals: aggregate(daily), previousTotals: value(previousDaily) ? aggregate(previousSeries) : null, daily, previousDaily: previousSeries,
       queries: dimensionRows(value(queries) ?? [], value(previousQueries), 250), pages: dimensionRows(value(pages) ?? [], value(previousPages), 250),
       countries: dimensionRows(value(countries) ?? [], null, 50), devices: dimensionRows(value(devices) ?? [], null, 10), sections,
+      ai: aiDays ? { totals: aiTotals(aiDays), previousTotals: aiPreviousDays ? aiTotals(aiPreviousDays) : null, days: aiDays.length, previousDays: aiPreviousDays?.length ?? 0 } : null,
     };
     const { error: writeError } = await db.from("metric_snapshots").upsert({
       client_id: clientId, provider: SEARCH_CONSOLE_PROVIDER, metric_key: SEARCH_CONSOLE_METRIC_KEY, period_start: requested.start, period_end: requested.end, data: snapshot as unknown as Json, fetched_at: now.toISOString(),
     }, { onConflict: "client_id,provider,metric_key,period_start,period_end" });
     if (writeError) throw new Error("search console snapshot write");
     // Historique quotidien (jours consolidés uniquement) : remplacement à l'identique, jamais de doublon.
+    // Colonnes IA écrites seulement si le relevé IA a réussi pour la période concernée (sinon la valeur déjà connue est
+    // conservée) ; null avant le 18 mai 2026 (Google n'a aucune donnée IA, ce n'est pas un zéro).
+    const aiByDate = new Map([...(aiDays ?? []), ...(aiPreviousDays ?? [])].map((row) => [row.date, row]));
+    const withAi = aiDays !== null && aiPreviousDays !== null;
     const history = [...daily, ...previousSeries].filter((row) => !snapshot.lastAvailableDate || row.date <= snapshot.lastAvailableDate)
       .map((row) => ({ client_id: clientId, property, date: row.date, clicks: row.clicks, impressions: row.impressions, position: row.position, fetched_at: now.toISOString() }));
+    const historyWithAi = withAi ? history.map((row) => ({ ...row, ai_clicks: aiByDate.get(row.date)?.clicks ?? null, ai_impressions: aiByDate.get(row.date)?.impressions ?? null })) : null;
     if (history.length) {
-      const { error: historyError } = await db.from("search_console_daily_metrics").upsert(history, { onConflict: "client_id,property,date" });
+      let { error: historyError } = await db.from("search_console_daily_metrics").upsert(historyWithAi ?? history, { onConflict: "client_id,property,date" });
+      // Colonnes IA absentes (migration 20261247000000 non appliquée) : l'historique classique est écrit quand même.
+      if (historyError && historyWithAi) ({ error: historyError } = await db.from("search_console_daily_metrics").upsert(history, { onConflict: "client_id,property,date" }));
       if (historyError) throw new Error("search console history write");
     }
     const failed = Object.entries(sections).filter(([, status]) => status && !status.ok).map(([key]) => key);

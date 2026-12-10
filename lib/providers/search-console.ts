@@ -47,15 +47,18 @@ const day = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * Search Analytics (type « web »). `dataState: "final"` (défaut) ne renvoie que des jours consolidés.
  * Les lignes sont triées par clics décroissants par Google ; `rowLimit` ≤ 25 000 (limite de l'API).
+ * `scope: "generativeAi"` : uniquement les fonctions IA de Google (AI Overviews et AI Mode). Google refuse alors tout
+ * regroupement ou filtre par requête (HTTP 400) et ne renvoie pas de position moyenne : refusé ici avant l'appel.
  */
-export async function searchAnalytics(property: string, query: { startDate: string; endDate: string; dimensions: SearchDimension[]; rowLimit?: number; dataState?: "final" | "all"; filters?: SearchFilter[] }, options: Options = {}): Promise<QueryRow[]> {
+export async function searchAnalytics(property: string, query: { startDate: string; endDate: string; dimensions: SearchDimension[]; rowLimit?: number; dataState?: "final" | "all"; filters?: SearchFilter[]; scope?: "generativeAi" }, options: Options = {}): Promise<QueryRow[]> {
   if (!isValidProperty(property) || !day.test(query.startDate) || !day.test(query.endDate) || query.startDate > query.endDate) throw new ProviderError("search-console", "blocked");
   const filters = query.filters ?? [];
   if (filters.length > 3 || filters.some((filter) => !["query", "page"].includes(filter.dimension) || typeof filter.expression !== "string" || !filter.expression || filter.expression.length > 1000)) throw new ProviderError("search-console", "blocked");
+  if (query.scope !== undefined && (query.scope !== "generativeAi" || query.dimensions.includes("query") || filters.some((filter) => filter.dimension === "query"))) throw new ProviderError("search-console", "blocked");
   const token = await bearer(options);
   const data = await providerJson<{ rows?: unknown }>("search-console", `${API}/sites/${encodeURIComponent(property)}/searchAnalytics/query`, {
     method: "POST", fetchImpl: options.fetchImpl, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ startDate: query.startDate, endDate: query.endDate, dimensions: query.dimensions, type: "web", dataState: query.dataState ?? "final", rowLimit: Math.max(1, Math.min(query.rowLimit ?? 250, 25_000)),
+    body: JSON.stringify({ startDate: query.startDate, endDate: query.endDate, dimensions: query.dimensions, type: "web", dataState: query.dataState ?? "final", ...(query.scope ? { scope: query.scope } : {}), rowLimit: Math.max(1, Math.min(query.rowLimit ?? 250, 25_000)),
       ...(filters.length ? { dimensionFilterGroups: [{ groupType: "and", filters: filters.map((filter) => ({ dimension: filter.dimension, operator: "equals", expression: filter.expression })) }] } : {}) }),
   });
   if (data.rows === undefined) return [];
@@ -63,6 +66,7 @@ export async function searchAnalytics(property: string, query: { startDate: stri
   return data.rows.map((row) => {
     const value = row as Record<string, unknown>;
     if (!Array.isArray(value.keys) || typeof value.clicks !== "number" || typeof value.impressions !== "number" || !Number.isFinite(value.clicks) || !Number.isFinite(value.impressions)) throw new ProviderError("search-console", "malformed");
+    // Portée IA : pas de position renvoyée (0 = absente, jamais affichée comme une position).
     return { keys: value.keys.map(String), clicks: value.clicks, impressions: value.impressions, ctr: Number(value.ctr ?? 0), position: Number(value.position ?? 0) };
   });
 }

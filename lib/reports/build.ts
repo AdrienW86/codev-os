@@ -40,7 +40,7 @@ export type ReportInput = {
   siteChecks: { ok: boolean; response_ms: number | null; checked_at: string }[];
   metrics: { provider: string; metric_key: string; period_start?: string; period_end?: string; data: Record<string, unknown> }[];
   /** Historique quotidien Google Search Console de la propriété du client (période + période précédente de même durée). */
-  searchConsole?: { property: string; days: { date: string; clicks: number; impressions: number; position: number | null }[] } | null;
+  searchConsole?: { property: string; days: { date: string; clicks: number; impressions: number; position: number | null; aiClicks?: number | null; aiImpressions?: number | null }[] } | null;
   /** Audience GA4, Lighthouse, diffusions par réseau, articles et newsletters (lib/reports/insights.ts). */
   extras?: ReportExtras;
 };
@@ -55,6 +55,19 @@ const frDate = (value: string) => new Intl.DateTimeFormat("fr-FR", { day: "numer
 const dayMs = 86_400_000;
 const shiftDay = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * dayMs).toISOString().slice(0, 10);
 const nf = (value: number, digits = 0) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(value).replace(/\u202f|\u00a0/g, " ");
+
+/**
+ * Totaux des fonctions IA de Google (AI Overviews et AI Mode) sur une période, à partir des seuls jours relevés
+ * (null = non relevé, jamais compté comme zéro). Google ne fournit ni position ni détail par requête.
+ */
+export function aiSearchTotals(days: { date: string; aiClicks?: number | null; aiImpressions?: number | null }[], period: Period) {
+  let clicks = 0, impressions = 0, count = 0;
+  for (const row of days) {
+    if (row.date < period.start || row.date > period.end || typeof row.aiClicks !== "number" || typeof row.aiImpressions !== "number") continue;
+    clicks += row.aiClicks; impressions += row.aiImpressions; count++;
+  }
+  return { days: count, clicks, impressions, ctr: impressions ? clicks / impressions : null };
+}
 
 /**
  * Lignes Search Console d'un rapport, calculées sur l'historique quotidien : CTR = clics ÷ impressions, position moyenne
@@ -81,6 +94,11 @@ export function searchConsoleReportLines(input: NonNullable<ReportInput["searchC
   const ctr = now.ctr === null ? "CTR —" : `CTR ${nf(now.ctr * 100, 1)} %${comparable && before.ctr !== null ? ` (${now.ctr >= before.ctr ? "+" : "−"}${nf(Math.abs(now.ctr - before.ctr) * 100, 1)} pt)` : ""}`;
   const position = now.position === null ? null : `position moyenne ${nf(now.position, 1)}${comparable && before.position !== null ? ` (${now.position <= before.position ? "gain" : "perte"} de ${nf(Math.abs(now.position - before.position), 1)} place${Math.abs(now.position - before.position) >= 2 ? "s" : ""})` : ""}`;
   const lines = [`Google Search Console (clics organiques depuis Google) : ${nf(now.clicks)} clics${comparable ? pct(now.clicks, before.clicks) : ""}, ${nf(now.impressions)} impressions${comparable ? pct(now.impressions, before.impressions) : ""}, ${[ctr, position].filter(Boolean).join(", ")}.`];
+  const ai = aiSearchTotals(input.days, period), aiBefore = aiSearchTotals(input.days, previous);
+  if (ai.days) {
+    const aiComparable = ai.days === length && aiBefore.days === length;
+    lines.push(`Clics venus de l’IA de Google (AI Overviews et AI Mode, inclus dans les clics ci-dessus) : ${nf(ai.clicks)} clic${ai.clicks > 1 ? "s" : ""}${aiComparable ? pct(ai.clicks, aiBefore.clicks) : ""}, ${nf(ai.impressions)} impressions${aiComparable ? pct(ai.impressions, aiBefore.impressions) : ""}, ${ai.ctr === null ? "CTR —" : `CTR ${nf(ai.ctr * 100, 2)} %`}${ai.days < length ? ` (relevé sur ${ai.days} jour${ai.days > 1 ? "s" : ""} sur ${length})` : ""}.`);
+  }
   if (now.days < length) lines.push(`Search Console : données disponibles sur ${now.days} jour${now.days > 1 ? "s" : ""} sur ${length} (jusqu’au ${frDate(now.last)}), Google publiant ses données avec quelques jours de retard ; comparaison non calculée.`);
   else if (!comparable) lines.push("Search Console : période précédente non synchronisée, comparaison non calculée.");
   return lines;

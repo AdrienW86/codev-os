@@ -17,7 +17,7 @@ export default async function ActionsPage({ searchParams }: PageProps<"/actions"
   const status = typeof params.status === "string" && actionStatuses.includes(params.status as (typeof actionStatuses)[number]) ? params.status : undefined;
   const actions = await listActions({ status });
   return <>
-    <PageHeading eyebrow="Validation" title="Actions" description="Actions proposées par les agents : rien ne s’exécute sans votre validation. Les actions externes restent manuelles en V1." />
+    <PageHeading eyebrow="Validation" title="Actions" description="Historique des actions proposées par les agents. Celles qui attendent encore votre accord apparaissent aussi sur la page À faire." />
     <form method="get" className="mb-6 flex flex-wrap items-end gap-4 border-b border-border pb-5">
       <label className="text-xs text-muted">Statut<select name="status" defaultValue={status ?? ""} className="mt-2 block min-w-48 rounded-lg border border-border bg-background px-3 py-2.5 text-sm text-foreground"><option value="">Tous</option>{actionStatuses.map((value) => <option key={value} value={value}>{actionStatusLabel(value).label}</option>)}</select></label>
       <button type="submit" className="rounded-lg border border-border px-4 py-2.5 text-sm font-medium">Filtrer</button>

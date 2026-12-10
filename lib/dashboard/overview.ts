@@ -54,3 +54,27 @@ export function teamStatuses(teams: readonly TeamInput[]): TeamStatus[] {
     return { id: team.id, name: team.name, state, problems };
   });
 }
+
+// Page « À faire » (2026-12-10) : l'accueil regroupe tout ce qui attend l'administrateur (décisions cruciales, points de
+// l'audit du jour, alertes non lues). Les points de l'audit déjà présents dans les décisions ne sont pas répétés.
+export type TodoAuditProblem = { id: string; severity: "blocked" | "watch" };
+export type TodoClientAudit<P extends TodoAuditProblem = TodoAuditProblem> = { clientId: string; name: string; problems: P[] };
+
+/** Points de l'audit couverts par le bloc « À décider » (propositions d'agents, images générées) : jamais en double. */
+export const AUDIT_IDS_IN_DECISIONS = new Set(["decisions", "images"]);
+
+/** Clients ayant au moins un point à régler, les blocages d'abord ; les points déjà dans les décisions sont retirés. */
+export function todoAudits<P extends TodoAuditProblem, C extends TodoClientAudit<P>>(audits: readonly C[] | null): C[] | null {
+  if (!audits) return null;
+  const blocked = (a: C) => a.problems.some((p) => p.severity === "blocked");
+  return audits
+    .map((audit) => ({ ...audit, problems: audit.problems.filter((p) => !AUDIT_IDS_IN_DECISIONS.has(p.id)) }))
+    .filter((audit) => audit.problems.length > 0)
+    .sort((a, b) => Number(blocked(b)) - Number(blocked(a)) || a.name.localeCompare(b.name, "fr"));
+}
+
+/** Total affiché en tête : décisions + points à régler + alertes non lues ; null si une des trois sources est illisible. */
+export function todoTotal(decisions: readonly { manual: number }[] | null, audits: readonly { problems: readonly unknown[] }[] | null, unreadAlerts: number | null): number | null {
+  if (decisions === null || audits === null || unreadAlerts === null) return null;
+  return decisions.reduce((n, d) => n + d.manual, 0) + audits.reduce((n, a) => n + a.problems.length, 0) + unreadAlerts;
+}

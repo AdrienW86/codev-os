@@ -10,9 +10,8 @@ import { Icon, type IconName } from "@/components/ui/icon";
 type NavGroup = "Essentiel" | "Outils";
 type NavEntry = { href: string; label: string; icon: IconName; group: NavGroup; matches?: string[] };
 const navigation: NavEntry[] = [
-  { href: "/dashboard", label: "Accueil", icon: "home", group: "Essentiel", matches: ["/notifications", "/audit"] },
+  { href: "/dashboard", label: "À faire", icon: "home", group: "Essentiel", matches: ["/notifications", "/audit", "/validation", "/work", "/tasks", "/recommendations", "/actions"] },
   { href: "/clients", label: "Clients", icon: "clients", group: "Essentiel", matches: ["/projects"] },
-  { href: "/validation", label: "À valider", icon: "check", group: "Essentiel", matches: ["/work", "/tasks", "/recommendations", "/actions"] },
   { href: "/lancer", label: "Lancer une action", icon: "send", group: "Essentiel" },
   { href: "/reports", label: "Rapports", icon: "reports", group: "Essentiel" },
   { href: "/settings", label: "Paramètres", icon: "settings", group: "Essentiel", matches: ["/agents"] },
@@ -122,7 +121,7 @@ export function MobileNavigation() {
 
 // Barre d'onglets du téléphone : les 4 destinations du quotidien toujours à portée de pouce, plus le menu complet.
 const tabs: { href: string; label: string; icon: IconName; prefix: string }[] = [
-  { label: "Accueil", href: "/dashboard", icon: "home", prefix: "/dashboard" },
+  { label: "À faire", href: "/dashboard", icon: "home", prefix: "/dashboard" },
   { label: "Clients", href: "/clients", icon: "clients", prefix: "/clients" },
   { label: "Calendrier", href: "/publications/published", icon: "calendar", prefix: "/publications/published" },
   { label: "Lancer", href: "/lancer", icon: "send", prefix: "/lancer" },

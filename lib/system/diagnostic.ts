@@ -67,8 +67,8 @@ export function heartbeatView(row: SchedulerHeartbeatRow): HeartbeatView {
     const status: StepStatus | null = typeof v.status === "string" && STEP_STATUSES.has(v.status as StepStatus) ? v.status as StepStatus : v.ok === false ? "failed" : v.ok === true ? "ok" : null;
     if (status) steps.push({ name, status, ms: typeof v.ms === "number" && Number.isFinite(v.ms) ? Math.max(0, Math.round(v.ms)) : 0 });
   };
-  if (Array.isArray(row.steps)) for (const step of row.steps.slice(0, 30)) add((step as { name?: unknown } | null)?.name, step);
-  else if (row.steps && typeof row.steps === "object") for (const [name, value] of Object.entries(row.steps).slice(0, 30)) add(name, value);
+  if (Array.isArray(row.steps)) for (const step of row.steps.slice(0, 40)) add((step as { name?: unknown } | null)?.name, step);
+  else if (row.steps && typeof row.steps === "object") for (const [name, value] of Object.entries(row.steps).slice(0, 40)) add(name, value);
   return { startedAt: row.started_at, finishedAt: row.finished_at, ok: row.ok, steps, failedSteps: steps.filter((s) => s.status === "failed").map((s) => s.name), lastSuccessAt: row.last_success_at, lastFailureAt: row.last_failure_at };
 }
 export type SchedulerDiagnostic = {
@@ -422,8 +422,13 @@ export type Diagnostic = {
     media: Section<StatusGroup>; connections: Section<StatusGroup>; delays: Section<StatusGroup>;
   };
 };
-export async function getDiagnostic(options: { now?: Date; env?: Env; db?: DiagnosticDb; heartbeat?: HeartbeatLoader | null } = {}): Promise<Diagnostic> {
+export type DiagnosticOptions = { now?: Date; env?: Env; db?: DiagnosticDb; heartbeat?: HeartbeatLoader | null };
+export async function getDiagnostic(options: DiagnosticOptions = {}): Promise<Diagnostic> {
   await requireAdmin();
+  return collectDiagnostic(options);
+}
+/** Même lecture sans session (planificateur : Agent Audit application). Lecture seule, jamais exposée à une requête. */
+export async function collectDiagnostic(options: DiagnosticOptions = {}): Promise<Diagnostic> {
   const now = options.now ?? new Date(), env = options.env ?? process.env;
   let db: DiagnosticDb | null = options.db ?? null;
   try { db ??= getSupabaseServerClient() as unknown as DiagnosticDb; } catch { db = null; }

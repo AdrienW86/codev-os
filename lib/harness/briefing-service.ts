@@ -9,6 +9,7 @@ import { loadTeam } from "./team-service";
 import { watchSignals, type WatchBriefingRow } from "@/lib/competitor-watch/model";
 import { ranksSignals } from "@/lib/competitor-ranks/model";
 import { ARCHITECT_PROVIDER, architectSignals } from "@/lib/architect/model";
+import { APP_AUDIT_PROVIDER, appAuditSignals } from "@/lib/app-audit/model";
 import {
   auditSnapshotSignals, type AuditSnapshotRow, blogSignals, buildAgentBriefing, leadsSignals, type LeadRow, coherenceSignals, competitionSignals, geogridSignals, localSignals, photoSignals, countSignals, directorSignals, monitoringSignals, newsletterSignals, prospectionSignals, prospectingEmailSignals, prospectingWriterSignals, googleReviewSignals, type ProspectingMessageRow, type GoogleReviewRow,
   bilanSignals, publicationsSignals, reportSignals, reviewSignals, scoreSignals, snapshotSignals, visualSignals,
@@ -65,6 +66,10 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
   architect: async ({ db, clientId, since }) => architectSignals(await rows<{ fetched_at: string; data: unknown }>(
     scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", ARCHITECT_PROVIDER).gte("fetched_at", since(30)), clientId)
       .order("fetched_at", { ascending: false }).limit(5).abortSignal(AbortSignal.timeout(TIMEOUT)))),
+  // Audit de l'application entière : le même rapport (sans client) quel que soit le client consulté.
+  "app-audit": async ({ db, since }) => appAuditSignals(await rows<{ fetched_at: string; data: unknown }>(
+    db.from("metric_snapshots").select("fetched_at,data").eq("provider", APP_AUDIT_PROVIDER).is("client_id", null).gte("fetched_at", since(30))
+      .order("fetched_at", { ascending: false }).limit(2).abortSignal(AbortSignal.timeout(TIMEOUT)))),
   report: async ({ db, clientId, now, since }) => reportSignals(await rows<ReportRow>(
     scoped(db.from("reports").select("status,kind,created_at").gte("created_at", since(60)), clientId).order("created_at", { ascending: false }).limit(300).abortSignal(AbortSignal.timeout(TIMEOUT))), now),
   "client-bilan": async ({ db, clientId, now, since }) => bilanSignals(await rows<BilanRow>(

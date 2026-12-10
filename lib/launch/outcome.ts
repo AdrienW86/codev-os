@@ -65,6 +65,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "harness-control": return "/work?kind=incident";
     case "auto-decisions": return "/reports";
     case "ai-architect": return "/validation";
+    case "app-audit": return "/audit#application";
     case "publication-photo": return "/publications/images";
     case "publication-stats": return "/publications/published";
     case "search-console": return q("/analytics?source=seo");

@@ -22,7 +22,7 @@ export type HarnessTrigger =
   | { kind: "manual" };
 
 export type HarnessAgentId =
-  | "director" | "architect" | "report" | "client-bilan" | "billing"
+  | "director" | "architect" | "app-audit" | "report" | "client-bilan" | "billing"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
   | "seo" | "gbp-profile" | "monitoring" | "reviews" | "social-comments"
   | "google-ads" | "conversion-tracking"
@@ -72,6 +72,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Revue hebdomadaire par client dont l’IA est active (journal des appels IA, exécutions, échecs journalisés, propositions en attente, état des agents)", "Repérage des dépenses concentrées, des boucles d’appels, des réponses tronquées, des échecs répétés, des propositions en double et des agents sans activité", "Proposition chiffrée par constat : consigne, réglage (modèle, réflexion, plafond), cadence, correctif de code ou nouvel agent", "Propositions déposées dans « À valider »"],
     never: ["N’applique jamais une modification : ni consigne, ni réglage, ni code, ni planification", "Ne crée, n’active et ne met en pause aucun agent", "N’écrit aucun chiffre absent des mesures lues en base", "Ne lit aucun contenu rédigé pour le client : seulement des compteurs et des journaux"],
     triggers: [{ kind: "step", step: "ai_architect" }, { kind: "manual" }], clientSettings: "Fiche client → Agents (plafond IA : 0 € = aucune revue)",
+  },
+  {
+    id: "app-audit", name: "Agent Audit application", team: "pilotage", expertise: "Ingénieur fiabilité de production (SRE) et responsable produit SaaS senior",
+    mission: "Chaque semaine, vérifier que CODE-V OS fonctionne de bout en bout (planificateur, agents, connexions, files, automatisations) et proposer pour chaque problème ou faiblesse constatés une amélioration concrète de l’application, soumise à l’administrateur.",
+    does: ["Audit hebdomadaire de l’application entière (lundi dès 7 h) : diagnostic de production, dernier passage du planificateur, échecs journalisés sur 14 jours, jobs et automatisations en échec, incidents anciens, décisions en souffrance", "Suivi d’une semaine à l’autre : constat nouveau, qui dure (priorité relevée à 3 semaines) ou résolu", "Une amélioration proposée par constat : correctif de code, réglage, étape manuelle, cadence ou nettoyage", "Rapport sur la page « Audit du jour », compté dans « À valider »"],
+    never: ["Ne corrige, ne réactive et ne relance rien lui-même : il constate et propose", "N’appelle aucune IA et n’écrit aucun chiffre absent des données lues en base", "Ne lit ni jeton, ni valeur de variable, ni contenu rédigé pour un client : seulement des états, des compteurs et des dates", "N’envoie aucune notification en plus de l’audit quotidien de 12 h"],
+    triggers: [{ kind: "step", step: "app_audit" }, { kind: "manual" }], clientSettings: "Aucun réglage client : l’audit couvre toute l’application",
   },
   {
     id: "report", name: "Agent Rapport", team: "pilotage", expertise: "Account manager senior", registryType: "report",

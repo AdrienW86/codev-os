@@ -29,6 +29,11 @@ import { runLighthouseTick } from "@/lib/performance/weekly";
 import { runPhotoAgentTick } from "@/lib/publications/photo-agent/service";
 import { collectPublicationStats } from "@/lib/publications/stats/service";
 import { runSiteHealthTick } from "@/lib/site-health/service";
+import { runConversionTrackingTick } from "@/lib/conversion-tracking/service";
+import { runGbpProfileTick } from "@/lib/gbp-profile/service";
+import { runBillingFollowupTick } from "@/lib/billing-followup/service";
+import { runSocialCommentsTick } from "@/lib/social-comments/service";
+import { runLocalCitationsTick } from "@/lib/local-citations/service";
 import { runLocalSeoTick } from "@/lib/local-seo/service";
 import { runLocalCompetitionTick } from "@/lib/local-competition/service";
 import { runLocalGeogridTick } from "@/lib/local-geogrid/service";
@@ -97,6 +102,8 @@ async function handle(request: Request) {
   const due = await step("publication_delivery_send", () => processScheduledDuePublications(process.env, undefined, { deadline }), "Envoi des publications différé.");
   // Paiements clients : copie des factures Qonto (lecture seule, toutes les 2 h au plus), juste avant l'audit de midi.
   const qontoPayments = await step("qonto_payments", () => syncQontoInvoices(new Date()), "Synchro des factures Qonto différée.");
+  // Agent Facturation : une fois par jour dès 9 h, factures échues (relance prête à envoyer) et facture du mois manquante.
+  const billingFollowup = await step("billing_followup", () => runBillingFollowupTick(new Date()), "Suivi de facturation différé.");
   // Audit du jour : une seule notification à 12 h (Paris) avec l'état de tous les clients, avant l'envoi des push.
   const dailyAudit = await step("daily_audit", () => runDailyAuditNotice(new Date()), "Audit du jour différé.");
   const push = await step("push", () => flushPushNotifications(), "Notifications push différées.");
@@ -167,9 +174,20 @@ async function handle(request: Request) {
   // Agent Monitoring, en tout dernier et la nuit seulement : santé technique hebdomadaire (certificat, domaine, DNS, sitemap,
   // pages, indexation), un site par passage ; ne retarde jamais la préparation ni l'envoi des publications.
   const siteHealth = await step("site_health", () => runSiteHealthTick(new Date()), "Contrôle de santé technique différé.");
+  // Agent Mesure des conversions : un client par passage, une fois par jour dès 6 h (site, Tag Manager, Google Ads en
+  // lecture seule, demandes reçues). Ne modifie rien ; ouvre un incident par écart de mesure.
+  const conversionTracking = await step("conversion_tracking", () => runConversionTrackingTick(new Date()), "Contrôle de la mesure des conversions différé.");
+  // Agent Fiche Google : une fiche par passage, une fois par semaine (épingle, statut, téléphone, site, horaires,
+  // description, catégories, services). Lecture seule ; ouvre un incident par écart.
+  const gbpProfile = await step("gbp_profile", () => runGbpProfileTick(new Date()), "Audit des fiches Google différé.");
+  // Agent Messages et commentaires : un client toutes les 6 h, commentaires Facebook / Instagram sans réponse de la Page
+  // (lecture seule, aucun texte conservé). Ne répond jamais.
+  const socialComments = await step("social_comments", () => runSocialCommentsTick(new Date()), "Relevé des commentaires différé.");
+  // Agent Citations locales : un client par passage, une fois par mois (6 recherches DataForSEO dans le plafond existant).
+  const localCitations = await step("local_citations", () => runLocalCitationsTick(new Date()), "Contrôle des annuaires différé.");
   await finishSchedulerRun({ startedAt, finishedAt: new Date(), steps }).catch(() => false);
   const ok = !Object.values(steps).some((s) => s?.status === "failed");
-  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, qontoPayments, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, competitorStrategy, aiMode, googleReviews, competitorWatch, aiArchitect, appAudit, lighthouse, siteHealth, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
+  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, qontoPayments, billingFollowup, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, competitorStrategy, aiMode, googleReviews, competitorWatch, aiArchitect, appAudit, lighthouse, siteHealth, conversionTracking, gbpProfile, socialComments, localCitations, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
     { status: steps.automations?.status === "failed" ? 500 : 200, headers });
 }
 

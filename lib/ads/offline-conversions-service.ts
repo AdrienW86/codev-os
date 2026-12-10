@@ -25,8 +25,8 @@ export function offlineConversionsServerEnabled(env: Env = process.env) {
   return env.CODEV_GOOGLE_ADS_WRITES_ENABLED === "true" && env.CODEV_GOOGLE_ADS_OFFLINE_CONVERSIONS === "true";
 }
 
-type Account = { connectionId: string; account: string; manager: string | null; metadata: Record<string, unknown> };
-async function adsAccount(clientId: string): Promise<Account | null> {
+export type Account = { connectionId: string; account: string; manager: string | null; metadata: Record<string, unknown> };
+export async function adsAccount(clientId: string): Promise<Account | null> {
   const { data, error } = await db().from("client_connections").select("id,external_account_id,status,metadata").eq("client_id", clientId).eq("provider", "google_ads").maybeSingle();
   const row = data as { id: string; external_account_id: string | null; status: string; metadata: Record<string, unknown> | null } | null;
   if (error || !row || row.status !== "connected") return null;
@@ -37,7 +37,7 @@ async function adsAccount(clientId: string): Promise<Account | null> {
   return { connectionId: row.id, account, manager, metadata };
 }
 
-async function adsHeaders(manager: string | null, env: Env, fetchImpl?: FetchLike) {
+export async function adsHeaders(manager: string | null, env: Env, fetchImpl?: FetchLike) {
   if (!env.GOOGLE_ADS_CLIENT_ID || !env.GOOGLE_ADS_CLIENT_SECRET || !env.GOOGLE_ADS_REFRESH_TOKEN) throw new Error("Connexion Google Ads incomplète.");
   const token = await googleAccessToken("google-ads", { clientId: env.GOOGLE_ADS_CLIENT_ID, clientSecret: env.GOOGLE_ADS_CLIENT_SECRET, refreshToken: env.GOOGLE_ADS_REFRESH_TOKEN }, fetchImpl);
   return {

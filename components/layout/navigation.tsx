@@ -19,6 +19,7 @@ const navigation: NavEntry[] = [
   { href: "/publications", label: "Publications", icon: "publications", group: "Outils" },
   { href: "/agenda", label: "Agenda", icon: "calendar", group: "Outils" },
   { href: "/leads", label: "Demandes de devis", icon: "send", group: "Outils" },
+  { href: "/signatures", label: "Documents à signer", icon: "check", group: "Outils" },
   { href: "/acquisition", label: "Prospection", icon: "clients", group: "Outils" },
   { href: "/advertising", label: "Campagnes publicitaires", icon: "ads", group: "Outils" },
   { href: "/avis", label: "Avis Google", icon: "check", group: "Outils" },

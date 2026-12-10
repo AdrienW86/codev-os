@@ -23,6 +23,9 @@ export default clerkMiddleware(async (auth, request) => {
   // Formulaire de demande de devis des sites clients (Agent Leads) : clé du client, origine déclarée, limite de débit
   // vérifiées par la route ; dépôt seulement, aucune lecture.
   if (/^\/api\/public\/leads\/[0-9a-f-]{36}$/.test(path) && ["POST", "OPTIONS"].includes(request.method)) return;
+  // Signature électronique des clients (Agent Documents à signer) : lien signé (HMAC) vérifié par la route, qui ne donne
+  // accès qu'à son propre document ; GET affiche, POST enchaîne code par e-mail et signature.
+  if (/^\/signer\/[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}(?:\/pdf)?$/.test(path) && ["GET", "HEAD", "POST"].includes(request.method)) return;
   // Autre exemption : le déclencheur planifié s'authentifie lui-même par CRON_SECRET (voir la route).
   if (path === "/api/internal/scheduler/tick") return;
 

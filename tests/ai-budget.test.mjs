@@ -57,6 +57,17 @@ function gateway({ usageRows = [], cap = null, missing = false, failRead = false
   return { metered, inserted };
 }
 
+test("IA coupée pour un client (plafond 0 €) : seul l'Agent Avis garde son enveloppe, plafond > 0 inchangé", () => {
+  const off = budget.budgetOf([{ source: "metered", agent: "reviews", eur: 1 }], 0);
+  assert.equal(budget.agentAllowed(off, "blog"), false, "autres agents coupés");
+  assert.equal(budget.agentAllowed(off, "reviews"), true, "réponses aux avis ouvertes à tous les clients");
+  const spentOff = budget.budgetOf([{ source: "metered", agent: "reviews", eur: 2.99 }], 0);
+  assert.equal(budget.agentAllowed(spentOff, "reviews"), false, "enveloppe de 3 € atteinte");
+  const capped = budget.budgetOf([{ source: "metered", agent: "blog", eur: 1 }], 1);
+  assert.equal(budget.agentAllowed(capped, "reviews"), false, "plafond client > 0 atteint : règle commune");
+  assert.equal(budget.agentAllowed(budget.budgetOf([], null), "reviews"), true);
+});
+
 test("passerelle mesurée : appel refusé au-delà du plafond, journal après appel, hors périmètre inchangé", async () => {
   let calls = 0;
   const raw = async () => { calls++; return { value: { ok: 1 }, usage: { input_tokens: 10, output_tokens: 5, estimated_cost_eur: 0.001, model: "m" } }; };

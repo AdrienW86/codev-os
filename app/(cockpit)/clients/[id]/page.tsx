@@ -46,6 +46,7 @@ import { Action } from "@/components/ui/button";
 import { ActivityItem, SectionHeader } from "@/components/ui/layout";
 import { EmptyState } from "@/components/ui/states";
 import { Tabs } from "@/components/ui/tabs";
+import { groupOfTab, isClientTabId, visibleTabGroups, type ClientTabId } from "@/lib/clients/tab-groups";
 import { SimClient } from "@/components/simulation/views/sim-client";
 import { TrySimulationButton } from "@/components/simulation/simulation-banner";
 import { getClientOrNotFound } from "@/lib/clients/data";
@@ -78,8 +79,7 @@ const isSimulatedId = (id: string) => id.startsWith("sim-");
 // Étapes de l'import d'export WhatsApp (lots de photos vers Drive) : durée bornée par appel, au-delà du défaut.
 export const maxDuration = 120;
 
-const tabIds = ["overview", "projects", "publications", "media", "ads", "health", "agents", "activity", "information"] as const;
-type TabId = (typeof tabIds)[number];
+type TabId = ClientTabId;
 
 // Aucun generateStaticParams : les UUID réels sont résolus à chaque requête.
 export async function generateMetadata({ params }: PageProps<"/clients/[id]">): Promise<Metadata> {
@@ -102,7 +102,7 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
 
   const client = await getClientOrNotFound(id);
   const search = await searchParams;
-  const tab: TabId = tabIds.includes(search.tab as TabId) ? (search.tab as TabId) : "overview";
+  const tab: TabId = isClientTabId(search.tab) ? search.tab : "overview";
   const teamPlan = tab === "agents" ? await loadClientPlan(client.id).catch(() => null) : null;
   const aiBudget = tab === "agents" ? await clientAiBudget(client.id).catch(() => "unavailable" as const) : null;
   const memoryFacts = tab === "agents" ? await clientMemoryView(client.id).catch(() => "unavailable" as const) : null;
@@ -164,19 +164,33 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
     <>
       <Link href="/clients" className="mb-6 inline-block text-xs text-accent hover:underline">← Tous les clients</Link>
       <PageHeading eyebrow="Dossier client" title={client.name} description={[client.activity, client.geographic_area].filter(Boolean).join(" · ") || "Informations enregistrées dans votre portefeuille."} action={<><Action href={`/acquisition?client=${client.id}#prescriber-title`}>Prescripteurs</Action><Action href={`/clients/${client.id}/edit`}>Modifier</Action></>} />
-      {tab !== "overview" && <p className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-sm"><Link href={`/finance?client=${client.id}`} className="text-accent">Prestations & tarifs →</Link>{subscribedIds.has("google-ads") && <Link href={`/advertising?client=${client.id}`} className="text-accent">Campagnes publicitaires →</Link>}<Link href={`/analytics?client=${client.id}`} className="text-accent">Voir les performances →</Link></p>}
       {payment && <p className={`mb-4 text-sm ${payment.state === "late" ? "text-warning" : "text-muted"}`} data-client-payment={payment.state}>Paiements Qonto : <Link href={`/finance?client=${client.id}#paiements`} className="font-medium underline">{paymentStateLabel[payment.state]}</Link>. {paymentDetail(payment)}</p>}
-      <Tabs label="Sections du dossier client" current={tab} items={[
-        { id: "overview", label: "Vue d’ensemble", href: href("overview") },
-        ...(shown("publications", subscribedIds.has("social")) ? [{ id: "publications", label: "Publications", href: href("publications") }] : []),
-        ...(shown("media", subscribedIds.has("social") || subscribedIds.has("website")) ? [{ id: "media", label: "Photothèque", href: href("media") }] : []),
-        ...(shown("ads", subscribedIds.has("google-ads")) ? [{ id: "ads", label: "Campagnes", href: href("ads") }] : []),
-        { id: "health", label: "Données & performance", href: href("health") },
-        ...(shown("projects", projects.length > 0) ? [{ id: "projects", label: "Projets & tâches", href: href("projects"), count: projects.length }] : []),
-        { id: "activity", label: "Activité", href: href("activity") },
-        { id: "agents", label: "Agents et réglages", href: href("agents") },
-        { id: "information", label: "Informations", href: href("information") },
-      ]} />
+      {(() => {
+        // 5 onglets principaux ; les vues d'un même groupe (et les pages globales filtrées sur le client) en sous-onglets.
+        const visible = (id: TabId) => id === "overview" || id === "health" || id === "activity" || id === "agents" || id === "information"
+          || (id === "publications" && shown("publications", subscribedIds.has("social")))
+          || (id === "media" && shown("media", subscribedIds.has("social") || subscribedIds.has("website")))
+          || (id === "ads" && shown("ads", subscribedIds.has("google-ads")))
+          || (id === "projects" && shown("projects", projects.length > 0));
+        const groups = visibleTabGroups(visible);
+        const current = groupOfTab(tab);
+        const sub = groups.find((g) => g.group.id === current.id);
+        const subItems = sub ? [...sub.views.map((view) => ({ key: view.id, label: view.label, href: href(view.id), active: view.id === tab, external: false })),
+          ...(sub.group.links ?? []).map((link) => ({ key: link.id, label: link.label, href: link.href(client.id), active: false, external: true }))] : [];
+        return <>
+          <Tabs label="Sections du dossier client" current={current.id} items={groups.map(({ group, first }) => ({ id: group.id, label: group.label, href: href(first) }))} />
+          {subItems.length > 1 && (
+            <nav aria-label={`Sous-sections : ${current.label}`} className="-mt-4 mb-6 flex flex-wrap gap-2" data-client-subtabs={current.id}>
+              {subItems.map((item) => (
+                <Link key={item.key} href={item.href} aria-current={item.active ? "page" : undefined}
+                  className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${item.active ? "border-accent/50 bg-accent/12 font-medium text-foreground" : "border-border text-muted hover:border-accent/40 hover:text-foreground"}`}>
+                  {item.label}{item.external && " →"}
+                </Link>
+              ))}
+            </nav>
+          )}
+        </>;
+      })()}
 
       {tab === "overview" && overviewServices && (() => {
         const servicesView = overviewServices;

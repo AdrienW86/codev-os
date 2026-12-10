@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { loadTs } from "./helpers/load-ts.mjs";
 
 function load(path, mocks = {}) {
   const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -148,4 +149,19 @@ test("clients list: compact rows (name, activity, zone, signals); company detail
   assert.match(page, /data-client-row/);
   assert.doesNotMatch(page, /ClientInformation/, "plus de bloc d'informations détaillé dans la liste");
   assert.match(read("app/(cockpit)/clients/[id]/page.tsx"), /<ClientInformation client=\{client\} includeNotes \/>/);
+});
+
+test("fiche client : 5 onglets principaux, anciens liens ?tab= toujours valables", () => {
+  const groups = loadTs("lib/clients/tab-groups.ts");
+  assert.deepEqual(JSON.parse(JSON.stringify(groups.clientTabGroups.map((g) => g.label))), ["Vue d’ensemble", "Publications et photos", "Publicité", "Google et site", "Réglages"]);
+  // Chaque vue historique appartient à exactement un groupe.
+  for (const id of groups.clientTabIds) assert.equal(groups.clientTabGroups.filter((g) => g.views.some((v) => v.id === id)).length, 1, id);
+  assert.equal(groups.groupOfTab("media").id, "content");
+  assert.equal(groups.groupOfTab("information").id, "settings");
+  assert.equal(groups.isClientTabId("health"), true); assert.equal(groups.isClientTabId("nope"), false);
+  // Sans abonnement Google Ads ni réseaux sociaux : pas d'onglet Publicité ni Publications.
+  const visible = groups.visibleTabGroups((id) => !["ads", "publications", "media", "projects"].includes(id));
+  assert.deepEqual(JSON.parse(JSON.stringify(visible.map((g) => g.group.id))), ["overview", "google", "settings"]);
+  assert.equal(visible.find((g) => g.group.id === "settings").first, "agents");
+  assert.match(read("app/(cockpit)/clients/[id]/page.tsx"), /visibleTabGroups\(visible\)/);
 });

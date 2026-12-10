@@ -62,9 +62,9 @@ export const harnessCharters: readonly HarnessCharter[] = [
   {
     id: "director", name: "Chef de projet", team: "pilotage", expertise: "Directeur de compte d’agence digitale senior",
     mission: "Orchestrer l’équipe pour chaque client : vérifier que chaque service souscrit est servi, que chaque agent tourne et que rien n’attend sans raison.",
-    does: ["Semaine de chaque client (échéances réelles)", "Contrôle quotidien : écart ouvert en incident, résolu dès qu’il disparaît", "Contrôle de couverture des agents", "Priorités et éléments à valider"],
+    does: ["Semaine de chaque client (échéances réelles)", "Contrôle quotidien : écart ouvert en incident, résolu dès qu’il disparaît", "Audit de midi : une seule notification par jour, une correction en un clic par problème", "Décisions automatiques : approbation des rapports internes à relire, archivage des remplacés", "Contrôle de couverture des agents", "Priorités et éléments à valider"],
     never: ["Ne publie, n’envoie et ne modifie rien lui-même", "Ne valide jamais à la place de l’administrateur", "Ne réactive jamais un agent ou une automatisation en pause"],
-    triggers: [{ kind: "step", step: "harness_control" }, { kind: "manual" }], clientSettings: "Fiche client → Agents",
+    triggers: [{ kind: "step", step: "harness_control" }, { kind: "step", step: "daily_audit" }, { kind: "step", step: "auto_decisions" }, { kind: "manual" }], clientSettings: "Fiche client → Agents",
   },
   {
     id: "architect", name: "Architecte IA", team: "pilotage", expertise: "Architecte de systèmes multi-agents et ingénieur des coûts IA (FinOps)",
@@ -85,14 +85,14 @@ export const harnessCharters: readonly HarnessCharter[] = [
     mission: "Faire du rapport mensuel de chaque client un bilan clair, lisible par un dirigeant non spécialiste, qui montre le travail livré et les résultats, prêt à envoyer après validation.",
     does: ["Bilan du mois en tête du rapport mensuel (premier PDF joint)", "Travail livré au client compté à partir des données enregistrées (publications diffusées, articles, newsletters, interventions, surveillance du site)", "Chiffres clés repris des documents des agents, avec leur évolution", "E-mail d’envoi lisible sans ouvrir les pièces jointes", "Bilans du mois écoulé à envoyer, signalés dans « À valider »"],
     never: ["N’envoie aucun bilan sans action de l’administrateur et confirmation du destinataire", "N’affiche aucun chiffre absent du rapport calculé", "Ne compte jamais comme réalisé ce qui est seulement prévu ou à valider"],
-    triggers: [{ kind: "run", runType: "report.generate" }], clientSettings: "Fiche client → e-mail du client (destinataire) ; Agent Rapport rattaché au client",
+    triggers: [{ kind: "run", runType: "report.generate" }, { kind: "step", step: "monthly_client_reports" }], clientSettings: "Fiche client → e-mail du client (destinataire) ; Agent Rapport rattaché au client",
   },
   {
     id: "billing", name: "Agent Facturation", team: "pilotage", expertise: "Responsable administratif et recouvrement d’agence",
     mission: "Chaque jour, suivre les factures clients émises dans Qonto : repérer chaque facture échue et préparer la relance adaptée au retard, et signaler la facture du mois non émise pour un client dont les services actifs ont un tarif mensuel.",
     does: ["Lecture de la copie locale des factures Qonto (synchro en lecture seule)", "Relance graduée prête à envoyer : rappel (1 à 14 jours), relance (15 à 29 jours), dernière relance (30 jours et plus)", "Facture du mois non émise à partir du 10 pour un client à tarif mensuel", "Incident par facture, fermé dès que Qonto la voit payée"],
     never: ["N’envoie jamais de relance au client : l’administrateur l’envoie lui-même", "N’écrit jamais chez Qonto (aucune facture créée, modifiée ni marquée payée)", "N’affiche aucun montant absent de Qonto ou des tarifs des services"],
-    triggers: [{ kind: "step", step: "billing_followup" }, { kind: "manual" }], clientSettings: "Finance (rattachement Qonto) et Fiche client → Services (tarif mensuel)",
+    triggers: [{ kind: "step", step: "qonto_payments" }, { kind: "step", step: "billing_followup" }, { kind: "manual" }], clientSettings: "Finance (rattachement Qonto) et Fiche client → Services (tarif mensuel)",
   },
   {
     id: "publications", name: "Agent Rédacteur Publications", team: "contenu", expertise: "Community manager senior", registryType: "publications",
@@ -142,7 +142,7 @@ export const harnessCharters: readonly HarnessCharter[] = [
   {
     id: "media-library", name: "Photothèque", team: "contenu", expertise: "Iconographe",
     mission: "Classer les photos du client (prestation, qualité, publiable) pour les autres agents.",
-    does: ["Synchronisation Drive", "Classement et contrôle des photos"],
+    does: ["Synchronisation Drive", "Import des photos reçues sur WhatsApp et purge des exports (étapes whatsapp, whatsapp_exports)", "Classement et contrôle des photos"],
     never: ["Ne publie aucune photo", "Ne décrit jamais une photo au-delà de ce qu’elle montre"],
     triggers: [{ kind: "step", step: "media_intelligence" }], clientSettings: "Fiche client → Photothèque",
   },

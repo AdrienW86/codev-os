@@ -55,7 +55,8 @@ test("santé d'un agent : jamais opérationnel sans preuve d'exécution", () => 
   assert.equal(health.agentHealth(monitoring, { ...base, agentEnabled: false }).state, "off");
   // Chef de projet : contrôle quotidien (étape) + à la demande ; « opérationnel » seulement si le passage est enregistré.
   assert.equal(health.agentHealth(director, base).state, "attention");
-  assert.equal(health.agentHealth(director, { ...base, steps: { harness_control: { status: "ok" } } }).state, "ok");
+  assert.equal(health.agentHealth(director, { ...base, steps: { harness_control: { status: "ok" } } }).state, "attention", "audit de midi et décisions automatiques jamais passés");
+  assert.equal(health.agentHealth(director, { ...base, steps: { harness_control: { status: "ok" }, daily_audit: { status: "ok" }, auto_decisions: { status: "ok" } } }).state, "ok");
 });
 
 test("chef de projet : chaque agent attendu par service, et ce qui attend l'administrateur", () => {

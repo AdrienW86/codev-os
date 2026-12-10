@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
+import { loadTs } from "./helpers/load-ts.mjs";
 
 function load(path, mocks = {}) {
   const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -105,18 +106,23 @@ test("V2 navigation lists the daily-use entries and keeps legacy routes reachabl
   const navigation = read("components/layout/navigation.tsx");
   const hrefs = [...navigation.matchAll(/href: "([^"]+)", label: "([^"]+)"/g)].map((match) => [match[1], match[2]]);
   // V5 : une seule page « À faire » (décisions, audit du jour, alertes) ; « À valider » n'est plus une entrée à part.
-  assert.deepEqual(hrefs.slice(0, 5), [["/dashboard", "À faire"], ["/clients", "Clients"], ["/lancer", "Lancer une action"], ["/reports", "Rapports"], ["/settings", "Paramètres"]]);
+  assert.deepEqual(hrefs.slice(0, 6), [["/dashboard", "À faire"], ["/clients", "Clients"], ["/publications", "Publications"], ["/lancer", "Lancer une action"], ["/reports", "Rapports"], ["/settings", "Paramètres"]]);
+  // Chaque entrée a sa propre icône ; aucune page n'est orpheline (historiques et veille reliés depuis « À faire »).
+  const icons = [...navigation.matchAll(/label: "[^"]+", icon: "([a-z]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(icons).size, icons.length);
+  for (const route of ["/validation", "/work", "/notifications", "/news"]) assert.match(read("app/(cockpit)/dashboard/page.tsx"), new RegExp(`href="${route}"`));
   assert.match(navigation, /matches: \["\/notifications", "\/audit", "\/validation"/);
-  for (const route of ["/publications", "/agenda", "/leads", "/acquisition", "/advertising", "/avis", "/analytics", "/performance", "/studio", "/finance", "/agents", "/work"])
+  for (const route of ["/publications", "/agenda", "/leads", "/acquisition", "/advertising", "/avis", "/analytics", "/performance", "/studio", "/finance", "/agents"])
     assert.ok(hrefs.some(([href]) => href === route), `${route} reste accessible`);
   assert.deepEqual([...navigation.matchAll(/group: "([^"]+)"/g)].map((m) => m[1]).filter((g, i, all) => all.indexOf(g) === i), ["Essentiel", "Outils"]);
   assert.match(navigation, /data-nav-tools/);
   // Téléphone : barre d'onglets fixe (Accueil, Clients, Calendrier, Lancer, Menu) au-dessus de laquelle restent le
   // Directeur IA et les messages ; le contenu garde une marge basse pour ne jamais passer dessous.
   assert.match(navigation, /export function MobileTabBar/);
-  assert.deepEqual([...navigation.matchAll(/\{ label: "([^"]+)", href: "([^"]+)", icon: "[a-z]+", prefix:/g)].map((m) => m[1]), ["À faire", "Clients", "Calendrier", "Lancer"]);
+  assert.deepEqual([...navigation.matchAll(/\{ label: "([^"]+)", href: "([^"]+)", icon: "[a-z]+", prefix:/g)].map((m) => m[1]), ["À faire", "Clients", "Calendrier"]);
+  assert.match(navigation, /data-tab-badge/);
   const layout = read("app/(cockpit)/layout.tsx");
-  assert.match(layout, /<MobileTabBar \/>/); assert.match(layout, /pb-28 sm:px-8 sm:pt-10 lg:pb-10/);
+  assert.match(layout, /<MobileTabBar alerts=\{alerts\} \/>/); assert.match(layout, /pb-28 sm:px-8 sm:pt-10 lg:pb-10/);
   assert.match(read("components/assistant/persistent-voice-director.tsx"), /bottom-\[calc\(4\.5rem\+env\(safe-area-inset-bottom\)\)\]/);
   for (const route of ["projects", "tasks", "recommendations", "actions", "dashboard", "clients", "publications", "studio", "agents", "settings", "work", "agenda", "reports", "analytics", "performance", "finance", "emailing", "leads"]) {
     assert.ok(existsSync(new URL(`../app/(cockpit)/${route}/page.tsx`, import.meta.url)), `${route} page exists`);
@@ -148,4 +154,19 @@ test("clients list: compact rows (name, activity, zone, signals); company detail
   assert.match(page, /data-client-row/);
   assert.doesNotMatch(page, /ClientInformation/, "plus de bloc d'informations détaillé dans la liste");
   assert.match(read("app/(cockpit)/clients/[id]/page.tsx"), /<ClientInformation client=\{client\} includeNotes \/>/);
+});
+
+test("fiche client : 5 onglets principaux, anciens liens ?tab= toujours valables", () => {
+  const groups = loadTs("lib/clients/tab-groups.ts");
+  assert.deepEqual(JSON.parse(JSON.stringify(groups.clientTabGroups.map((g) => g.label))), ["Vue d’ensemble", "Publications et photos", "Publicité", "Google et site", "Réglages"]);
+  // Chaque vue historique appartient à exactement un groupe.
+  for (const id of groups.clientTabIds) assert.equal(groups.clientTabGroups.filter((g) => g.views.some((v) => v.id === id)).length, 1, id);
+  assert.equal(groups.groupOfTab("media").id, "content");
+  assert.equal(groups.groupOfTab("information").id, "settings");
+  assert.equal(groups.isClientTabId("health"), true); assert.equal(groups.isClientTabId("nope"), false);
+  // Sans abonnement Google Ads ni réseaux sociaux : pas d'onglet Publicité ni Publications.
+  const visible = groups.visibleTabGroups((id) => !["ads", "publications", "media", "projects"].includes(id));
+  assert.deepEqual(JSON.parse(JSON.stringify(visible.map((g) => g.group.id))), ["overview", "google", "settings"]);
+  assert.equal(visible.find((g) => g.group.id === "settings").first, "agents");
+  assert.match(read("app/(cockpit)/clients/[id]/page.tsx"), /visibleTabGroups\(visible\)/);
 });

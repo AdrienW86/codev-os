@@ -7,11 +7,13 @@ import { SimulationProvider } from "@/components/simulation/simulation-provider"
 import { getActiveScenario } from "@/lib/simulation/server";
 import { FlashRegion } from "@/components/ui/flash";
 import { PwaStatus } from "@/components/layout/pwa-status";
+import { unreadNotificationCount } from "@/lib/notifications/service";
 import { PersistentVoiceDirector } from "@/components/assistant/persistent-voice-director";
 
 export default async function CockpitLayout({ children }: { children: ReactNode }) {
   await requireAdmin();
   const scenario = await getActiveScenario();
+  const alerts = scenario ? null : await unreadNotificationCount().catch(() => null);
   return (
     <SimulationProvider scenarioId={scenario?.id ?? null}>
       <a href="#main-content" className="sr-only fixed top-4 left-4 z-50 rounded-lg bg-accent-strong p-3 text-accent-foreground focus:not-sr-only">Aller au contenu</a>
@@ -29,7 +31,7 @@ export default async function CockpitLayout({ children }: { children: ReactNode 
           </footer>
         </main>
       </div>
-      <MobileTabBar />
+      <MobileTabBar alerts={alerts} />
       <PersistentVoiceDirector />
       <FlashRegion />
     </SimulationProvider>

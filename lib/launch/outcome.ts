@@ -77,6 +77,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "ads-map": return q("/analytics?source=competition", "#carte-annonces");
     case "ai-mode": return q("/analytics?source=ai");
     case "lighthouse": return "/performance";
+    case "billing-followup": return "/finance";
     case "google-reviews": return clientId ? `/avis?client=${clientId}` : "/avis";
     case "site-health": return null;
     case "monitoring": return clientId ? `/clients/${clientId}?tab=health` : null;

@@ -32,6 +32,7 @@ import { runLighthouseTick } from "@/lib/performance/weekly";
 import { runSiteHealthTick } from "@/lib/site-health/service";
 import { runConversionTrackingTick } from "@/lib/conversion-tracking/service";
 import { runGbpProfileTick } from "@/lib/gbp-profile/service";
+import { runBillingFollowupTick } from "@/lib/billing-followup/service";
 import { runAcquisitionDiscoveryTick } from "@/lib/acquisition/background";
 import { runProspectingSendTick } from "@/lib/acquisition/send-service";
 import { runProspectingWriterTick } from "@/lib/acquisition/writer-service";
@@ -95,6 +96,7 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
   const now = new Date();
   const need = () => { if (!clientId) throw new Error("client required"); return clientId; };
   switch (task.id) {
+    case "billing-followup": return { ok: true, message: count(await runBillingFollowupTick(now, { force: true }), ["clients", "alerts", "resolved"]) };
     case "harness-control": return { ok: true, message: count(await runHarnessControl(now, { force: true }), ["findings", "opened", "resolved", "failed"]) };
     case "auto-decisions": return { ok: true, message: count(await runAutoDecisions(now), ["approved", "archived", "failed"]) };
     case "publication-photo": return { ok: true, message: count(await runPhotoAgentTick(now, undefined, { manual: true }), ["candidates", "generated", "budget", "failed"]), href: "/publications/images" };

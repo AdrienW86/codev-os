@@ -14,7 +14,7 @@ Objectif : CODE-V OS fonctionne comme une agence autonome, chaque agent étant u
 
 ## Équipes
 
-Pilotage (Chef de projet, Architecte IA, Rapport) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Fiche Google, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
+Pilotage (Chef de projet, Architecte IA, Rapport, Facturation) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Fiche Google, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
 
 L’ancien « Agent Automatisation » n’a jamais eu d’exécution : il n’a pas de charte.
 
@@ -121,3 +121,14 @@ adresse par la Géoplateforme IGN (`data.geopf.fr/geocodage`, gratuit, sans clé
 de la fiche client, horaires absents, description de moins de 250 caractères, aucune catégorie secondaire, aucun
 service, modifications de Google à vérifier. Relevé dans `metric_snapshots` (provider `gbp-profile`, aucune
 migration) ; incidents « seo » dédoublonnés `gbp-profile:<client>:<code>`. Ne modifie jamais la fiche.
+
+## Agent Facturation
+
+Équipe Pilotage, sans IA. Étape `billing_followup`, juste après la synchro Qonto, une fois par jour dès 9 h (Paris).
+Lit la copie locale des factures Qonto (`finance_qonto_invoices`, jamais d'appel ni d'écriture chez Qonto ici) et les
+tarifs mensuels des services actifs. Règles pures dans `lib/billing-followup/model.ts` : chaque facture échue ouvre un
+incident `billing:<client>:overdue:<facture>` avec une relance graduée prête à envoyer (rappel 1-14 j, relance 15-29 j,
+dernière relance 30 j et plus) déposée en recommandation via l'Agent Rapport ; la facture du mois non émise est
+signalée à partir du 10. L'incident se ferme dès que Qonto voit la facture payée. N'envoie jamais rien au client.
+Sans synchro Qonto réussie (clés `QONTO_API_LOGIN` / `QONTO_API_SECRET_KEY`, migration 20261242000000), l'étape est
+« désactivée ».

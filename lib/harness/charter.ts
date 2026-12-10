@@ -22,7 +22,7 @@ export type HarnessTrigger =
   | { kind: "manual" };
 
 export type HarnessAgentId =
-  | "director" | "architect" | "report" | "client-bilan"
+  | "director" | "architect" | "report" | "client-bilan" | "billing"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
   | "seo" | "gbp-profile" | "monitoring" | "reviews"
   | "google-ads" | "conversion-tracking"
@@ -86,6 +86,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Bilan du mois en tête du rapport mensuel (premier PDF joint)", "Travail livré au client compté à partir des données enregistrées (publications diffusées, articles, newsletters, interventions, surveillance du site)", "Chiffres clés repris des documents des agents, avec leur évolution", "E-mail d’envoi lisible sans ouvrir les pièces jointes", "Bilans du mois écoulé à envoyer, signalés dans « À valider »"],
     never: ["N’envoie aucun bilan sans action de l’administrateur et confirmation du destinataire", "N’affiche aucun chiffre absent du rapport calculé", "Ne compte jamais comme réalisé ce qui est seulement prévu ou à valider"],
     triggers: [{ kind: "run", runType: "report.generate" }], clientSettings: "Fiche client → e-mail du client (destinataire) ; Agent Rapport rattaché au client",
+  },
+  {
+    id: "billing", name: "Agent Facturation", team: "pilotage", expertise: "Responsable administratif et recouvrement d’agence",
+    mission: "Chaque jour, suivre les factures clients émises dans Qonto : repérer chaque facture échue et préparer la relance adaptée au retard, et signaler la facture du mois non émise pour un client dont les services actifs ont un tarif mensuel.",
+    does: ["Lecture de la copie locale des factures Qonto (synchro en lecture seule)", "Relance graduée prête à envoyer : rappel (1 à 14 jours), relance (15 à 29 jours), dernière relance (30 jours et plus)", "Facture du mois non émise à partir du 10 pour un client à tarif mensuel", "Incident par facture, fermé dès que Qonto la voit payée"],
+    never: ["N’envoie jamais de relance au client : l’administrateur l’envoie lui-même", "N’écrit jamais chez Qonto (aucune facture créée, modifiée ni marquée payée)", "N’affiche aucun montant absent de Qonto ou des tarifs des services"],
+    triggers: [{ kind: "step", step: "billing_followup" }, { kind: "manual" }], clientSettings: "Finance (rattachement Qonto) et Fiche client → Services (tarif mensuel)",
   },
   {
     id: "publications", name: "Agent Rédacteur Publications", team: "contenu", expertise: "Community manager senior", registryType: "publications",

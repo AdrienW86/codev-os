@@ -123,6 +123,9 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
     const rivals = ranks ? ranksSignals(ranks, ctx.now).facts.filter((fact) => /^(Auction Insights|Annonceurs)/.test(fact.statement)) : [];
     return { facts: [...base.facts, ...rivals], gaps: base.gaps };
   },
+  billing: async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
+    scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "billing-followup").gte("fetched_at", since(30)), clientId)
+      .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Facturation", 3),
   "gbp-profile": async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
     scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "gbp-profile").gte("fetched_at", since(30)), clientId)
       .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Fiche Google", 9),

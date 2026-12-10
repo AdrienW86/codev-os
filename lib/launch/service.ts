@@ -26,6 +26,8 @@ import { runAiModeTick, productionAiModeDeps } from "@/lib/ai-mode/service";
 import { readAiModeSnapshot } from "@/lib/ai-mode/model";
 import { runCompetitorWatchTick, productionCompetitorWatchDeps, launchAdsMap } from "@/lib/competitor-watch/service";
 import { readWatchReport } from "@/lib/competitor-watch/model";
+import { loadLatestAppAudit, productionAppAuditDeps, runAppAuditTick } from "@/lib/app-audit/service";
+import { appAuditSummary } from "@/lib/app-audit/model";
 import { runArchitectTick, productionArchitectDeps } from "@/lib/architect/service";
 import { ARCHITECT_PROVIDER, eur as architectEur, readArchitectReport } from "@/lib/architect/model";
 import { runLighthouseTick } from "@/lib/performance/weekly";
@@ -70,6 +72,7 @@ async function details(taskId: string, clientId: string | null, since: string): 
     case "local-geogrid": return geogridSignals(await recent("metric_snapshots", "fetched_at", "metric_key,fetched_at,data", (q) => q.eq("provider", "local-geogrid"))).map((f) => f.statement);
     case "ai-mode": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "ai-mode")); const snap = row ? readAiModeSnapshot((row as { data: unknown }).data) : null; return snap ? snap.rows.map((r) => `« ${r.keyword} » : ${r.cited === null ? "non relevé" : r.cited ? "site cité par AI Mode" : "site non cité par AI Mode"}`) : ["Aucun relevé enregistré (suivi désactivé pour ce client, ou plafond DataForSEO atteint)."]; }
     case "competitor-watch": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", "competitor-watch")); const report = row ? readWatchReport((row as { data: unknown }).data) : null; return report ? [`${report.competitors.length} concurrent(s) suivi(s), ${report.findings.length} constat(s).`, ...report.findings.slice(0, 4).map((f) => `${f.title} : ${f.action}`)] : ["Aucun rapport enregistré (aucun concurrent relevé : lancez d’abord « Relever la concurrence locale »)."]; }
+    case "app-audit": { const latest = await loadLatestAppAudit().catch(() => null); return latest ? [appAuditSummary(latest.report), ...latest.report.findings.slice(0, 5).map((f) => f.title)] : []; }
     case "ai-architect": { const [row] = await recent("metric_snapshots", "fetched_at", "fetched_at,data", (q) => q.eq("provider", ARCHITECT_PROVIDER)); const report = row ? readArchitectReport((row as { data: unknown }).data) : null; return report ? [`Semaine close le ${report.periodEnd} : ${architectEur(report.totals.eur)} € d’IA, ${report.totals.calls} appels.`, ...report.findings.slice(0, 5).map((f) => f.title)] : []; }
     case "lighthouse": { const rows = await recent("performance_audits", "analyzed_at", "strategy,scores,analyzed_at"); return lighthouseDetails(rows.filter((r: { strategy: string }, i, all: { strategy: string }[]) => all.findIndex((o) => o.strategy === r.strategy) === i)); }
     case "site-health": { const [row] = await recent("site_health_checks", "checked_at", "url,score,findings,checked_at"); return siteHealthDetails(row ?? null); }
@@ -130,6 +133,7 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
       if (r.posted) return { ok: true, message: `${r.searches} recherches déposées : la carte des annonces s’affiche d’ici une heure dans Concurrence.` };
       return { ok: r.failed === 0, message: r.failed ? "Dépôt refusé par DataForSEO." : "Une carte est déjà en cours de relevé pour ce client." };
     }
+    case "app-audit": { const r = await runAppAuditTick(now, productionAppAuditDeps(), { force: true }); return r.failed ? { ok: false, message: "Audit impossible (lecture en échec) : nouvel essai possible dans quelques minutes." } : { ok: true, message: r.findings ? `Terminé : ${r.findings} constat(s)${r.high ? ` dont ${r.high} bloquant(s)` : ""}, chacun avec une amélioration proposée.` : "Terminé : tout fonctionne, aucune amélioration urgente.", href: "/audit#application" }; }
     case "ai-architect": { const r = await runArchitectTick(now, productionArchitectDeps(), { clientId: need() }); return { ok: r.failed === 0 && !r.disabled, message: r.disabled ? "Architecte IA en pause avec l’Agent Rapport." : r.reports ? count(r, ["findings", "recommendations"]) : r.failed ? "Revue impossible pour ce client (lecture en échec)." : "IA coupée pour ce client (plafond 0 €) : aucune revue.", href: "/validation" }; }
     case "lighthouse": return { ok: true, message: count(await runLighthouseTick(now, { clientId: need() }), ["audited", "failed", "alerts"]), href: "/performance" };
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };

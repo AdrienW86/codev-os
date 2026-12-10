@@ -6,6 +6,8 @@ import type { Actor } from "@/lib/core/actor";
 import type { MutationState } from "@/lib/core/mutation";
 import { buildInbox, previousMonthStart, supersededReports, type Inbox } from "./inbox";
 import { clientAiBudget } from "@/lib/ai/metered";
+import { loadLatestAppAudit } from "@/lib/app-audit/service";
+import { appAuditFresh } from "@/lib/app-audit/model";
 
 const LIMIT = 1000;
 
@@ -50,6 +52,9 @@ export async function loadInbox(now = new Date()): Promise<Inbox> {
   const budgets = await Promise.all(((clients ?? []) as { id: string }[]).map((c) => clientAiBudget(c.id, now).then((b) => b ? { client_id: c.id, b } : undefined, () => null)));
   const aiBudget = budgets.some((b) => b === null) ? null : budgets.every((b) => b === undefined) && budgets.length ? undefined
     : (budgets.filter(Boolean) as { client_id: string; b: { allowed: boolean; spent: number; cap: number } }[]).filter((x) => !x.b.allowed).map((x) => ({ client_id: x.client_id, spentEur: x.b.spent, capEur: x.b.cap }));
+  // Audit hebdomadaire de l'application : constats du dernier rapport s'il a moins de 8 jours ; aucun rapport → pas de section.
+  const appAudit = await loadLatestAppAudit(db as never).then(
+    (latest) => latest && appAuditFresh(latest.report.generatedAt, now) ? latest.report.findings.map((f) => ({ id: f.id, title: f.title })) : undefined, () => null);
   type Ads = { id: string; client_id: string | null; created_at: string; operation_kind: string | null };
   const flagged = (settings as { client_id: string; auto_approve_enabled: boolean }[] | null);
   return buildInbox({
@@ -63,7 +68,7 @@ export async function loadInbox(now = new Date()): Promise<Inbox> {
     leads: leads as { id: string; client_id: string; subject: string | null; created_at: string }[] | null | undefined,
     newsletters: newsletters as { id: string; client_id: string; subject: string | null; created_at: string }[] | null | undefined, googleReviews, aiBudget,
     seoAgentId: (seoAgent as { id: string }[] | null)?.[0]?.id ?? null,
-    photos: photos as never, alerts: alerts as never,
+    photos: photos as never, alerts: alerts as never, appAudit,
   });
 }
 

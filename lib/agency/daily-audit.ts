@@ -49,7 +49,7 @@ function fixFor(clientId: string, line: ServiceLine): AuditFix | null {
       case "google-business": case "search-console": case "audience": case "google-ads": return { kind: "link", href: `${base}?tab=agents`, label: "Connecter" };
       case "social": return { kind: "link", href: `${base}?tab=publications`, label: "Configurer les publications" };
       case "site": return { kind: "link", href: `${base}/edit`, label: "Renseigner le site" };
-      case "reports": return { kind: "link", href: "/settings/automations", label: "Planifier les rapports" };
+      case "reports": return { kind: "link", href: "/settings?tab=automations", label: "Planifier les rapports" };
       default: return null;
     }
   }

@@ -69,7 +69,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "publication-stats": return "/publications/published";
     case "search-console": return q("/analytics?source=seo");
     case "google-analytics": return q("/analytics");
-    case "local-seo": return q("/analytics?source=local", "#fiche-google");
+    case "local-seo": case "gbp-profile": return q("/analytics?source=local", "#fiche-google");
     case "local-competition": return q("/analytics?source=local", "#concurrence-locale");
     case "local-geogrid": return q("/analytics?source=local", "#carte-positions");
     case "competitor-strategy": return q("/analytics?source=local", "#plan-attaque");

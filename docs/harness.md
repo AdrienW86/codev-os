@@ -14,7 +14,7 @@ Objectif : CODE-V OS fonctionne comme une agence autonome, chaque agent étant u
 
 ## Équipes
 
-Pilotage (Chef de projet, Architecte IA, Rapport) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
+Pilotage (Chef de projet, Architecte IA, Rapport) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Fiche Google, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
 
 L’ancien « Agent Automatisation » n’a jamais eu d’exécution : il n’a pas de charte.
 
@@ -111,3 +111,13 @@ de vraies demandes (avec indice « consentement refusé par défaut »), aucune 
 transmis, import des demandes coupé, GA4 absent ou non relié. Chaque écart moyen ou fort ouvre un incident « ads »
 dédoublonné (`conversion-tracking:<client>:<code>`), résolu seulement par un contrôle réellement passé. Ne modifie
 jamais le site, Tag Manager ni Google Ads. Lancement manuel : « Vérifier la mesure des conversions ».
+
+## Agent Fiche Google
+
+Équipe Site et SEO, sans IA. Étape `gbp_profile` : une fiche par passage, une fois par semaine. Lit la fiche Google
+Business Profile du client (Business Information API v1, lecture seule, connexion Google déjà accordée) et géocode son
+adresse par la Géoplateforme IGN (`data.geopf.fr/geocodage`, gratuit, sans clé). Règles pures dans
+`lib/gbp-profile/model.ts` : épingle à plus de 2 km de l'adresse, fiche fermée, téléphone ou site absent ou différent
+de la fiche client, horaires absents, description de moins de 250 caractères, aucune catégorie secondaire, aucun
+service, modifications de Google à vérifier. Relevé dans `metric_snapshots` (provider `gbp-profile`, aucune
+migration) ; incidents « seo » dédoublonnés `gbp-profile:<client>:<code>`. Ne modifie jamais la fiche.

@@ -24,7 +24,7 @@ export type HarnessTrigger =
 export type HarnessAgentId =
   | "director" | "architect" | "report" | "client-bilan"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
-  | "seo" | "monitoring" | "reviews"
+  | "seo" | "gbp-profile" | "monitoring" | "reviews"
   | "google-ads" | "conversion-tracking"
   | "leads"
   | "prospection" | "prospection-writer" | "prospection-email" | "newsletter" | "copywriter" | "fact-check" | "editorial-review"
@@ -145,6 +145,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Opportunités de mots-clés", "Citation du site dans Google AI Mode (une fois par mois, DataForSEO) et dans AI Overview (lu dans le relevé hebdomadaire des positions)", "Pages à fort potentiel", "Pages qui attirent du trafic sans demande (Google Analytics)", "PageSpeed", "Référencement local : statistiques de la fiche Google (vues, appels, clics, itinéraires), recherches qui affichent la fiche, avis", "Positions Google (Search Console) et concurrence locale sur « métier ville » (Google Places, position Google Maps via DataForSEO si configuré)", "Carte de positions Google Maps (grille 7 × 7 autour de la fiche, 3 recherches, DataForSEO)"],
     never: ["Ne modifie jamais le site", "Ne promet aucune position", "Ne répond jamais lui-même à un avis : il prépare une recommandation"],
     triggers: [{ kind: "run", runType: "seo.analyze" }, { kind: "step", step: "search_console" }, { kind: "step", step: "google_analytics" }, { kind: "step", step: "local_seo" }, { kind: "step", step: "local_competition" }, { kind: "step", step: "local_geogrid" }, { kind: "step", step: "competitor_strategy" }, { kind: "step", step: "ai_mode" }], clientSettings: "Données et performances → Référencement",
+  },
+  {
+    id: "gbp-profile", name: "Agent Fiche Google", team: "site", expertise: "Consultant en référencement local spécialiste de Google Business Profile",
+    mission: "Chaque semaine, auditer la fiche Google de chaque client (épingle Maps, statut, téléphone, site, horaires, description, catégories, services, modifications de Google) et proposer les corrections.",
+    does: ["Lecture de la fiche (Business Information API, lecture seule)", "Distance entre l’épingle Maps et l’adresse déclarée (géocodage de la Géoplateforme IGN)", "Téléphone et site comparés à la fiche client CODE-V OS", "Horaires, description, catégories secondaires, services et statut d’ouverture", "Modifications proposées ou appliquées par Google à vérifier", "Incident dédoublonné et correction proposée par écart, fermés dès que la fiche est corrigée"],
+    never: ["Ne modifie jamais la fiche Google", "Ne conclut jamais qu’un champ est absent quand la lecture a échoué", "Ne rédige aucune description : il signale le manque"],
+    triggers: [{ kind: "step", step: "gbp_profile" }, { kind: "manual" }], clientSettings: "Publications → canal Google Business Profile du client",
   },
   {
     id: "monitoring", name: "Agent Monitoring", team: "site", expertise: "Ingénieur fiabilité (SRE)", registryType: "monitoring",

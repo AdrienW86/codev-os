@@ -9,6 +9,14 @@ export const GEOGRID_DEPTH = 20;
 export const GEOGRID_MAX_KEYWORDS = 3;
 export const GEOGRID_INTERVAL_DAYS = 7;
 export const GEOGRID_RETRY_HOURS = 24;
+/** Recherche sans aucune fiche Google Maps (DataForSEO 40102 « No Search Results ») : pas de nouvel envoi payé avant 30 jours. */
+export const GEOGRID_EMPTY_RETRY_DAYS = 30;
+
+/** Échec journalisé parce que Google Maps n'a rien renvoyé pour cette recherche (et non une panne du fournisseur). */
+export function geogridEmptyFailure(metadata: unknown): boolean {
+  const m = (metadata ?? {}) as Record<string, unknown>;
+  return m.task === 40102 && m.empty === 1;
+}
 
 export type GeoPoint = { lat: number; lng: number };
 export type GeogridSnapshot = {
@@ -124,9 +132,11 @@ export function geogridPoints(center: GeoPoint, size = GEOGRID_SIZE, spacingKm =
   return out;
 }
 
-export function geogridDue(input: { lastAt: string | null; lastFailureAt: string | null }, now: Date) {
+export function geogridDue(input: { lastAt: string | null; lastFailureAt: string | null; lastFailureEmpty?: boolean }, now: Date) {
   const last = input.lastAt ? Date.parse(input.lastAt) : NaN, failure = input.lastFailureAt ? Date.parse(input.lastFailureAt) : NaN;
-  if (Number.isFinite(failure) && now.getTime() - failure < GEOGRID_RETRY_HOURS * 3_600_000 && (!Number.isFinite(last) || failure > last)) return false;
+  // Recherche vide côté Google Maps : la relancer chaque jour paie 49 tâches pour la même réponse vide.
+  const wait = input.lastFailureEmpty ? GEOGRID_EMPTY_RETRY_DAYS * 86_400_000 : GEOGRID_RETRY_HOURS * 3_600_000;
+  if (Number.isFinite(failure) && now.getTime() - failure < wait && (!Number.isFinite(last) || failure > last)) return false;
   return !Number.isFinite(last) || now.getTime() - last >= GEOGRID_INTERVAL_DAYS * 86_400_000 - 3_600_000;
 }
 

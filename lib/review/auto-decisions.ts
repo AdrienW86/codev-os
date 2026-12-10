@@ -8,11 +8,12 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { writeAudit } from "@/lib/core/audit";
 import type { Actor } from "@/lib/core/actor";
 import { planReportDecisions } from "./inbox";
+import { incidentIdOf, planRecommendationClosures } from "@/lib/recommendations/lifecycle";
 
 export const AUTO_DECISIONS_ACTOR: Actor = { kind: "system", worker: "auto-decisions" };
 const LIMIT = 200;
 
-export type AutoDecisionsSummary = { approved: number; archived: number; failed: number };
+export type AutoDecisionsSummary = { approved: number; archived: number; failed: number; recommendationsClosed?: number };
 
 type ReportRow = { id: string; client_id: string | null; kind: string; period_start: string; version: number };
 
@@ -36,5 +37,25 @@ export async function runAutoDecisions(now = new Date()): Promise<AutoDecisionsS
     summary.approved++;
     await writeAudit(AUTO_DECISIONS_ACTOR, { action: "report.auto_approved", resource_type: "report", resource_id: report.id, metadata: { version: report.version } }).catch(() => undefined);
   }
+  summary.recommendationsClosed = await closeSettledRecommendations(now).catch(() => { summary.failed++; return 0; });
   return summary;
+}
+
+/** Recommandations dont le problème a disparu (incident résolu) ou restées sans décision 30 jours : archivées. */
+async function closeSettledRecommendations(now: Date): Promise<number> {
+  const db = getSupabaseServerClient();
+  const { data, error } = await db.from("recommendations").select("id,created_at,payload").eq("status", "pending").order("created_at", { ascending: true }).limit(LIMIT);
+  if (error || !data) throw new Error("recommendations read");
+  const rows = data.map((row) => ({ id: row.id as string, created_at: row.created_at as string, incident_id: incidentIdOf(row.payload) }));
+  const ids = [...new Set(rows.map((row) => row.incident_id).filter((id): id is string => Boolean(id)))];
+  const incidents = ids.length ? await db.from("incidents").select("id,status").in("id", ids) : { data: [], error: null };
+  if (incidents.error) throw new Error("incidents read");
+  let closed = 0;
+  for (const item of planRecommendationClosures(rows, (incidents.data ?? []) as { id: string; status: string }[], now)) {
+    const r = await db.from("recommendations").update({ status: "archived" }).eq("id", item.id).eq("status", "pending").select("id");
+    if (r.error || !r.data?.length) continue;
+    closed++;
+    await writeAudit(AUTO_DECISIONS_ACTOR, { action: "recommendation.auto_archived", resource_type: "recommendation", resource_id: item.id, metadata: { reason: item.reason } }).catch(() => undefined);
+  }
+  return closed;
 }

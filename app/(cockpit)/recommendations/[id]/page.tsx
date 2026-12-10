@@ -12,6 +12,8 @@ import { formatDate } from "@/lib/format-date";
 import { requireAdmin } from "@/lib/require-admin";
 import type { Json } from "@/lib/supabase/database.types";
 import { AgentProposalButton } from "@/components/recommendations/agent-proposal-button";
+import { ExcludeTermsButton } from "@/components/recommendations/exclude-terms-button";
+import { negativesFromRecommendation } from "@/lib/ads/recommendation-negatives";
 import { categoryLabels, intentLabels, levelLabels, pathOf, type OpportunityCategory, type SearchIntent, type Level } from "@/lib/seo/opportunities";
 
 export async function generateMetadata({ params }: PageProps<"/recommendations/[id]">): Promise<Metadata> {
@@ -94,11 +96,12 @@ export default async function RecommendationDetailPage({ params }: PageProps<"/r
   const recommendationPayload = record(recommendation.payload);
   // Seule la dernière proposition de l'agent reste confirmable.
   const lastProposalId = [...messages].reverse().find((message) => message.sender_type === "agent" && record(record(message.metadata).proposal as Json).type)?.id ?? null;
+  const negatives = ["pending", "accepted"].includes(recommendation.status) ? negativesFromRecommendation(recommendation.payload) : null;
   const seoActionAvailable = ["page_drop", "emerging_query", "low_ctr", "keyword_opportunity"].includes(String(recommendationPayload.kind));
   return (
     <>
       <Link href="/recommendations" className="mb-6 inline-block text-xs text-accent hover:underline">← Toutes les recommandations</Link>
-      <PageHeading eyebrow="Recommandation" title={recommendation.title} description="Recommandation enregistrée. Aucune API externe ni exécution automatique n’est connectée." action={<Badge tone={recommendationStatusLabel(recommendation.status).tone}>{recommendationStatusLabel(recommendation.status).label}</Badge>} />
+      <PageHeading eyebrow="Recommandation" title={recommendation.title} description={negatives ? "Recommandation applicable en un clic ci-dessous." : "Recommandation enregistrée, à décider."} action={<Badge tone={recommendationStatusLabel(recommendation.status).tone}>{recommendationStatusLabel(recommendation.status).label}</Badge>} />
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]">
         <div className="space-y-6">
           <Panel className="p-6">
@@ -108,7 +111,7 @@ export default async function RecommendationDetailPage({ params }: PageProps<"/r
               <div><dt className="text-xs text-muted">Importance</dt><dd className="mt-1 text-sm">{severityLabel(recommendation.severity).label}</dd></div>
               <div><dt className="text-xs text-muted">Créée</dt><dd className="mt-1 text-sm"><time dateTime={recommendation.created_at}>{formatDate(recommendation.created_at)}</time></dd></div>
             </dl>
-            <div className="mt-5 border-t border-border pt-5"><h2 className="text-sm font-semibold">Raison</h2><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">{recommendation.reason || "Aucune raison fournie."}</p></div><SeoRecommendationEvidence payload={recommendation.payload} /><KeywordOpportunityEvidence payload={recommendation.payload} agentId={recommendation.agent_id} />
+            <div className="mt-5 border-t border-border pt-5"><h2 className="text-sm font-semibold">Raison</h2><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">{recommendation.reason || "Aucune raison fournie."}</p></div><SeoRecommendationEvidence payload={recommendation.payload} /><KeywordOpportunityEvidence payload={recommendation.payload} agentId={recommendation.agent_id} />{negatives && <ExcludeTermsButton recommendationId={recommendation.id} terms={negatives.terms.map((term) => term.keyword)} />}
             <details className="mt-5 border-t border-border pt-5"><summary className="min-h-10 cursor-pointer text-sm font-medium">Données techniques (vue avancée)</summary><pre className="mt-3 max-h-80 overflow-auto rounded-lg bg-background p-4 text-xs leading-5 text-muted">{JSON.stringify(recommendation.payload, null, 2)}</pre></details>
           </Panel>
           <Panel className="p-6">

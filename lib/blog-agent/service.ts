@@ -16,7 +16,7 @@ import {publishablePhotos} from '@/lib/video-agent/service';
 import {loadOrganicQueries} from '@/lib/integrations/google-ads/organic';
 import {closeReservation,readRegister,reserveTopic} from '@/lib/editorial-register/service';
 import {duplicateMessage,findDuplicate,firstFreeTopic,registerBrief,type RegisterEntry} from '@/lib/editorial-register/model';
-import {SEO_GOOD_SCORE,auditBlogArticle,pickTargetQuery,seoFeedback,type SeoAudit,type TargetQuery} from './seo';
+import {SEO_GOOD_SCORE,auditBlogArticle,pickTargetQuery,priorityQueries,seoFeedback,type SeoAudit,type TargetQuery} from './seo';
 import {reviewContent} from '@/lib/editorial-review/service';
 import {COPY_STYLE_RULES,STYLE_GOOD_SCORE,addressFromGuidelines,auditStyle,styleFeedback,type StyleAudit} from '@/lib/copywriter/style';
 import {ALT_MAX,BLOG_IMAGE,EXCERPT_MAX,META_MAX,META_MIN,RELAY_LABELS,RELAY_PLATFORMS,SUMMARY_MAX,TITLE_MAX,WORDS_MAX,WORDS_MIN,
@@ -30,7 +30,7 @@ import {ALT_MAX,BLOG_IMAGE,EXCERPT_MAX,META_MAX,META_MIN,RELAY_LABELS,RELAY_PLAT
 // résumé par réseau (Facebook, Instagram, Google) part par le circuit de publication habituel, au nom de
 // l'administrateur qui a activé l'agent (son accord explicite est la case « relayer sans validation »).
 type Res={data:unknown;error:unknown};
-interface Query extends PromiseLike<Res>{select(c:string):Query;eq(c:string,v:unknown):Query;in(c:string,v:unknown[]):Query;lte(c:string,v:unknown):Query;
+interface Query extends PromiseLike<Res>{select(c:string):Query;eq(c:string,v:unknown):Query;in(c:string,v:unknown[]):Query;lte(c:string,v:unknown):Query;gte(c:string,v:unknown):Query;
  order(c:string,o?:Record<string,unknown>):Query;limit(n:number):Query;maybeSingle():PromiseLike<Res>;insert(r:unknown):Query;update(r:unknown):Query;
  upsert(r:unknown,o?:Record<string,unknown>):Query}
 interface Bucket{upload(p:string,b:Uint8Array,o:Record<string,unknown>):PromiseLike<{error:unknown}>;remove(p:string[]):PromiseLike<{error:unknown}>;
@@ -157,6 +157,22 @@ async function notify(articleId:string){
 }
 
 export type BlogResult={ok:true;id:string;title:string;publishAt:string;seoScore:number;targetQuery:string|null}|{ok:false;message:string};
+/**
+ * Recherches signalées par l'Agent SEO (requêtes émergentes, 14 derniers jours) et par l'Agent Google Ads (recherches
+ * « à capter », recommandation en attente) : l'Agent Blog les vise en priorité. Lecture en échec = aucune priorité.
+ */
+async function loadPriorityQueries(clientId:string):Promise<string[]>{
+ try{
+  const since=new Date(Date.now()-14*86_400_000).toISOString();
+  const [opps,gaps]=await Promise.all([
+   db().from('metric_snapshots').select('data').eq('client_id',clientId).eq('provider','search-console').eq('metric_key','opportunities').gte('fetched_at',since).order('fetched_at',{ascending:false}).limit(1).maybeSingle(),
+   db().from('recommendations').select('payload').eq('client_id',clientId).eq('status','pending').eq('payload->>kind','organic_gap').limit(5),
+  ]);
+  const items=((gaps.error?[]:gaps.data??[]) as {payload:unknown}[]).flatMap(r=>{const i=(r.payload as {items?:unknown}|null)?.items;return Array.isArray(i)?i:[];});
+  return priorityQueries({opportunities:opps.error?null:(opps.data as {data?:unknown}|null)?.data,adsGapItems:items});
+ }catch{return [];}
+}
+
 /** Rédige un article, le programme 24 h plus tard et prévient l'administrateur (aucune publication immédiate). */
 /** Travail de l'agent dans son périmètre IA (agent, client) : plafond mensuel du client et journal des appels. */
 export function generateBlogArticle(clientId:string,options:{trigger:'scheduled'|'manual';actorId?:string|null;now?:Date}):Promise<BlogResult>{return withAiScope({agent:'blog',clientId},()=>generateBlogArticleUnscoped(clientId,options));}
@@ -169,7 +185,8 @@ async function generateBlogArticleUnscoped(clientId:string,options:{trigger:'sch
  if(!service)return {ok:false,message:'Aucune prestation confirmée : renseignez-les dans l’onglet Photothèque.'};
  const photo=await choosePhoto(clientId,service,new Set(articles.map(a=>a.library_asset_id).filter((x):x is string=>Boolean(x)))).catch(()=>null);
  if(!photo)return {ok:false,message:'Aucune photo publiable lisible pour illustrer l’article : ajoutez des photos dans la photothèque.'};
- const target=pickTargetQuery(await loadOrganicQueries(clientId),{service,clientName:ctx.client.name,usedTitles:articles.map(a=>a.title)});
+ const [organic,priority]=await Promise.all([loadOrganicQueries(clientId),loadPriorityQueries(clientId)]);
+ const target=pickTargetQuery(organic,{service,clientName:ctx.client.name,usedTitles:articles.map(a=>a.title),priority});
  // Registre éditorial (lot 3) : le sujet (prestation + angle, ou requête visée + angle) est réservé avant l'écriture ;
  // un sujet déjà traité sur le blog, même reformulé, ou réservé ailleurs fait passer à l'angle suivant.
  let register:RegisterEntry[];

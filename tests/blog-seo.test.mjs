@@ -61,11 +61,30 @@ test("target query: real related search, highest impressions, never brand, risky
 
 test("wiring: target query passed as untrusted data, SEO retry keeps the best accepted draft, score logged and shown", () => {
   const service = src("lib/blog-agent/service.ts");
-  assert.match(service, /pickTargetQuery\(await loadOrganicQueries\(clientId\)/);
+  assert.match(service, /loadOrganicQueries\(clientId\),loadPriorityQueries\(clientId\)/);
+  assert.match(service, /pickTargetQuery\(organic,\{service,clientName:ctx\.client\.name,usedTitles:articles\.map\(a=>a\.title\),priority\}\)/);
   assert.match(service, /target_query_untrusted:target\.query/);
   assert.match(service, /const checked=checkArticle\(value,ctx\.facts,used\);\n   if\(!checked\.ok\)/, "anti-invention check still runs before any SEO scoring");
   assert.match(service, /if\(audit\.score>=SEO_GOOD_SCORE&&style\.score>=STYLE_GOOD_SCORE\)break;/, "SEO and Copywriter style must both pass before stopping");
   assert.match(service, /action:'blog_agent\.article_written'/);
   assert.match(src("app/(cockpit)/blog/[id]/page.tsx"), /data-blog-seo/);
   assert.match(src("app/api/blog-agent/route.ts"), /note SEO \$\{result\.seoScore\}\/100/);
+});
+
+test("target query: aims where an article can gain (position 4-30), flagged searches first, already top 3 last", () => {
+  const opts = { service: "Démoussage", clientName: "Toiture Exemple", usedTitles: [] };
+  const rows = [
+    { query: "demoussage toiture lyon", clicks: 20, impressions: 300, position: 2 },
+    { query: "demoussage toiture decines", clicks: 0, impressions: 120, position: 14 },
+    { query: "demoussage toiture meyzieu", clicks: 0, impressions: 80, position: 22 },
+  ];
+  assert.equal(seo.pickTargetQuery(rows, opts).query, "demoussage toiture decines", "300 × 0.3 < 120 × 1.5");
+  assert.equal(seo.pickTargetQuery(rows, { ...opts, priority: ["Démoussage toiture Meyzieu"] }).query, "demoussage toiture meyzieu", "flagged by another agent: doubled");
+  assert.equal(seo.targetGain(null), 1);
+  const found = seo.priorityQueries({
+    opportunities: { findings: [{ kind: "emerging_query", key: "couvreur cabestany" }, { kind: "page_drop", key: "https://x.fr/" }, { kind: "emerging_query", key: "https://x.fr/a" }] },
+    adsGapItems: ["« démoussage de toiture décines-charpieu » (116 impressions, position 24,7)", 12, "sans guillemets"],
+  });
+  assert.deepEqual(json(found), ["couvreur cabestany", "démoussage de toiture décines-charpieu"]);
+  assert.deepEqual(json(seo.priorityQueries({})), []);
 });

@@ -150,7 +150,7 @@ test("service: a point that returns no listing at all is 'not measured', never '
 test("retry guard: the most recent failure per search is kept, whatever the read order (no probe every 15 min)", () => {
   const src = readFileSync(new URL("../lib/local-geogrid/service.ts", import.meta.url), "utf8");
   assert.match(src, /\.eq\('action',FAILURE_ACTION\)\.gte\('created_at',since\(2\)\)\.order\('created_at',\{ascending:false\}\)/);
-  assert.match(src, /if\(!lastFailure\.has\(k\)\|\|lastFailure\.get\(k\)!<row\.created_at\)lastFailure\.set\(k,row\.created_at\)/);
+  assert.match(src, /if\(!lastFailure\.has\(k\)\|\|lastFailure\.get\(k\)!<row\.created_at\)\{lastFailure\.set\(k,row\.created_at\);/);
   // Échec il y a 2 h, plus jamais relevé : pas de nouvel essai avant 24 h.
   assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: "2026-11-18T08:00:00Z" }, now), false);
   assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: "2026-11-16T08:00:00Z" }, now), true);
@@ -305,4 +305,15 @@ test("listing pinned far from the competitors (siège, zone de service) → grid
   assert.equal(grid.center.origin, "zone");
   assert.match(g.geogridCenterLabel(grid.center), /zone des concurrents.*placée à 3\d,\d km/);
   assert.match(readFileSync("lib/competitor-ranks/service.ts", "utf8"), /centers\.find\(c=>c\.origin==='zone'\)/);
+});
+
+test("empty Maps search (DataForSEO 40102): no new paid grid before 30 days, provider failures still retried after 24 h", () => {
+  const emptyMeta = { key: "k:entreprise-anti-loirs-occitanie", task: 40102, empty: 1, queue: true, failed: 49 };
+  assert.equal(g.geogridEmptyFailure(emptyMeta), true);
+  assert.equal(g.geogridEmptyFailure({ task: 40200, empty: 0, probe: true }), false);
+  assert.equal(g.geogridEmptyFailure(null), false);
+  const twoDaysAgo = "2026-11-16T10:00:00Z", fortyDaysAgo = "2026-10-09T10:00:00Z";
+  assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: twoDaysAgo, lastFailureEmpty: true }, now), false);
+  assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: twoDaysAgo, lastFailureEmpty: false }, now), true);
+  assert.equal(g.geogridDue({ lastAt: null, lastFailureAt: fortyDaysAgo, lastFailureEmpty: true }, now), true);
 });

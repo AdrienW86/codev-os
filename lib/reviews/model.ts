@@ -277,3 +277,25 @@ export function parseRequestForm(form: FormData, now: Date): { ok: true; value: 
 export const REQUEST_COOLDOWN_DAYS = 180;
 /** Données personnelles des demandes effacées 90 jours après envoi, échec ou annulation. */
 export const REQUEST_RETENTION_DAYS = 90;
+
+/**
+ * Motif lisible d'un relevé interrompu (affiché sur /avis) : la cause est nommée au lieu d'un « relevé interrompu »
+ * muet. Connexion Google (renouvellement du jeton) : type d'erreur du fournisseur ; délai dépassé ; base de données.
+ */
+export function syncFailureLabel(error: unknown): string {
+  const e = error as { kind?: unknown; name?: unknown; message?: unknown } | null;
+  const kinds: Record<string, string> = {
+    revoked: "connexion Google révoquée ou expirée : reconnecter la fiche",
+    expired: "connexion Google expirée : reconnecter la fiche",
+    permission: "accès refusé par Google au renouvellement de la connexion",
+    rate_limited: "Google limite les appels, nouvel essai plus tard",
+    invalid: "réponse de Google invalide au renouvellement de la connexion",
+    unavailable: "Google injoignable au renouvellement de la connexion",
+  };
+  const message = typeof e?.message === "string" ? e.message : "";
+  if (message.startsWith("Credential vault:")) return "identifiants Google illisibles dans le coffre : reconnecter la fiche";
+  if (message.startsWith("Connection provider:") && typeof e?.kind === "string" && kinds[e.kind]) return kinds[e.kind];
+  if (e?.name === "TimeoutError" || e?.name === "AbortError") return "Google ne répond pas (délai dépassé)";
+  if (message === "reviews read" || message === "reviews write") return "relevé interrompu (base de données)";
+  return "relevé interrompu";
+}

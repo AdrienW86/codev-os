@@ -252,3 +252,14 @@ test("lien de demande d'avis : relu sur la fiche du client à chaque relevé, m�
   assert.equal(fake.tables.google_review_settings[0].detected_review_url, "https://search.google.com/local/writereview?placeid=client");
   assert.ok(asked.length > 0 && asked.every((l) => l === LOC), "seule la fiche du client est interrogée");
 });
+
+test("relevé interrompu : la cause est nommée (connexion Google, coffre, délai, base)", () => {
+  const provider = (kind) => Object.assign(new Error(`Connection provider: ${kind}`), { kind });
+  assert.match(model.syncFailureLabel(provider("revoked")), /reconnecter la fiche/);
+  assert.match(model.syncFailureLabel(provider("permission")), /accès refusé/);
+  assert.match(model.syncFailureLabel(Object.assign(new Error("Credential vault: corrupted"), { kind: "corrupted" })), /coffre/);
+  assert.match(model.syncFailureLabel(Object.assign(new Error("x"), { name: "TimeoutError" })), /délai/);
+  assert.match(model.syncFailureLabel(new Error("reviews write")), /base de données/);
+  assert.equal(model.syncFailureLabel(new Error("autre")), "relevé interrompu");
+  assert.equal(model.syncFailureLabel(null), "relevé interrompu");
+});

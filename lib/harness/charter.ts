@@ -24,7 +24,7 @@ export type HarnessTrigger =
 export type HarnessAgentId =
   | "director" | "architect" | "app-audit" | "report" | "client-bilan" | "billing"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
-  | "seo" | "gbp-profile" | "monitoring" | "reviews" | "social-comments"
+  | "seo" | "gbp-profile" | "local-citations" | "monitoring" | "reviews" | "social-comments"
   | "google-ads" | "conversion-tracking"
   | "leads"
   | "prospection" | "prospection-writer" | "prospection-email" | "newsletter" | "copywriter" | "fact-check" | "editorial-review"
@@ -166,6 +166,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Lecture de la fiche (Business Information API, lecture seule)", "Distance entre l’épingle Maps et l’adresse déclarée (géocodage de la Géoplateforme IGN)", "Téléphone et site comparés à la fiche client CODE-V OS", "Horaires, description, catégories secondaires, services et statut d’ouverture", "Modifications proposées ou appliquées par Google à vérifier", "Incident dédoublonné et correction proposée par écart, fermés dès que la fiche est corrigée"],
     never: ["Ne modifie jamais la fiche Google", "Ne conclut jamais qu’un champ est absent quand la lecture a échoué", "Ne rédige aucune description : il signale le manque"],
     triggers: [{ kind: "step", step: "gbp_profile" }, { kind: "manual" }], clientSettings: "Publications → canal Google Business Profile du client",
+  },
+  {
+    id: "local-citations", name: "Agent Citations locales", team: "site", expertise: "Consultant en référencement local (citations et cohérence NAP)",
+    mission: "Chaque mois, vérifier que le client est présent sur les principaux annuaires français (PagesJaunes, Yelp, Mappy, 118 712, Cylex, Hoodspot) avec le même nom et le même téléphone que sa fiche Google.",
+    does: ["Une recherche Google « site:annuaire \"nom\" ville » par annuaire (DataForSEO, dans le plafond mensuel existant)", "Présence d’une fiche au nom du client", "Téléphone affiché comparé à celui de la fiche Google", "Incident et correction proposée par écart, fermés quand les annuaires sont de nouveau cohérents"],
+    never: ["Ne crée, ne revendique ni ne modifie aucune fiche d’annuaire", "Ne conclut jamais « absent » quand la recherche a échoué", "Ne lance aucune recherche au-delà du plafond DataForSEO"],
+    triggers: [{ kind: "step", step: "local_citations" }, { kind: "manual" }], clientSettings: "Fiche Google du client (référence nom, ville, téléphone) ; plafond DataForSEO dans Paramètres",
   },
   {
     id: "monitoring", name: "Agent Monitoring", team: "site", expertise: "Ingénieur fiabilité (SRE)", registryType: "monitoring",

@@ -14,7 +14,7 @@ Objectif : CODE-V OS fonctionne comme une agence autonome, chaque agent étant u
 
 ## Équipes
 
-Pilotage (Chef de projet, Architecte IA, Rapport, Facturation) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Fiche Google, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md` ; Messages et commentaires) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
+Pilotage (Chef de projet, Architecte IA, Rapport, Facturation) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Fiche Google, Citations locales, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md` ; Messages et commentaires) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
 
 L’ancien « Agent Automatisation » n’a jamais eu d’exécution : il n’a pas de charte.
 
@@ -142,3 +142,14 @@ une demande de devis, de prix, de disponibilité ou de rappel passe en alerte fo
 n'est conservé (compteurs et liens). Incidents « publications » `social-comments:<client>:<code>`, fermés seulement
 après une lecture complète. Instagram peut exiger la permission `instagram_manage_comments` : sans elle, les posts
 Instagram sont « non lus » et rien n'est conclu. Ne répond jamais.
+
+## Agent Citations locales
+
+Équipe Site et SEO, sans IA. Étape `local_citations` : un client par passage, tous les 30 jours (nouvel essai 24 h après
+un échec), clients ayant une fiche Google. Une recherche Google « site:annuaire "nom" ville » par annuaire (PagesJaunes,
+Yelp, Mappy, 118 712, Cylex, Hoodspot) via DataForSEO SERP, soit 6 recherches dans le plafond mensuel existant (agent
+`local-citations` du compteur). Référence nom / ville / téléphone : dernier relevé de l'Agent Fiche Google, sinon la fiche
+client. Écarts : absent de PagesJaunes (moyen), absent d'au moins 3 autres annuaires (faible), téléphone différent de la
+référence (moyen). Une recherche ratée = annuaire « non vérifié », jamais « absent ». Instantané `metric_snapshots`
+provider `local-citations`, incidents « seo » `local-citations:<client>:<code>`. Ne crée ni ne modifie aucune fiche.
+Sans `DATAFORSEO_LOGIN` / `DATAFORSEO_PASSWORD`, l'étape est désactivée.

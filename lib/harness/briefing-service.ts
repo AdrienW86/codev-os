@@ -128,6 +128,9 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
     const rivals = ranks ? ranksSignals(ranks, ctx.now).facts.filter((fact) => /^(Auction Insights|Annonceurs)/.test(fact.statement)) : [];
     return { facts: [...base.facts, ...rivals], gaps: base.gaps };
   },
+  "local-citations": async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
+    scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "local-citations").gte("fetched_at", since(40)), clientId)
+      .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Annuaires", 35),
   "social-comments": async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
     scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "social-comments").gte("fetched_at", since(30)), clientId)
       .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Commentaires des réseaux", 2),

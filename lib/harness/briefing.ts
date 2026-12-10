@@ -385,3 +385,19 @@ export function directorSignals(rows: readonly IncidentRow[]): BriefingSignals {
     ? { facts: [{ statement: `${plural(open.length, "écart ouvert", "écarts ouverts")} par le contrôle quotidien des clients.`, at: latest(open.map((row) => row.detected_at)), href: "/agents" }], gaps: [] }
     : { facts: [], gaps: [] };
 }
+
+export type AuditSnapshotRow = { fetched_at: string; data: unknown };
+/**
+ * Agents d'audit sans IA (Mesure des conversions, Fiche Google…) : dernier contrôle archivé dans metric_snapshots
+ * ({ score, findings }). Aucun contrôle sur `staleDays` jours = manque, jamais « conforme ».
+ */
+export function auditSnapshotSignals(rows: readonly AuditSnapshotRow[] | null, now: Date, label: string, staleDays = 3): BriefingSignals {
+  if (!rows) return { facts: [], gaps: [`${label} : relevé illisible.`] };
+  const [last] = rows;
+  if (!last || !withinDays(last.fetched_at, now, staleDays)) return { facts: [], gaps: [`${label} : aucun contrôle sur ${staleDays} jours.`] };
+  const data = last.data && typeof last.data === "object" ? last.data as { score?: unknown; findings?: unknown } : {};
+  const findings = Array.isArray(data.findings) ? data.findings.filter((f): f is { title: string; severity: string } => Boolean(f) && typeof (f as { title?: unknown }).title === "string") : [];
+  const score = typeof data.score === "number" ? ` (score ${data.score}/100)` : "";
+  const facts: BriefingFact[] = [{ statement: findings.length ? `${label}${score} : ${findings.length} écart(s), dont ${findings.slice(0, 3).map((f) => f.title).join(" ; ")}.` : `${label}${score} : aucun écart.`, at: last.fetched_at }];
+  return { facts, gaps: [] };
+}

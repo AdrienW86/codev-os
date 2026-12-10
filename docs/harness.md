@@ -14,7 +14,7 @@ Objectif : CODE-V OS fonctionne comme une agence autonome, chaque agent étant u
 
 ## Équipes
 
-Pilotage (Chef de projet, Architecte IA, Rapport) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
+Pilotage (Chef de projet, Architecte IA, Rapport) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md`) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
 
 L’ancien « Agent Automatisation » n’a jamais eu d’exécution : il n’a pas de charte.
 
@@ -98,3 +98,16 @@ Le pipeline qui fonctionne est conservé (préparation par lot un mois à l'avan
 - **Constats** (`evaluateArchitect`, pur, 8 au plus) : plafond du mois dépassé au rythme actuel, agent qui fait 40 % ou plus de la dépense, boucle d'appels (4 appels ou plus dans une heure, 3 heures ou plus), réponses arrêtées au même nombre de jetons (tronquées), échecs répétés (3 ou plus), propositions en double, propositions en attente depuis plus de 30 jours, agent planifié en échec ou sans activité depuis 14 jours. Chaque constat a une proposition par défaut issue de la règle.
 - **IA** : un seul appel par revue (famille stratégie, réflexion `low`, 1 500 jetons de sortie au plus, budget du client) qui réécrit les propositions à partir des constats et des chartes des agents concernés. Une proposition n'est retenue que si elle vise un constat connu et si ses montants, pourcentages et son effet attendu reprennent les mesures ; sinon la proposition de la règle reste. IA indisponible ou plafond atteint : propositions des règles.
 - **Sorties** : rapport archivé dans `metric_snapshots` (provider `ai-architect`, metric `weekly`) ; une recommandation « À valider » par constat, portée par l'Agent Rapport du registre (Rapport en pause = Architecte en pause), titre « Architecte IA : … ». Aucune migration.
+
+## Agent Mesure des conversions
+
+Équipe Publicité, sans IA. Étape `conversion_tracking` : un client par passage, une fois par jour dès 6 h (Paris), pour
+les clients qui ont un site et Google Ads ou des demandes de devis suivies. Lit la page d'accueil et ses scripts, le
+conteneur Google Tag Manager publié (`gtm.js`, public), le compte Google Ads en lecture seule (identifiant de suivi,
+actions de conversion actives, clics et conversions sur 30 jours) et les demandes de l'Agent Leads (gclid, import).
+Règles pures dans `lib/conversion-tracking/model.ts` ; relevé dans `metric_snapshots` (provider `conversion-tracking`,
+aucune migration). Écarts : balise Ads absente ou d'un autre compte, aucune action de conversion, 0 conversion malgré
+de vraies demandes (avec indice « consentement refusé par défaut »), aucune demande reçue malgré les clics, gclid non
+transmis, import des demandes coupé, GA4 absent ou non relié. Chaque écart moyen ou fort ouvre un incident « ads »
+dédoublonné (`conversion-tracking:<client>:<code>`), résolu seulement par un contrôle réellement passé. Ne modifie
+jamais le site, Tag Manager ni Google Ads. Lancement manuel : « Vérifier la mesure des conversions ».

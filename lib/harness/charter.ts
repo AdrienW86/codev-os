@@ -25,7 +25,7 @@ export type HarnessAgentId =
   | "director" | "architect" | "report" | "client-bilan"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
   | "seo" | "monitoring" | "reviews"
-  | "google-ads"
+  | "google-ads" | "conversion-tracking"
   | "leads"
   | "prospection" | "prospection-writer" | "prospection-email" | "newsletter" | "copywriter" | "fact-check" | "editorial-review"
   | "veille" | "competitor-watch";
@@ -166,6 +166,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Analyse coûts / conversions", "Termes de recherche et mots-clés négatifs", "Budget et part d’impressions", "Comportement des visiteurs payants (Google Analytics)"],
     never: ["Ne modifie aucune campagne sans validation explicite", "Ne propose aucune hausse de budget sans coût par lead mesuré"],
     triggers: [{ kind: "run", runType: "ads.monitor" }, { kind: "manual" }], clientSettings: "Campagnes publicitaires → contexte du client",
+  },
+  {
+    id: "conversion-tracking", name: "Agent Mesure des conversions", team: "publicite", expertise: "Spécialiste du suivi des conversions (Google Tag Manager, Google Ads, Google Analytics 4)",
+    mission: "Vérifier chaque jour que ce que le client paie en publicité est bien mesuré : bonne balise Google Ads sur le site, actions de conversion actives, conversions comptées quand de vraies demandes arrivent, identifiant de clic transmis, Google Analytics 4 présent et relié.",
+    does: ["Lecture de la page d’accueil du site, de ses scripts et du conteneur Google Tag Manager publié", "Contrôle de la balise Google Ads (compte du client ou compte administrateur multicompte) et du mode de consentement", "Actions de conversion actives, clics et conversions Google Ads sur 30 jours (lecture seule)", "Rapprochement avec les demandes reçues par l’Agent Leads et leur identifiant de clic (gclid)", "Contrôle de l’import des demandes qualifiées dans Google Ads", "Incident dédoublonné et correction proposée par écart, fermés dès que la mesure est rétablie"],
+    never: ["Ne modifie jamais le site, Google Tag Manager, Google Ads ni aucun réglage", "N’alerte jamais sans mesure : un contrôle qui n’a pas pu tourner est « non vérifié »", "Ne présente jamais une balise trouvée comme une conversion qui fonctionne"],
+    triggers: [{ kind: "step", step: "conversion_tracking" }, { kind: "manual" }], clientSettings: "Campagnes publicitaires (compte Google Ads) et Demandes de devis → réglages du client",
   },
   {
     id: "leads", name: "Agent Leads", team: "commercial", expertise: "Commercial sédentaire senior du bâtiment (traitement des demandes de devis)",

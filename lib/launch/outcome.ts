@@ -81,7 +81,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "site-health": return null;
     case "monitoring": return clientId ? `/clients/${clientId}?tab=health` : null;
     case "seo-analyze": return clientId ? `/recommendations?clientId=${clientId}` : "/recommendations";
-    case "ads-monitor": return q("/advertising");
+    case "ads-monitor": case "conversion-tracking": return q("/advertising");
     case "veille": return "/news";
     case "prospection": case "prospection-email": case "prospection-writer": return "/acquisition";
     case "leads": return q("/leads");

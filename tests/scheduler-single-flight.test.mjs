@@ -7,7 +7,7 @@ import { load, src, json } from "./helpers/ts-load.mjs";
 import { createFakeSupabase } from "./helpers/fake-supabase.mjs";
 
 const SECRET = "cron-secret-0123456789abcdef-XYZ";
-const STEPS = ["whatsapp_exports", "automations", "publication_auto_approval", "publication_delivery_prepare", "publication_delivery_send", "qonto_payments", "daily_audit", "push", "harness_control", "auto_decisions", "monthly_client_reports", "leads", "acquisition_send", "acquisition_writer", "search_console", "google_analytics", "local_seo", "local_competition", "local_geogrid", "competitor_strategy", "ai_mode", "google_reviews", "competitor_watch", "ai_architect", "lighthouse", "whatsapp", "visual_agent", "media_intelligence", "publication_preparation", "publication_photo", "publication_stats", "blog_agent", "acquisition_discovery", "video_agent", "site_health"];
+const STEPS = ["whatsapp_exports", "automations", "publication_auto_approval", "publication_delivery_prepare", "publication_delivery_send", "qonto_payments", "daily_audit", "push", "harness_control", "auto_decisions", "monthly_client_reports", "leads", "acquisition_send", "acquisition_writer", "search_console", "google_analytics", "local_seo", "local_competition", "local_geogrid", "competitor_strategy", "ai_mode", "google_reviews", "competitor_watch", "ai_architect", "lighthouse", "whatsapp", "visual_agent", "media_intelligence", "publication_preparation", "publication_photo", "publication_stats", "blog_agent", "acquisition_discovery", "video_agent", "site_health", "conversion_tracking"];
 const minutesAgo = m => new Date(Date.now() - m * 60_000).toISOString();
 
 function routeWith(fake, { env = { CRON_SECRET: SECRET }, slow } = {}) {
@@ -55,6 +55,7 @@ function routeWith(fake, { env = { CRON_SECRET: SECRET }, slow } = {}) {
     "@/lib/competitor-watch/service": { runCompetitorWatchTick: mark("competitor_watch", { disabled: "agent", reports: 0, failed: 0, pending: 0, recommendations: 0, anonymized: 0, ai: 0 }) },
     "@/lib/architect/service": { runArchitectTick: mark("ai_architect", { disabled: "agent", reports: 0, findings: 0, recommendations: 0, ai: 0, failed: 0, pending: 0 }) },
     "@/lib/site-health/service": { runSiteHealthTick: mark("site_health", { disabled: "migration", checked: 0, failed: 0, pending: 0, alerts: 0, resolved: 0 }) },
+    "@/lib/conversion-tracking/service": { runConversionTrackingTick: mark("conversion_tracking", { checked: 0, failed: 0, pending: 0, alerts: 0, resolved: 0 }) },
     "@/lib/publications/stats/service": { collectPublicationStats: mark("publication_stats", { disabled: "migration", due: 0, ok: 0, unsupported: 0, failed: 0 }) },
     "@/lib/publications/photo-agent/service": { runPhotoAgentTick: mark("publication_photo", { disabled: "migration", candidates: 0, generated: 0, skipped: 0, failed: 0, budget: 0 }) },
   }, { process: { env }, console: capture });
@@ -84,7 +85,7 @@ test("tick: valid trigger runs every step once and writes a finished heartbeat; 
   assert.ok(row.finished_at); assert.equal(row.ok, true); assert.equal(row.last_success_at, row.finished_at);
   assert.deepEqual(json(Object.fromEntries(Object.entries(row.steps).map(([k, v]) => [k, v.status]))), {
     whatsapp_exports: "ok", automations: "ok", publication_auto_approval: "disabled", publication_delivery_prepare: "disabled", publication_delivery_send: "disabled", qonto_payments: "disabled", daily_audit: "ok", push: "disabled",
-    harness_control: "ok", auto_decisions: "ok", monthly_client_reports: "ok", leads: "disabled", acquisition_send: "ok", acquisition_writer: "ok", search_console: "disabled", google_analytics: "disabled", local_seo: "disabled", local_competition: "disabled", local_geogrid: "disabled", competitor_strategy: "ok", ai_mode: "disabled", google_reviews: "disabled", competitor_watch: "disabled", ai_architect: "disabled", lighthouse: "disabled", whatsapp: "disabled", visual_agent: "ok", media_intelligence: "ok", publication_preparation: "disabled", publication_photo: "disabled", publication_stats: "disabled", blog_agent: "ok", acquisition_discovery: "ok", video_agent: "ok", site_health: "disabled" });
+    harness_control: "ok", auto_decisions: "ok", monthly_client_reports: "ok", leads: "disabled", acquisition_send: "ok", acquisition_writer: "ok", search_console: "disabled", google_analytics: "disabled", local_seo: "disabled", local_competition: "disabled", local_geogrid: "disabled", competitor_strategy: "ok", ai_mode: "disabled", google_reviews: "disabled", competitor_watch: "disabled", ai_architect: "disabled", lighthouse: "disabled", whatsapp: "disabled", visual_agent: "ok", media_intelligence: "ok", publication_preparation: "disabled", publication_photo: "disabled", publication_stats: "disabled", blog_agent: "ok", acquisition_discovery: "ok", video_agent: "ok", site_health: "disabled", conversion_tracking: "ok" });
   assert.doesNotMatch(JSON.stringify([res, fake.tables, logs]), new RegExp(SECRET), "the secret never appears in the response, the heartbeat or the logs");
   // Le passage suivant (une minute plus tard) reprend la ligne terminée.
   const again = await route.GET(request(`Bearer ${SECRET}`));

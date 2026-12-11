@@ -118,6 +118,14 @@ test("Search Analytics: property URL-encoded, web type, consolidated data, row l
   const body = JSON.parse(calls[0].init.body);
   assert.deepEqual(body, { startDate: "2026-10-01", endDate: "2026-10-07", dimensions: ["date"], type: "web", dataState: "final", rowLimit: 25000 });
   assert.equal(calls[0].init.headers.Authorization, "Bearer ya29.token");
+  // Fonctions IA de Google : portée transmise telle quelle ; regroupement ou filtre par requête refusé avant l'appel.
+  await provider.searchAnalytics("sc-domain:exemple.fr", { startDate: "2026-10-01", endDate: "2026-10-07", dimensions: ["date"], scope: "generativeAi" }, { fetchImpl, accessToken: async () => "t" });
+  assert.equal(JSON.parse(calls.at(-1).init.body).scope, "generativeAi");
+  const before = calls.length;
+  await assert.rejects(provider.searchAnalytics("sc-domain:exemple.fr", { startDate: "2026-10-01", endDate: "2026-10-07", dimensions: ["query"], scope: "generativeAi" }, { fetchImpl, accessToken: async () => "t" }), (error) => error.kind === "blocked");
+  await assert.rejects(provider.searchAnalytics("sc-domain:exemple.fr", { startDate: "2026-10-01", endDate: "2026-10-07", dimensions: ["page"], filters: [{ dimension: "query", expression: "x" }], scope: "generativeAi" }, { fetchImpl, accessToken: async () => "t" }), (error) => error.kind === "blocked");
+  await assert.rejects(provider.searchAnalytics("sc-domain:exemple.fr", { startDate: "2026-10-01", endDate: "2026-10-07", dimensions: ["date"], scope: "other" }, { fetchImpl, accessToken: async () => "t" }), (error) => error.kind === "blocked");
+  assert.equal(calls.length, before);
   await assert.rejects(provider.searchAnalytics("https://exemple.fr", { startDate: "2026-10-01", endDate: "2026-10-07", dimensions: ["date"] }, { fetchImpl, accessToken: async () => "t" }), (error) => error.kind === "blocked");
   await assert.rejects(provider.searchAnalytics("sc-domain:exemple.fr", { startDate: "2026-10-01", endDate: "2026-10-07", dimensions: ["date"] }, { fetchImpl, env: {} }), (error) => error.kind === "not_configured");
 });
@@ -136,8 +144,8 @@ test("OAuth credentials: dedicated client first, Business Profile client reused 
 
 // ——— OAuth ———
 
-function harness({ tables = {}, google = {} } = {}) {
-  const fake = createFakeSupabase({ client_connections: [], integration_credential_secrets: [], integration_oauth_states: [], ...tables });
+function harness({ tables = {}, google = {}, failOn } = {}) {
+  const fake = createFakeSupabase({ client_connections: [], integration_credential_secrets: [], integration_oauth_states: [], ...tables }, { failOn });
   const keyring = config.searchConsoleKeyring(env);
   const requests = [];
   const fetchImpl = async (url, init) => {
@@ -265,6 +273,16 @@ test("revoked access (invalid_grant) marks the connection revoked; disconnect de
 function analyticsFor(property, today) {
   return (url, body) => {
     assert.ok(url.includes(encodeURIComponent(property)), "requête limitée à la propriété du client");
+    if (body.scope === "generativeAi") {
+      assert.deepEqual(body.dimensions, ["date"]);
+      // IA de Google : 1 clic / 20 impressions par jour, sauf le 2026-10-05 (absent → 0).
+      const rows = [];
+      for (let d = new Date(`${body.startDate}T00:00:00Z`); d.toISOString().slice(0, 10) <= body.endDate; d.setUTCDate(d.getUTCDate() + 1)) {
+        const date = d.toISOString().slice(0, 10);
+        if (date !== "2026-10-05") rows.push({ keys: [date], clicks: 1, impressions: 20, ctr: 0.05 });
+      }
+      return json(200, { rows });
+    }
     if (body.dimensions[0] === "date") {
       if (body.endDate === today) return json(200, { rows: [{ keys: ["2026-10-08"], clicks: 1, impressions: 10, ctr: 0.1, position: 5 }] });
       // 2026-10-04 absent : jour sans impression → 0.
@@ -304,11 +322,56 @@ test("sync: one client's property only, aligned on consolidated data, zero-fille
   const history = h.fake.tables.search_console_daily_metrics;
   assert.equal(history.length, 14);
   assert.ok(history.every((row) => row.client_id === CLIENT_A && row.property === "sc-domain:exemple.fr"));
+  // Clics venus de l'IA de Google : totaux de la période, jour absent = 0, rangés avec l'historique quotidien.
+  assert.deepEqual(plain(snapshot.ai), { totals: { clicks: 6, impressions: 120, ctr: 0.05 }, previousTotals: { clicks: 7, impressions: 140, ctr: 0.05 }, days: 7, previousDays: 7 });
+  assert.deepEqual(plain(snapshot.sections.ai), { ok: true });
+  assert.deepEqual([history.find((row) => row.date === "2026-10-05").ai_clicks, history.find((row) => row.date === "2026-10-05").ai_impressions], [0, 0]);
+  assert.equal(history.find((row) => row.date === "2026-10-06").ai_clicks, 1);
   // Seconde synchronisation : remplacement, jamais de doublon.
   await sync.syncSearchConsole(CLIENT_A, { start: "2026-10-05", end: "2026-10-11" }, "manual", h.deps);
   assert.equal(h.fake.tables.search_console_daily_metrics.length, 14);
   assert.equal(h.fake.tables.metric_snapshots.length, 1);
   assert.deepEqual(synced.at(-1), [CLIENT_A, "search-console", null]);
+});
+
+test("sync: AI data never before 18 May 2026, and an AI failure never blocks the rest nor erases known AI figures", async () => {
+  const base = analyticsFor("sc-domain:exemple.fr", "2026-10-11");
+  const aiRequests = [];
+  let aiFails = false;
+  const h = harness({ google: { analytics: (url, body) => {
+    if (body.scope === "generativeAi") { aiRequests.push(body); if (aiFails) return json(400, { error: { status: "INVALID_ARGUMENT" } }); }
+    return base(url, body);
+  } } });
+  await connect(h);
+  h.fake.tables.client_connections.push({ id: "c-a", client_id: CLIENT_A, provider: "search-console", scope: "client", status: "configured", metadata: { property: "sc-domain:exemple.fr" } });
+  // Période à cheval sur le 18 mai : appel IA à partir du 18 mai seulement ; période précédente entièrement antérieure : aucun appel.
+  const early = await sync.syncSearchConsole(CLIENT_A, { start: "2026-05-11", end: "2026-05-24" }, "manual", h.deps);
+  assert.equal(early.ok, true, JSON.stringify(early));
+  assert.equal(aiRequests.length, 1);
+  assert.equal(aiRequests[0].startDate, "2026-05-18");
+  assert.deepEqual(plain(early.snapshot.ai), { totals: { clicks: 7, impressions: 140, ctr: 0.05 }, previousTotals: { clicks: 0, impressions: 0, ctr: null }, days: 7, previousDays: 0 });
+  const may = (date) => h.fake.tables.search_console_daily_metrics.find((row) => row.date === date);
+  assert.equal(may("2026-05-17").ai_clicks, null, "avant le 18 mai : non disponible, pas zéro");
+  assert.equal(may("2026-05-18").ai_clicks, 1);
+  // Échec du relevé IA : synchronisation réussie, valeurs IA déjà connues conservées, bloc signalé.
+  aiFails = true;
+  const failed = await sync.syncSearchConsole(CLIENT_A, { start: "2026-05-11", end: "2026-05-24" }, "manual", h.deps);
+  assert.equal(failed.ok, true);
+  assert.equal(failed.snapshot.ai, null);
+  assert.equal(failed.snapshot.sections.ai.ok, false);
+  assert.match(failed.warning, /ai/);
+  assert.equal(may("2026-05-18").ai_clicks, 1);
+});
+
+test("sync: AI columns not migrated yet, the classic history is still written", async () => {
+  const h = harness({ google: { analytics: analyticsFor("sc-domain:exemple.fr", "2026-10-11") },
+    failOn: (table, op, payload) => table === "search_console_daily_metrics" && op === "upsert" && Array.isArray(payload) && "ai_clicks" in payload[0] ? { code: "PGRST204", message: "column ai_clicks not found" } : false });
+  await connect(h);
+  h.fake.tables.client_connections.push({ id: "c-a", client_id: CLIENT_A, provider: "search-console", scope: "client", status: "configured", metadata: { property: "sc-domain:exemple.fr" } });
+  const result = await sync.syncSearchConsole(CLIENT_A, { start: "2026-10-05", end: "2026-10-11" }, "manual", h.deps);
+  assert.equal(result.ok, true);
+  assert.equal(h.fake.tables.search_console_daily_metrics.length, 14);
+  assert.equal(h.fake.tables.search_console_daily_metrics.some((row) => "ai_clicks" in row), false);
 });
 
 test("sync: no property, no connection and quota errors never produce data", async () => {
@@ -349,4 +412,11 @@ test("report line: totals over the report period, comparison only when the previ
   assert.match(partial[0], /10 clics, 500 impressions, CTR 2,0 %, position moyenne 8,0\.$/);
   assert.match(partial[1], /5 jours sur 7/);
   assert.deepEqual(plain(build.searchConsoleReportLines({ property: "sc-domain:exemple.fr", days: [] }, { start: "2026-09-08", end: "2026-09-14" })), []);
+  // Clics venus de l'IA de Google : ligne seulement si relevés ; jours non relevés jamais comptés comme zéro.
+  const withAi = days.map((row) => ({ ...row, aiClicks: row.date >= "2026-09-08" ? 1 : 0, aiImpressions: 50 }));
+  const aiLines = build.searchConsoleReportLines({ property: "sc-domain:exemple.fr", days: withAi }, { start: "2026-09-08", end: "2026-09-14" });
+  assert.match(aiLines[1], /^Clics venus de l’IA de Google .*: 7 clics, 350 impressions \(\+0 %\), CTR 2,00 %\.$/);
+  const partialAi = withAi.map((row) => row.date >= "2026-09-12" ? { ...row, aiClicks: null, aiImpressions: null } : row);
+  assert.match(build.searchConsoleReportLines({ property: "sc-domain:exemple.fr", days: partialAi }, { start: "2026-09-08", end: "2026-09-14" })[1], /4 clics, 200 impressions, CTR 2,00 % \(relevé sur 4 jours sur 7\)\.$/);
+  assert.equal(build.searchConsoleReportLines({ property: "sc-domain:exemple.fr", days }, { start: "2026-09-08", end: "2026-09-14" }).some((line) => line.includes("IA")), false);
 });

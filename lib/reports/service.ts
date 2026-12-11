@@ -74,11 +74,15 @@ async function gatherSearchConsoleHistory(clientId: string, period: Period): Pro
   const property = normalizeProperty((connection?.metadata as Record<string, unknown> | null)?.property);
   if (!property) return null;
   const length = dayCount(period);
-  const { data, error: historyError } = await supabase.from("search_console_daily_metrics").select("date,clicks,impressions,position").eq("client_id", clientId).eq("property", property)
+  const history = (columns: string) => supabase.from("search_console_daily_metrics").select(columns).eq("client_id", clientId).eq("property", property)
     .gte("date", addDays(period.start, -length)).lte("date", period.end).order("date", { ascending: true }).limit(800);
+  type Day = { date: string; clicks: number; impressions: number; position: number | null; ai_clicks?: number | null; ai_impressions?: number | null };
+  let result = await history("date,clicks,impressions,position,ai_clicks,ai_impressions");
+  // Colonnes IA absentes (migration 20261247000000 non appliquée) : rapport sans la ligne IA plutôt qu'en échec.
+  if (result.error) result = await history("date,clicks,impressions,position");
   // Table absente (migration non appliquée) : le rapport se génère sans section Search Console plutôt que d'échouer.
-  if (historyError) return null;
-  return { property, days: (data ?? []).map((row) => ({ date: row.date, clicks: row.clicks, impressions: row.impressions, position: row.position })) };
+  if (result.error) return null;
+  return { property, days: ((result.data ?? []) as unknown as Day[]).map((row) => ({ date: row.date, clicks: row.clicks, impressions: row.impressions, position: row.position, aiClicks: row.ai_clicks ?? null, aiImpressions: row.ai_impressions ?? null })) };
 }
 
 export type GenerateResult = { status: "created" | "updated" | "frozen"; id: string; version: number };

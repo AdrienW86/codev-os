@@ -6,7 +6,7 @@ import {OAUTH_VIEW_COOKIE} from "@/lib/publications/oauth/model";
 import {requireAdmin} from "@/lib/require-admin";
 import {isPublicationUuid} from "@/lib/publications/validation";
 import {assignPublicationAccountToChannel,disconnectConnection} from "@/lib/publications/connections/service";
-import {startOAuth,verifyConnection} from "@/lib/publications/oauth/service";
+import {connectBuffer,startOAuth,verifyConnection} from "@/lib/publications/oauth/service";
 
 // Publication connections (Lot 4.3 P9): thin admin wrappers. The browser only sends the project, the platform /
 // provider and an account id; the server resolves the client and re-checks everything through the RPCs.
@@ -40,5 +40,12 @@ export async function startOAuthAction(_state:ConnectionActionState,form:FormDat
 // « Vérifier la connexion »: refresh when needed, validation and resync, on explicit request only.
 export async function verifyConnectionAction(_state:ConnectionActionState,form:FormData):Promise<ConnectionActionState>{
  await requireAdmin();const project=form.get("project_id");const result=await verifyConnection(project,form.get("provider"));
+ refresh(project);return result;
+}
+// « Connecter Buffer » : la clé API du compte Buffer du client est envoyée une seule fois au serveur (formulaire, jamais dans
+// une URL), vérifiée chez Buffer puis rangée chiffrée dans le coffre. Elle n'est jamais renvoyée au navigateur.
+export async function connectBufferAction(_state:ConnectionActionState,form:FormData):Promise<ConnectionActionState>{
+ await requireAdmin();const project=form.get("project_id"),key=form.get("api_key");
+ const result=await connectBuffer(project,typeof key==="string"?key.trim():null);
  refresh(project);return result;
 }

@@ -40,7 +40,9 @@ export type AuditExtras = { pendingImages: number; pendingRecommendations: numbe
   /** Demandes de devis reçues depuis plus d'une heure, sans aucune réponse au prospect (30 derniers jours). */
   leadsWaiting?: number;
   /** État des paiements lu dans Qonto (factures clients) ; absent si Qonto n'est pas relié ou le client pas rapproché. */
-  payment?: ClientPaymentSummary | null };
+  payment?: ClientPaymentSummary | null;
+  /** Devis ou factures préparés dans Qonto (brouillons ou création refusée) en attente de ta validation. */
+  billingDrafts?: number };
 
 /** Ce qu'il faut faire pour débloquer une ligne : un réglage (lien direct) ou une relance de l'agent (un clic). */
 function fixFor(clientId: string, line: ServiceLine): AuditFix | null {
@@ -74,6 +76,9 @@ export function auditClient(client: { id: string; name: string }, lines: readonl
   if (extras.payment?.state === "late") problems.push({ id: "payment", label: "Paiement en retard",
     severity: extras.payment.maxDaysLate > QONTO_LATE_BLOCKING_DAYS ? "blocked" : "watch",
     fix: { kind: "link", href: `/finance?client=${client.id}#paiements`, label: "Voir les factures" }, detail: paymentDetail(extras.payment) });
+  if (extras.billingDrafts) problems.push({ id: "billing", label: "Facturation à valider", severity: "watch",
+    fix: { kind: "link", href: `/finance?client=${client.id}#facturation`, label: "Valider et envoyer" },
+    detail: `${extras.billingDrafts} devis ou facture${extras.billingDrafts > 1 ? "s" : ""} Qonto en brouillon, à relire puis valider d'un clic.` });
   // Les blocages d'abord, puis le reste dans l'ordre des services.
   problems.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "blocked" ? -1 : 1));
   return { clientId: client.id, name: client.name, problems, running: lines.filter((line) => line.state === "autonomous").length };

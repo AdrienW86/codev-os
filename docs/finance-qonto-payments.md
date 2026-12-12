@@ -25,3 +25,19 @@ factures émises directement dans Qonto.
 - La clé API Qonto donne aussi des droits d'écriture sur les factures ; c'est le code qui se limite à la lecture.
   Les virements restent protégés par l'authentification forte Qonto.
 - Paiements partiels et avoirs non pris en compte : une facture est payée ou non payée selon Qonto.
+
+# Étape 3 : devis et factures créés depuis CODE-V OS
+
+- `lib/finance/qonto-billing.ts` : crée dans Qonto un client (si absent), un **brouillon** de facture (`POST /v2/client_invoices`)
+  ou de devis (`POST /v2/quotes`). Clé `X-Qonto-Idempotency-Key` = identifiant local : une relance ne crée pas de doublon.
+- Validation par l'administrateur, d'un clic dans /finance : facture finalisée (`/finalize`, numéro définitif) puis envoyée
+  (`/send`) à l'e-mail du client ; devis envoyé (`/v2/quotes/{id}/send`). Un brouillon peut être supprimé ; un document validé jamais.
+- Factures du mois : si « Préparer chaque 1er du mois » est coché, l'étape `qonto_payments` crée le 1er (Paris) une facture
+  brouillon par client à partir de ses contrats **mensuels actifs** (une seule par client et par mois). L'audit de midi
+  signale les brouillons à valider.
+- Réglages (table `finance_qonto_settings`) : écritures coupées par défaut, TVA (fraction Qonto « 0.2 »), mention
+  d'exonération, conditions de paiement, délais. Jamais de virement, de marquage « payé » ni d'annulation automatique.
+- Mise en route : appliquer `20261244000000_finance_qonto_documents.sql`, puis cocher « Autoriser CODE-V OS… » dans /finance.
+- Formats vérifiés d'après la documentation Qonto et le client open source qontoctl 3.0.1 ; docs.qonto.com n'est pas joignable
+  depuis l'environnement cloud. Toute erreur de format est affichée telle que Qonto la renvoie, sur le document concerné.
+- Récurrence native Qonto (`/v2/recurring_invoices`, envoi automatique) non utilisée : chaque facture passe par ta validation.

@@ -49,7 +49,7 @@ export function parseQontoInvoice(raw: unknown, syncedAt: string): ParsedQontoIn
   const client = (invoice.client && typeof invoice.client === "object" ? invoice.client : null) as Record<string, unknown> | null;
   const currency = text((invoice.total_amount as { currency?: unknown } | null)?.currency, 3) ?? text(invoice.currency, 3) ?? "EUR";
   return {
-    qonto_id: id, number: text(invoice.number, 100), status,
+    qonto_id: id, number: text(invoice.number, 100) ?? text(invoice.invoice_number, 100), status,
     qonto_client_id: text(client?.id, 100) ?? text(invoice.client_id, 100),
     qonto_client_name: qontoClientName(client),
     qonto_client_email: text(client?.email, 320)?.toLowerCase() ?? null,

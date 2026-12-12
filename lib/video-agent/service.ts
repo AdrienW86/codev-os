@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
 import {getSupabaseServerClient} from '@/lib/supabase/server';
-import {structuredResponse,withAiScope,isBudgetExceeded} from '@/lib/ai/metered';
+import {structuredResponse,withAiScope,isBudgetExceeded,aiAvailableFor} from '@/lib/ai/metered';
 import {assetOriginal} from '@/lib/whatsapp/originals';
 import {isPublicationCandidate,type CandidateInput} from '@/lib/media-intelligence/model';
 import {pickTrack} from '@/lib/motion/music';
@@ -144,6 +144,8 @@ export async function runVideoAgentTick(now=new Date()):Promise<{clients:number;
  for(const row of data as {client_id:string;enabled:boolean;per_week:number}[]){
   const {items}=await readAgent(row.client_id).catch(()=>({items:[] as VideoItem[]}));
   if(!videoDue({enabled:row.enabled,perWeek:row.per_week},items,now))continue;
+  // IA coupée ou plafond atteint pour ce client : pas de script possible, l'agent est en pause pour lui.
+  if(!await aiAvailableFor(row.client_id,'video',now))continue;
   result.clients++;
   try{const r=await generateAgentVideo(row.client_id,{trigger:'scheduled'});if(r.ok)result.generated++;else{result.failed++;
    // Échec durable (photos insuffisantes) : le client passe en fin de file pour ne pas bloquer les autres.

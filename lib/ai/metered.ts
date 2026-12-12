@@ -49,6 +49,20 @@ export async function clientAiBudget(clientId: string, now = new Date()): Promis
   return budgetOf(lines, row ? Number(row.monthly_cap_eur) : null);
 }
 
+/**
+ * Passages planifiés : l'agent a-t-il encore droit à l'IA pour ce client ce mois-ci ? Non (IA coupée ou plafond
+ * atteint) : le passage saute le client au lieu de lancer un travail voué au refus toutes les 15 min. Lecture
+ * impossible : oui, l'appel lui-même revérifie le plafond avant de partir.
+ */
+export async function aiAvailableFor(clientId: string, agent: string, now = new Date()): Promise<boolean> {
+  try {
+    const budget = await clientAiBudget(clientId, now);
+    return !budget || agentAllowed(budget, agent);
+  } catch {
+    return true;
+  }
+}
+
 async function record(scope: Scope, usage: Usage | undefined) {
   if (!usage) return;
   const { error } = await db().from("ai_usage" as never).insert({

@@ -2,7 +2,7 @@ import 'server-only';
 import {clientMemoryFor} from '@/lib/client-memory/service';
 import {createHash,randomUUID} from 'node:crypto';
 import {getSupabaseServerClient} from '@/lib/supabase/server';
-import {structuredResponse,withAiScope,isBudgetExceeded} from '@/lib/ai/metered';
+import {structuredResponse,withAiScope,isBudgetExceeded,aiAvailableFor} from '@/lib/ai/metered';
 import {generateDriveId,importDriveToken,uploadDrive} from '@/lib/whatsapp/providers';
 import {DEFAULT_VISUAL_SETTINGS,checkCopy,fallbackCopy,isDue,nextService,nextTemplate,parseSettingsForm,pickBackgroundPhoto,readableOn,readVisualReview,settingsFromRow,VISUAL_REVIEW_INSTRUCTIONS,VISUAL_REVIEW_SCHEMA,VISUAL_TEMPLATES,HEADLINE_MAX,SUBLINE_MAX,type BackgroundCandidate,type VisualAgentSettings,type VisualItem,type VisualReview,type VisualTemplate} from './model';
 import {briefForPrompt,buildVisualBrief,nextAngle,type VisualBrief} from '@/lib/visual-brief/model';
@@ -320,6 +320,8 @@ export async function runVisualAgentTick(now=new Date(),maxClients=3):Promise<{c
   if(result.clients>=maxClients)break;
   const items=await db().from('client_visual_items').select('created_at').eq('client_id',row.client_id).order('created_at',{ascending:false}).limit(30);
   if(items.error||!isDue({enabled:row.enabled,perWeek:row.per_week},(items.data??[]) as {created_at:string}[],now))continue;
+  // IA coupée ou plafond atteint pour ce client : l'agent est en pause (aucun visuel au rabais, aucun essai toutes les 15 min).
+  if(!await aiAvailableFor(row.client_id,'visual',now))continue;
   result.clients++;
   try{const r=await generateVisual(row.client_id,{trigger:'scheduled'});if(r.ok)result.generated++;else result.failed++;}
   catch{result.failed++;log('tick','failed');}

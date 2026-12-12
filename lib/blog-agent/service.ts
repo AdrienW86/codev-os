@@ -3,7 +3,7 @@ import {withCharter} from '@/lib/harness/charter';
 import {createHash,randomUUID} from 'node:crypto';
 import sharp from 'sharp';
 import {getSupabaseServerClient} from '@/lib/supabase/server';
-import {structuredResponse,withAiScope,isBudgetExceeded} from '@/lib/ai/metered';
+import {structuredResponse,withAiScope,isBudgetExceeded,aiAvailableFor} from '@/lib/ai/metered';
 import {isAuthorizedAdmin} from '@/lib/admin-policy';
 import {writeAudit} from '@/lib/core/audit';
 import {assetOriginal} from '@/lib/whatsapp/originals';
@@ -392,6 +392,8 @@ export async function runBlogAgentTick(now=new Date()):Promise<{published:number
   if(!items||!blogDue({enabled:row.enabled,perWeek:row.per_week===2?2:1,siteUrl:row.site_url},items,now))continue;
   // Dernier essai planifié récent sans article : on attend avant de retenter (évite de relancer l'IA tous les quarts d'heure).
   if(retryPending(row.last_planned_at,items,now))continue;
+  // IA coupée ou plafond atteint pour ce client : aucun article possible, l'agent est en pause pour lui.
+  if(!await aiAvailableFor(row.client_id,'blog',now))continue;
   try{const r=await generateBlogArticle(row.client_id,{trigger:'scheduled',now});if(r.ok)result.generated++;else{result.failed++;
    // Échec (photo, prestations, contrôles) : le client passe en fin de file pour ne pas bloquer les autres.
    await db().from('client_blog_agents').update({last_planned_at:now.toISOString()}).eq('client_id',row.client_id);}}

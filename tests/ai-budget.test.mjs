@@ -106,6 +106,24 @@ test("Blog, Visuels et Vidéo passent par la passerelle mesurée, chacun dans so
   }
 });
 
+test("passages planifiés : Blog, Visuels et Vidéo en pause pour un client sans IA (pas d'essai toutes les 15 min)", async () => {
+  // IA coupée (plafond 0 €) : en pause ; plafond disponible : oui ; dépense illisible ou suivi absent : oui (l'appel revérifie).
+  assert.equal(await gateway({ usageRows: [], cap: 0 }).metered.aiAvailableFor(C, "blog"), false);
+  assert.equal(await gateway({ usageRows: [{ agent: "visual", estimated_cost_eur: 0.99 }], cap: 1 }).metered.aiAvailableFor(C, "visual"), false);
+  assert.equal(await gateway({ usageRows: [{ agent: "blog", estimated_cost_eur: 0.1 }], cap: 1 }).metered.aiAvailableFor(C, "blog"), true);
+  assert.equal(await gateway({ usageRows: [], cap: 0 }).metered.aiAvailableFor(C, "reviews"), true, "enveloppe propre des avis Google");
+  assert.equal(await gateway({ failRead: true }).metered.aiAvailableFor(C, "video"), true);
+  assert.equal(await gateway({ missing: true }).metered.aiAvailableFor(C, "video"), true);
+  for (const [file, agent, tick] of [["lib/blog-agent/service.ts", "blog", "runBlogAgentTick"], ["lib/visual-agent/service.ts", "visual", "runVisualAgentTick"], ["lib/video-agent/service.ts", "video", "runVideoAgentTick"]]) {
+    const source = readFileSync(file, "utf8");
+    const body = source.slice(source.indexOf(`export async function ${tick}`));
+    const check = body.indexOf(`if(!await aiAvailableFor(row.client_id,'${agent}',now))continue;`);
+    assert.ok(check > 0, `${file} : contrôle avant génération`);
+    assert.ok(check < body.indexOf("result.clients++") || !body.includes("result.clients++"), `${file} : contrôle avant de compter le client`);
+    assert.ok(check < body.search(/await generate\w+\(row\.client_id/), `${file} : contrôle avant l'appel`);
+  }
+});
+
 test("coût estimé d'un appel d'assistant : tarif connu, tarif prudent pour un modèle inconnu, jamais négatif", () => {
   // gpt-4.1-mini : 0,40 / 1,60 par million, marge × 1,25 (comme Publications).
   assert.equal(budget.estimateCallCostEur("gpt-4.1-mini", 1_000_000, 0), 0.5);

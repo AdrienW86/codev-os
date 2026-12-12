@@ -66,7 +66,7 @@ export function readNewReviewUri(body: unknown): string | null {
 }
 
 export type ReviewStatus = "to_draft" | "draft" | "publishing" | "published" | "replied_elsewhere" | "skipped" | "failed";
-export type StoredReview = { id: string; review_name: string; status: ReviewStatus; review_updated_at: string; rating: number | null; comment: string | null };
+export type StoredReview = { id: string; review_name: string; status: ReviewStatus; review_updated_at: string; rating: number | null; comment: string | null; published_reply?: string | null };
 export type SyncPlan = {
   inserts: { review: GbpReview; status: ReviewStatus }[];
   updates: { id: string; patch: Record<string, unknown> }[];
@@ -89,14 +89,17 @@ export function planSync(fetched: readonly GbpReview[], stored: readonly StoredR
       if (status === "to_draft" && isNegative(review.rating)) plan.negatives.push(review);
       continue;
     }
-    if (review.reply && ["to_draft", "draft", "failed", "skipped"].includes(row.status)) {
+    // Réponse publiée par l'agent en cours de réécriture : la réponse visible sur Google est la sienne, pas une réponse
+    // donnée ailleurs ; l'avis reste ouvert jusqu'à la publication de la nouvelle version.
+    const ownReply = !!review.reply && !!row.published_reply && review.reply.trim() === row.published_reply.trim();
+    if (review.reply && !ownReply && ["to_draft", "draft", "failed", "skipped"].includes(row.status)) {
       plan.updates.push({ id: row.id, patch: { status: "replied_elsewhere", existing_reply: review.reply, auto_publish_at: null } });
       plan.answered.push(review.name);
       continue;
     }
     // Texte perdu par l'ancienne lecture (traduction Google) : il est rattrapé ; un brouillon pas encore publié est refait.
     if (!row.comment && review.comment) {
-      const redraft = !review.reply && ["draft", "failed", "to_draft"].includes(row.status);
+      const redraft = (!review.reply || ownReply) && ["draft", "failed", "to_draft"].includes(row.status);
       plan.updates.push({ id: row.id, patch: redraft
         ? { status: "to_draft", rating: review.rating, comment: review.comment, review_updated_at: review.updatedAt, draft: null, draft_attempts: 0, auto_publish_at: null, last_error: null }
         : { comment: review.comment } });
@@ -104,7 +107,7 @@ export function planSync(fetched: readonly GbpReview[], stored: readonly StoredR
     }
     // Avis modifié par son auteur (note ou texte) et toujours sans réponse : le brouillon est refait.
     const changed = Date.parse(review.updatedAt) > Date.parse(row.review_updated_at) && (review.rating !== row.rating || review.comment !== row.comment);
-    if (changed && !review.reply && ["draft", "failed", "to_draft"].includes(row.status)) {
+    if (changed && (!review.reply || ownReply) && ["draft", "failed", "to_draft"].includes(row.status)) {
       plan.updates.push({ id: row.id, patch: { status: "to_draft", rating: review.rating, comment: review.comment, review_updated_at: review.updatedAt, draft: null, draft_attempts: 0, auto_publish_at: null, last_error: null } });
       if (isNegative(review.rating) && !isNegative(row.rating)) plan.negatives.push(review);
     }

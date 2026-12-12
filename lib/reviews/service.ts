@@ -92,7 +92,7 @@ async function syncClient(db:SupabaseClient,deps:ReviewsDeps,clientId:string,loc
    const parsed=listed.status===200?readGbpReviews(listed.body):null;
    if(!parsed){error=listed.status===403?'accès refusé par Google (API ou droits de la fiche)':`lecture des avis impossible (${listed.status})`;continue;}
    const names=parsed.reviews.map(r=>r.name);
-   const stored=names.length?await db.from('google_reviews').select('id,review_name,status,review_updated_at,rating,comment').in('review_name',names):{data:[],error:null};
+   const stored=names.length?await db.from('google_reviews').select('id,review_name,status,review_updated_at,rating,comment,published_reply').in('review_name',names):{data:[],error:null};
    if(stored.error)throw Error('reviews read');
    const known=await db.from('google_reviews').select('id').eq('location_name',location.external_account_id).limit(1);
    if(known.error)throw Error('reviews read');
@@ -333,7 +333,7 @@ export async function skipReview(actor:Actor&{kind:'admin'},clientId:string,id:s
 export async function redraftReview(actor:Actor&{kind:'admin'},clientId:string,id:string):Promise<Outcome>{
  const db=getSupabaseServerClient() as unknown as SupabaseClient;
  const row=await ownedReview(db,clientId,id);if(!row)return {ok:false,message:'Avis introuvable.'};
- const {error}=await db.from('google_reviews').update({status:'to_draft',draft:null,draft_attempts:0,auto_publish_at:null,last_error:null,updated_at:new Date().toISOString()}).eq('id',id).in('status',['draft','failed','skipped']);
+ const {error}=await db.from('google_reviews').update({status:'to_draft',draft:null,draft_attempts:0,auto_publish_at:null,last_error:null,updated_at:new Date().toISOString()}).eq('id',id).in('status',['draft','failed','skipped','published']);
  if(error)return {ok:false,message:'Action impossible.'};
  const r=await runGoogleReviewsTick(new Date(),productionReviewsDeps(),{clientId,deadline:Date.now()+100_000}).catch(()=>null);
  return {ok:true,message:r&&r.drafted?'Nouvelle réponse rédigée.':'Nouvelle réponse demandée : elle sera rédigée au prochain passage.'};

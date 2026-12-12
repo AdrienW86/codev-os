@@ -34,10 +34,10 @@ export const aiDisabledForClient = (budget: Pick<Budget, "cap" | "capIsDefault">
 
 /**
  * Agents qui gardent l'IA quand elle est coupée pour le client (plafond 0 €), chacun dans sa propre enveloppe mensuelle
- * en euros. Réponses aux avis Google ouvertes à tous les clients (décision de l'administrateur, 2026-12-10) : appels
- * courts, quelques centimes par avis. Plafond client au-dessus de 0 € : la règle commune s'applique, sans exception.
+ * en euros. Réponses aux avis Google ouvertes à tous les clients (décision de l'administrateur, 2026-12-10), puis réponses
+ * aux commentaires Facebook et Instagram (décision du 2026-12-12) : appels courts, quelques centimes par réponse. Plafond client au-dessus de 0 € : la règle commune s'applique, sans exception.
  */
-export const AI_OFF_AGENT_ALLOWANCES_EUR: Readonly<Record<string, number>> = { reviews: 3 };
+export const AI_OFF_AGENT_ALLOWANCES_EUR: Readonly<Record<string, number>> = { reviews: 3, "social-comments": 3 };
 
 /** L'agent peut-il appeler l'IA pour ce client ? Plafond du client, ou enveloppe propre de l'agent quand l'IA est coupée. */
 export function agentAllowed(budget: Budget, agent: string): boolean {

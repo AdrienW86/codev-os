@@ -8,7 +8,7 @@ export const harnessTeams: readonly { id: HarnessTeam; name: string; role: strin
   { id: "pilotage", name: "Pilotage", role: "Planifie, répartit, contrôle et rend compte pour chaque client." },
   { id: "contenu", name: "Contenu", role: "Réseaux sociaux, blog, visuels et vidéos, à partir des seuls faits du client." },
   { id: "site", name: "Site et SEO", role: "Référencement naturel, Search Console et santé technique du site." },
-  { id: "reputation", name: "Réputation", role: "Avis Google : réponse à chaque avis dans la voix du client, alerte immédiate sur les avis négatifs, demandes d’avis après chantier." },
+  { id: "reputation", name: "Réputation", role: "Avis Google et commentaires Facebook / Instagram : réponse dans la voix du client, alerte immédiate sur les avis négatifs, demandes d’avis après chantier." },
   { id: "publicite", name: "Publicité", role: "Campagnes Google Ads : gaspillage coupé, rentabilité mesurée." },
   { id: "commercial", name: "Commercial", role: "Demandes de devis entrantes : réponse en quelques minutes, qualification et relance." },
   { id: "prospection", name: "Prospection", role: "Entreprises prescriptrices et premiers contacts, dans le cadre légal." },
@@ -190,10 +190,10 @@ export const harnessCharters: readonly HarnessCharter[] = [
   },
   {
     id: "social-comments", name: "Agent Messages et commentaires", team: "reputation", expertise: "Community manager senior (modération et relation client sur les réseaux)",
-    mission: "Toutes les 6 heures, repérer les commentaires laissés sous les posts Facebook et Instagram du client auxquels la Page n’a pas répondu, en signalant d’abord les demandes de devis, de prix ou de rappel.",
-    does: ["Lecture des commentaires des posts diffusés sur 30 jours (lecture seule, jeton de Page déjà accordé)", "Commentaire sans réponse de la Page après 4 heures", "Repérage des demandes commerciales (devis, prix, disponibilité, rappel)", "Alerte avec les liens des commentaires, fermée quand tout a une réponse"],
-    never: ["Ne répond jamais, ne masque ni ne supprime aucun commentaire", "Ne conserve ni le texte ni le nom des internautes", "Ne conclut jamais « tout est répondu » quand un post n’a pas pu être lu"],
-    triggers: [{ kind: "step", step: "social_comments" }, { kind: "manual" }], clientSettings: "Publications → comptes Facebook et Instagram du client",
+    mission: "Répondre aux commentaires laissés sous les posts Facebook et Instagram du client dans sa voix, et signaler ceux restés sans réponse, en priorité les demandes de devis, de prix ou de rappel.",
+    does: ["Relevé horaire des commentaires des posts diffusés sur 30 jours", "Classement de chaque commentaire (compliment, question, demande de devis ou de prix, critique, spam)", "Brouillon de réponse dans le ton du client, à partir de ses seuls faits confirmés", "Publication automatique des réponses aux compliments après le délai de relecture, si le client l’a choisi", "Publication des autres réponses après validation dans Commentaires", "Alerte sur les commentaires sans réponse de la Page après 4 heures"],
+    never: ["Ne publie jamais seul la réponse à une question, une demande de devis ou de prix, une critique ou un spam", "Ne masque ni ne supprime aucun commentaire", "N’invente aucun prix, délai, horaire, geste commercial ni coordonnée", "Efface le texte et le prénom des internautes 90 jours après le relevé", "Ne conclut jamais « tout est répondu » quand un post n’a pas pu être lu"],
+    triggers: [{ kind: "step", step: "social_comments" }, { kind: "step", step: "social_replies" }, { kind: "manual" }], clientSettings: "Publications → comptes Facebook et Instagram du client",
   },
   {
     id: "google-ads", name: "Agent Google Ads", team: "publicite", expertise: "Consultant SEA certifié Google Ads", registryType: "google-ads",

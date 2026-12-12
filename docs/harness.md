@@ -141,7 +141,19 @@ et Instagram diffusés sur 30 jours (Graph API en lecture seule, transport `publ
 une demande de devis, de prix, de disponibilité ou de rappel passe en alerte forte. Aucun texte ni nom d'internaute
 n'est conservé (compteurs et liens). Incidents « publications » `social-comments:<client>:<code>`, fermés seulement
 après une lecture complète. Instagram peut exiger la permission `instagram_manage_comments` : sans elle, les posts
-Instagram sont « non lus » et rien n'est conclu. Ne répond jamais.
+Instagram sont « non lus » et rien n'est conclu.
+
+Volet réponses (migration `20261248000000_social_comment_replies`, étape `social_replies`, écran `/commentaires`) :
+relevé horaire par client (2 clients par passage) des commentaires de moins de 7 jours sans réponse de la Page ;
+l'IA (famille writing, enveloppe propre de 3 €/mois quand l'IA du client est coupée) classe chaque commentaire
+(`positive`, `question`, `request`, `criticism`, `spam`, `other`) et rédige une réponse contrôlée (rien d'inventé,
+pas de prix, pas de hashtag, pas de répétition des réponses récentes). Seule une réponse à un compliment part seule,
+après le délai du client (4 h par défaut), avec un double contrôle sans IA (pas de « ? », pas de demande commerciale,
+pas de mot négatif) et une contrainte en base. Le reste attend « Publier » (section « À faire » public-reply). Spam :
+pas de réponse, rien n'est masqué ni supprimé. Transport d'écriture `meta-comment-replies` (POST
+`/{comment}/comments` Facebook, `/{comment}/replies` Instagram) avec le jeton de Page. Droits Meta requis :
+`pages_read_user_content`, `pages_manage_engagement`, `instagram_manage_comments` (reconnexion du client). Texte et
+prénom effacés 90 jours après le relevé.
 
 ## Agent Citations locales
 

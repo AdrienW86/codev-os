@@ -22,7 +22,7 @@ export const agentFamilies: Readonly<Record<string, AiFamily>> = {
   "media-library": "vision", "photo-observation": "vision",
   "fact-check": "review", "editorial-review": "review", "publication-check": "review",
   director: "strategy", architect: "strategy", report: "strategy", seo: "strategy", "google-ads": "strategy", monitoring: "strategy",
-  leads: "writing", prospection: "strategy", "prospection-email": "review", "prospection-writer": "writing", reviews: "writing", veille: "strategy", "competitor-watch": "strategy", "editorial-planning": "strategy",
+  leads: "writing", prospection: "strategy", "prospection-email": "review", "prospection-writer": "writing", reviews: "writing", veille: "strategy", "page-optimizer": "writing", "competitor-watch": "strategy", "editorial-planning": "strategy",
 };
 
 /**
@@ -35,7 +35,7 @@ export const familyEffort: Readonly<Record<AiFamily, AiEffort>> = { writing: "hi
  * Exceptions par agent pour les tâches courtes et répétées (verdict oui/non, description d'image) : « medium » suffit et
  * divise la réflexion. Une variable AI_EFFORT_<FAMILLE> reste prioritaire.
  */
-export const agentEffort: Readonly<Record<string, AiEffort>> = { "publication-check": "medium", "publication-photo": "medium", architect: "low" };
+export const agentEffort: Readonly<Record<string, AiEffort>> = { "publication-check": "medium", "publication-photo": "medium", architect: "low", "page-optimizer": "medium" };
 
 const EFFORTS: readonly AiEffort[] = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_MODEL = /^claude-[a-z0-9.-]{1,60}$/;

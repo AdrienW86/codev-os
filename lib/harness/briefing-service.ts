@@ -128,6 +128,12 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
     const rivals = ranks ? ranksSignals(ranks, ctx.now).facts.filter((fact) => /^(Auction Insights|Annonceurs)/.test(fact.statement)) : [];
     return { facts: [...base.facts, ...rivals], gaps: base.gaps };
   },
+  "page-optimizer": async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
+    scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "page-optimizer").gte("fetched_at", since(14)), clientId)
+      .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Pages du site", 10),
+  "client-onboarding": async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
+    scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "client-onboarding").gte("fetched_at", since(4)), clientId)
+      .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Mise en route", 3),
   "local-citations": async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
     scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "local-citations").gte("fetched_at", since(40)), clientId)
       .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Annuaires", 35),

@@ -14,7 +14,7 @@ Objectif : CODE-V OS fonctionne comme une agence autonome, chaque agent étant u
 
 ## Équipes
 
-Pilotage (Chef de projet, Architecte IA, Rapport, Facturation) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Fiche Google, Citations locales, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md` ; Messages et commentaires) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
+Pilotage (Chef de projet, Mise en route, Architecte IA, Rapport, Facturation) · Contenu (Publications, Blog, Visuels, Vidéo, Photothèque) · Site et SEO (SEO, Optimisation des pages, Fiche Google, Citations locales, Monitoring) · Réputation (Avis Google, voir `docs/reviews-agent.md` ; Messages et commentaires) · Publicité (Google Ads, Mesure des conversions) · Commercial (Agent Leads, voir `docs/leads.md`) · Prospection · Veille.
 
 L’ancien « Agent Automatisation » n’a jamais eu d’exécution : il n’a pas de charte.
 
@@ -153,3 +153,26 @@ client. Écarts : absent de PagesJaunes (moyen), absent d'au moins 3 autres annu
 référence (moyen). Une recherche ratée = annuaire « non vérifié », jamais « absent ». Instantané `metric_snapshots`
 provider `local-citations`, incidents « seo » `local-citations:<client>:<code>`. Ne crée ni ne modifie aucune fiche.
 Sans `DATAFORSEO_LOGIN` / `DATAFORSEO_PASSWORD`, l'étape est désactivée.
+
+## Agent Optimisation des pages
+
+Équipe Site et SEO, porté par le registre de l'Agent SEO. Étape `page_optimization` : un site par passage, chaque semaine
+(nouvel essai 24 h après un échec). Pages lues : les 12 plus vues sur Google en 28 jours (Search Console, recherche
+principale de chaque page) ou, sans Search Console, celles du sitemap. Contrôles : noindex, canonical vers une autre page,
+titre / description / H1 absents, longueurs, doublons, plusieurs H1, contenu de moins de 250 mots, images sans alt,
+schéma LocalBusiness de l'accueil, page vue mais deux fois moins cliquée qu'attendu à sa position, recherche principale
+absente du titre. Instantané `metric_snapshots` provider `page-optimizer`, incidents « seo » `page-optimizer:<client>:<code>`,
+fermés seulement après une lecture complète (et avec les chiffres Search Console pour les règles qui en dépendent).
+Client dont le plafond IA est ouvert (Jrenov aujourd'hui) : un appel IA (famille rédaction, réflexion moyenne) propose
+titre et description pour 5 pages au plus ; une proposition qui sort des longueurs ou cite un chiffre absent de la page
+est écartée. Recommandations « Optimisation des pages : <page> » à valider. Ne modifie jamais le site.
+
+## Agent Mise en route
+
+Équipe Pilotage, sans IA ni appel externe. Étape `client_onboarding` : une fois par jour dès 8 h (Paris), tous les clients
+ayant un service actif. Liste propre aux services souscrits : adresse du site, téléphone et e-mail, métier et zone, fiche
+Google, Search Console, GA4, compte Google Ads, Page Facebook ou Instagram, dossier photos Drive, formulaire de devis
+(actif et au moins une demande en 60 jours), logo pour les visuels, lien Qonto. Une étape est bloquante quand un service
+payé ne peut pas tourner sans elle. Incident « system » `onboarding:<client>:<étape>` pour toute étape manquante pendant les
+90 premiers jours du client, puis pour les seules bloquantes ; fermé dès que l'étape est faite ou n'est plus demandée.
+Instantané provider `client-onboarding` (avancement en %). Le Chef de projet reste seul juge des agents à régler.

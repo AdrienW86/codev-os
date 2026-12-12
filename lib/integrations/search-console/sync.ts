@@ -21,6 +21,18 @@ export type SyncResult = { ok: true; snapshot: SearchConsoleSnapshot; warning: s
 const MAX_DAYS = 366;
 const errorKind = (error: unknown) => error instanceof ProviderError ? error.kind : "internal";
 const errorMessage = (error: unknown) => error instanceof ProviderError ? error.message : "Synchronisation Search Console indisponible.";
+
+/**
+ * Refus HTTP 403 sur une propriété alors que le jeton est valide (le rafraîchissement a réussi) : le compte Google
+ * connecté n'a plus accès à cette propriété (validation DNS perdue, utilisateur retiré…). Reconnecter Google n'y change
+ * rien : le message dit quoi faire dans Search Console. Le type reste « unauthorized » pour le contrôle quotidien.
+ */
+export function propertyAccessError(failure: unknown, property: string): unknown {
+  if (!(failure instanceof ProviderError) || failure.kind !== "unauthorized" || failure.status !== 403) return failure;
+  const error = new ProviderError("search-console", "unauthorized", 403, failure.code);
+  error.message = `search-console : Google refuse l'accès à ${property} pour le compte connecté (propriété non validée ou accès retiré). Dans Search Console, revalidez la propriété ou ajoutez ce compte comme propriétaire, puis « Actualiser les propriétés ».`;
+  return error;
+}
 const metricsOf = (row: QueryRow): Metrics => ({ clicks: row.clicks, impressions: row.impressions, ctr: row.impressions > 0 ? row.clicks / row.impressions : null, position: row.impressions > 0 && row.position >= 1 ? row.position : null });
 
 /** Propriété associée au client (jamais celle d'un autre client), ou null. */
@@ -158,7 +170,8 @@ export async function syncSearchConsole(clientId: string, requested: Period, tri
     await recordSync(clientId, SEARCH_CONSOLE_PROVIDER, null, { warning });
     await finishRun(db, run, null);
     return { ok: true, snapshot, warning };
-  } catch (failure) {
+  } catch (caught) {
+    const failure = propertyAccessError(caught, property);
     await recordSync(clientId, SEARCH_CONSOLE_PROVIDER, failure instanceof ProviderError ? failure : new Error("Synchronisation Search Console indisponible."));
     await finishRun(db, run, failure);
     if (!(failure instanceof ProviderError)) console.error("[search-console] sync", { kind: "internal" });
@@ -177,8 +190,10 @@ async function finishRun(db: Db, id: string | null, failure: unknown) {
 
 /** Réservation de la synchronisation quotidienne d'un client : unique par jour (index partiel en base). */
 async function claimDailyRun(db: Db, clientId: string, property: string, syncDate: string): Promise<string | null> {
-  const { count } = await db.from("search_console_sync_runs").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("trigger", "daily").eq("sync_date", syncDate).eq("status", "failed");
-  if ((count ?? 0) >= 3) return null; // 3 échecs le même jour : on attend le lendemain (quota, accès).
+  const { data: failures } = await db.from("search_console_sync_runs").select("error_kind").eq("client_id", clientId).eq("trigger", "daily").eq("sync_date", syncDate).eq("status", "failed").limit(3);
+  if ((failures?.length ?? 0) >= 3) return null; // 3 échecs le même jour : on attend le lendemain (quota, indisponibilité).
+  // Accès refusé par Google : un nouvel essai dans 15 minutes donnerait le même refus, on attend le lendemain.
+  if (failures?.some((run) => run.error_kind === "unauthorized")) return null;
   const { data, error } = await db.from("search_console_sync_runs").insert({ client_id: clientId, property, trigger: "daily", sync_date: syncDate }).select("id").maybeSingle();
   return error || !data ? null : data.id;
 }

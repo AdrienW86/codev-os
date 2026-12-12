@@ -322,3 +322,13 @@ test("passage de l'agent : une réponse calquée sur une réponse déjà publié
   assert.match(inputs[0], /merci sincèrement pour votre note/, "les réponses récentes de la fiche sont montrées à l'agent");
   assert.match(inputs[1], /trop proche d’une réponse récente/);
 });
+
+test("réécriture d'une réponse publiée : la réponse de l'agent visible sur Google ne clôt pas l'avis ; une autre réponse le clôt", () => {
+  const fetched = model.readGbpReviews({ reviews: [review("w", "FIVE", { reply: "Bonjour Lucas, merci sincèrement pour votre note." })] }).reviews;
+  const stored = (status) => [{ id: "x1", review_name: `${LOC}/reviews/w`, status, review_updated_at: fetched[0].updatedAt, rating: 5, comment: fetched[0].comment, published_reply: "Bonjour Lucas, merci sincèrement pour votre note." }];
+  assert.equal(model.planSync(fetched, stored("draft"), NOW, false).updates.length, 0, "réécriture en cours : avis gardé ouvert");
+  const other = model.planSync([{ ...fetched[0], reply: "Merci Lucas ! (réponse écrite sur Google)" }], stored("draft"), NOW, false);
+  assert.equal(other.updates[0].patch.status, "replied_elsewhere");
+  const svc = readFileSync(new URL("../lib/reviews/service.ts", import.meta.url), "utf8");
+  assert.match(svc, /in\('status',\['draft','failed','skipped','published'\]\)/, "« Réécrire la réponse » accepte une réponse publiée");
+});

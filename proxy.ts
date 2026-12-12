@@ -31,7 +31,11 @@ export default clerkMiddleware(async (auth, request) => {
 
   const { userId, isAuthenticated } = await auth();
   if (!isAuthenticated || !userId) {
-    if (request.method !== "GET" && request.method !== "HEAD" || path.startsWith("/api/") || path.startsWith("/trpc/")) {
+    // Une page ouverte dans le navigateur (retour de connexion Meta, Google, TikTok… après un long passage chez le
+    // fournisseur, quand la session courte de Clerk a expiré) repasse par la connexion puis revient à la même adresse,
+    // au lieu d'afficher « Authentification requise ». Les appels de code vers /api/ gardent leur refus 401.
+    const pageNavigation = request.method === "GET" && request.headers?.get("sec-fetch-dest") === "document" && request.headers?.get("sec-fetch-mode") === "navigate";
+    if (request.method !== "GET" && request.method !== "HEAD" || !pageNavigation && (path.startsWith("/api/") || path.startsWith("/trpc/"))) {
       return new NextResponse("Authentification requise", { status: 401, headers: { "Cache-Control": "no-store" } });
     }
     const signIn = new URL("/sign-in", request.url);

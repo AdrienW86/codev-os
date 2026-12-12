@@ -10,7 +10,9 @@ const resolution = loadTs("lib/notifications/resolution.ts");
 test("Push destination survives login while external redirect paths are rejected", () => {
   const { cockpitReturnPath } = loadTs("lib/auth/return-path.ts");
   assert.equal(cockpitReturnPath(`/notifications?focus=${deviceId}`), `/notifications?focus=${deviceId}`);
-  for (const value of ["https://evil.test", "//evil.test", "/\\evil.test", "/api/private"]) assert.equal(cockpitReturnPath(value), "/dashboard");
+  for (const value of ["https://evil.test", "//evil.test", "/\\evil.test", "/api/private", "/api/publications/oauth/meta/callback/extra", "/api/publications/oauth/evil/callback"]) assert.equal(cockpitReturnPath(value), "/dashboard");
+  assert.equal(cockpitReturnPath("/api/publications/oauth/meta/callback?code=a&state=b"), "/api/publications/oauth/meta/callback?code=a&state=b");
+  assert.equal(cockpitReturnPath("/api/integrations/search-console/callback?code=a"), "/api/integrations/search-console/callback?code=a");
 });
 test("Push subscription rejects private endpoints and unvalidated keys", () => {
   const valid = { deviceId, endpoint: "https://fcm.googleapis.com/test", keys: { p256dh: "a".repeat(87), auth: "b".repeat(22) } };

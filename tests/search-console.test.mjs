@@ -398,6 +398,27 @@ test("daily sync keeps the real failure cause (access refused) on the daily run"
   const daily = h.fake.tables.search_console_sync_runs.filter((run) => run.trigger === "daily");
   assert.equal(daily.at(-1).status, "failed");
   assert.equal(daily.at(-1).error_kind, "unauthorized", "la cause n'est plus réduite à « indisponible »");
+  // Refus d'accès : pas de nouvel essai le même jour (le même refus reviendrait toutes les 15 minutes).
+  const again = await sync.syncDueSearchConsole(new Date("2026-10-12T05:15:00Z"), { deps: h.deps });
+  assert.equal(again.failed, 0);
+  assert.equal(h.fake.tables.search_console_sync_runs.filter((run) => run.trigger === "daily").length, daily.length);
+  // Le lendemain : nouvel essai.
+  assert.equal((await sync.syncDueSearchConsole(new Date("2026-10-13T05:00:00Z"), { deps: h.deps })).failed, 1);
+});
+
+test("403 on a property names the property and the Search Console fix, not a useless reconnection", async () => {
+  const h = harness({ google: { analytics: () => json(403, { error: { status: "PERMISSION_DENIED" } }) } });
+  h.fake.tables.client_connections.push({ id: "c-a", client_id: CLIENT_A, provider: "search-console", scope: "client", status: "configured", metadata: { property: "sc-domain:exemple.fr" } });
+  await connect(h);
+  const result = await sync.syncSearchConsole(CLIENT_A, { start: "2026-10-05", end: "2026-10-11" }, "manual", h.deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.kind, "unauthorized");
+  assert.match(result.error, /sc-domain:exemple\.fr/);
+  assert.match(result.error, /Actualiser les propriétés/);
+  assert.doesNotMatch(result.error, /reconnectez/);
+  // Un jeton refusé (401) garde le message « reconnectez ».
+  const expired = sync.propertyAccessError(new errors.ProviderError("search-console", "unauthorized", 401), "sc-domain:exemple.fr");
+  assert.match(expired.message, /reconnectez/);
 });
 
 // ——— Rapports ———

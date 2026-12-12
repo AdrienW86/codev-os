@@ -35,6 +35,8 @@ import { runBillingFollowupTick } from "@/lib/billing-followup/service";
 import { runSocialCommentsTick } from "@/lib/social-comments/service";
 import { runSocialRepliesTick } from "@/lib/social-replies/service";
 import { runLocalCitationsTick } from "@/lib/local-citations/service";
+import { runPageOptimizerTick } from "@/lib/page-optimizer/service";
+import { runClientOnboardingTick } from "@/lib/client-onboarding/service";
 import { runSignaturesTick } from "@/lib/signatures/service";
 import { runLocalSeoTick } from "@/lib/local-seo/service";
 import { runLocalCompetitionTick } from "@/lib/local-competition/service";
@@ -192,9 +194,13 @@ async function handle(request: Request) {
   const localCitations = await step("local_citations", () => runLocalCitationsTick(new Date()), "Contrôle des annuaires différé.");
   // Agent Documents à signer : relances (J+3, J+7, heures de bureau) et expiration des liens ; rien ne part sans document envoyé.
   const signatures = await step("signatures", () => runSignaturesTick(new Date()), "Relances des documents à signer différées.");
+  // Agent Optimisation des pages : un site par passage, chaque semaine (balises des pages les plus vues ; IA seulement si le plafond du client est ouvert).
+  const pageOptimization = await step("page_optimization", () => runPageOptimizerTick(new Date()), "Optimisation des pages différée.");
+  // Agent Mise en route : une fois par jour dès 8 h, ce qui manque à chaque client pour que ses services tournent seuls (base seulement).
+  const clientOnboarding = await step("client_onboarding", () => runClientOnboardingTick(new Date()), "Contrôle de mise en route différé.");
   await finishSchedulerRun({ startedAt, finishedAt: new Date(), steps }).catch(() => false);
   const ok = !Object.values(steps).some((s) => s?.status === "failed");
-  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, qontoPayments, billingFollowup, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, competitorStrategy, aiMode, googleReviews, competitorWatch, aiArchitect, appAudit, lighthouse, siteHealth, conversionTracking, gbpProfile, socialComments, socialReplies, localCitations, signatures, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
+  return NextResponse.json({ ok, ...(summary && typeof summary === "object" ? summary : {}), push, dailyAudit, qontoPayments, billingFollowup, searchConsole, googleAnalytics, localSeo, localCompetition, localGeogrid, competitorStrategy, aiMode, googleReviews, competitorWatch, aiArchitect, appAudit, lighthouse, siteHealth, conversionTracking, gbpProfile, socialComments, socialReplies, localCitations, pageOptimization, clientOnboarding, signatures, whatsapp, mediaIntelligence, publications: { autoApproval, delivery, due }, visualAgent, blogAgent, acquisitionDiscovery, acquisitionSend, acquisitionWriter, videoAgent, publicationPreparation, publicationPhoto, publicationStats, whatsappExports, harnessControl, autoDecisions, monthlyClientReports, leads, steps },
     { status: steps.automations?.status === "failed" ? 500 : 200, headers });
 }
 

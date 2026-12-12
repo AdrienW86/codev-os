@@ -22,9 +22,9 @@ export type HarnessTrigger =
   | { kind: "manual" };
 
 export type HarnessAgentId =
-  | "director" | "architect" | "app-audit" | "report" | "client-bilan" | "billing"
+  | "director" | "architect" | "app-audit" | "report" | "client-bilan" | "billing" | "client-onboarding"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
-  | "seo" | "gbp-profile" | "local-citations" | "monitoring" | "reviews" | "social-comments"
+  | "seo" | "page-optimizer" | "gbp-profile" | "local-citations" | "monitoring" | "reviews" | "social-comments"
   | "google-ads" | "conversion-tracking"
   | "leads" | "signatures"
   | "prospection" | "prospection-writer" | "prospection-email" | "newsletter" | "copywriter" | "fact-check" | "editorial-review"
@@ -93,6 +93,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Bilan du mois en tête du rapport mensuel (premier PDF joint)", "Travail livré au client compté à partir des données enregistrées (publications diffusées, articles, newsletters, interventions, surveillance du site)", "Chiffres clés repris des documents des agents, avec leur évolution", "E-mail d’envoi lisible sans ouvrir les pièces jointes", "Bilans du mois écoulé à envoyer, signalés dans « À valider »"],
     never: ["N’envoie aucun bilan sans action de l’administrateur et confirmation du destinataire", "N’affiche aucun chiffre absent du rapport calculé", "Ne compte jamais comme réalisé ce qui est seulement prévu ou à valider"],
     triggers: [{ kind: "run", runType: "report.generate" }, { kind: "step", step: "monthly_client_reports" }], clientSettings: "Fiche client → e-mail du client (destinataire) ; Agent Rapport rattaché au client",
+  },
+  {
+    id: "client-onboarding", name: "Agent Mise en route", team: "pilotage", expertise: "Chef de projet onboarding d’agence",
+    mission: "Chaque jour, vérifier pour chaque client que tout ce dont ses services actifs ont besoin est en place (fiche client, fiche Google, Search Console, GA4, Google Ads, comptes sociaux, dossier photos, formulaire de devis, logo, lien Qonto) et nommer ce qui manque avec le lien pour le faire.",
+    does: ["Liste de démarrage propre aux services souscrits par le client, avec un pourcentage d’avancement", "Étape bloquante (un service payé ne peut pas tourner) signalée pour tous les clients", "Toutes les étapes manquantes signalées pendant les 90 premiers jours du client", "Incident par étape, fermé dès qu’elle est faite ou n’est plus demandée"],
+    never: ["Ne relie, ne connecte ni ne règle rien à la place de l’administrateur", "Ne demande pas une étape dont aucun service actif du client n’a besoin", "N’appelle aucun service externe : lecture de la base seulement"],
+    triggers: [{ kind: "step", step: "client_onboarding" }, { kind: "manual" }], clientSettings: "Fiche client (services actifs, coordonnées) et connexions du client",
   },
   {
     id: "billing", name: "Agent Facturation", team: "pilotage", expertise: "Responsable administratif et recouvrement d’agence",
@@ -166,6 +173,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Lecture de la fiche (Business Information API, lecture seule)", "Distance entre l’épingle Maps et l’adresse déclarée (géocodage de la Géoplateforme IGN)", "Téléphone et site comparés à la fiche client CODE-V OS", "Horaires, description, catégories secondaires, services et statut d’ouverture", "Modifications proposées ou appliquées par Google à vérifier", "Incident dédoublonné et correction proposée par écart, fermés dès que la fiche est corrigée"],
     never: ["Ne modifie jamais la fiche Google", "Ne conclut jamais qu’un champ est absent quand la lecture a échoué", "Ne rédige aucune description : il signale le manque"],
     triggers: [{ kind: "step", step: "gbp_profile" }, { kind: "manual" }], clientSettings: "Publications → canal Google Business Profile du client",
+  },
+  {
+    id: "page-optimizer", name: "Agent Optimisation des pages", team: "site", expertise: "Consultant SEO on-page",
+    mission: "Chaque semaine, contrôler les balises des pages les plus vues sur Google (titre, description, H1, canonical, noindex, contenu, images, données structurées) et proposer les réécritures de titres et descriptions qui feront cliquer davantage.",
+    does: ["Pages les plus vues sur 28 jours (Search Console) ou, à défaut, celles du sitemap, 12 au plus", "Titre, description, H1, canonical, noindex, longueur du contenu, textes alternatifs, schéma LocalBusiness de l’accueil", "Pages vues mais peu cliquées et recherche principale absente du titre (chiffres Search Console)", "Pour un client dont le plafond IA est ouvert : nouveaux titres et descriptions à valider, sans aucun fait absent de la page", "Incident par type d’écart, fermé quand une lecture complète ne le voit plus"],
+    never: ["Ne modifie jamais le site", "N’invente aucun prix, chiffre, délai ou ville dans une réécriture", "Ne déclare jamais conforme une page qui n’a pas pu être lue"],
+    triggers: [{ kind: "step", step: "page_optimization" }, { kind: "manual" }], clientSettings: "Adresse du site sur la fiche client ; Search Console du client ; plafond IA du client pour les réécritures",
   },
   {
     id: "local-citations", name: "Agent Citations locales", team: "site", expertise: "Consultant en référencement local (citations et cohérence NAP)",

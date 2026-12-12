@@ -38,6 +38,8 @@ import { runBillingFollowupTick } from "@/lib/billing-followup/service";
 import { runSocialCommentsTick } from "@/lib/social-comments/service";
 import { runSocialRepliesTick } from "@/lib/social-replies/service";
 import { runLocalCitationsTick } from "@/lib/local-citations/service";
+import { runPageOptimizerTick } from "@/lib/page-optimizer/service";
+import { runClientOnboardingTick } from "@/lib/client-onboarding/service";
 import { runAcquisitionDiscoveryTick } from "@/lib/acquisition/background";
 import { runProspectingSendTick } from "@/lib/acquisition/send-service";
 import { runProspectingWriterTick } from "@/lib/acquisition/writer-service";
@@ -147,6 +149,8 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "ai-architect": { const r = await runArchitectTick(now, productionArchitectDeps(), { clientId: need() }); return { ok: r.failed === 0 && !r.disabled, message: r.disabled ? "Architecte IA en pause avec l’Agent Rapport." : r.reports ? count(r, ["findings", "recommendations"]) : r.failed ? "Revue impossible pour ce client (lecture en échec)." : "IA coupée pour ce client (plafond 0 €) : aucune revue.", href: "/validation" }; }
     case "lighthouse": return { ok: true, message: count(await runLighthouseTick(now, { clientId: need() }), ["audited", "failed", "alerts"]), href: "/performance" };
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };
+    case "page-optimizer": { const r = await runPageOptimizerTick(now, { clientId: need() }); return { ok: !r.disabled && r.failed === 0, message: r.disabled ? "En pause avec l’Agent SEO." : r.failed ? "Aucune page du site n’a pu être lue." : count(r, ["checked", "alerts", "resolved", "proposals"]) }; }
+    case "client-onboarding": return { ok: true, message: count(await runClientOnboardingTick(now, { clientId: need() }), ["checked", "complete", "alerts", "resolved"]) };
     case "local-citations": return { ok: true, message: count(await runLocalCitationsTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "social-comments": return { ok: true, message: count(await runSocialCommentsTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "social-replies": {

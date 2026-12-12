@@ -263,3 +263,62 @@ test("relevé interrompu : la cause est nommée (connexion Google, coffre, déla
   assert.equal(model.syncFailureLabel(new Error("autre")), "relevé interrompu");
   assert.equal(model.syncFailureLabel(null), "relevé interrompu");
 });
+
+test("avis traduit par Google : le texte original est gardé dans les deux formes renvoyées par l'API", () => {
+  assert.equal(model.cleanText("(Translated by Google) Great work on the roof\n\n(Original)\nSuper travail sur la toiture, équipe au top", 4000), "Super travail sur la toiture, équipe au top");
+  assert.equal(model.cleanText("Super travail\n\n(Translated by Google)\nGreat work", 4000), "Super travail");
+  assert.equal(model.cleanText("(Original)\nTrès bien (Translated by Google) Very good", 4000), "Très bien");
+  assert.equal(model.cleanText("Simple avis en français", 4000), "Simple avis en français");
+});
+
+test("relevé : le texte perdu par l'ancienne lecture est rattrapé ; brouillon non publié refait, réponse publiée gardée", () => {
+  const fetched = model.readGbpReviews({ reviews: [review("a", "FIVE", { comment: "(Translated by Google) Fast\n\n(Original)\nRapide et propre" }), review("b", "FIVE", { comment: "(Translated by Google) Fast\n\n(Original)\nTrès pro" })] }).reviews;
+  const stored = [
+    { id: "x1", review_name: `${LOC}/reviews/a`, status: "draft", review_updated_at: fetched[0].updatedAt, rating: 5, comment: null },
+    { id: "x2", review_name: `${LOC}/reviews/b`, status: "published", review_updated_at: fetched[1].updatedAt, rating: 5, comment: null },
+  ];
+  const plan = model.planSync(fetched, stored, NOW, false);
+  assert.deepEqual(j(plan.updates.map((u) => [u.id, u.patch.status ?? null, u.patch.comment])), [["x1", "to_draft", "Rapide et propre"], ["x2", null, "Très pro"]]);
+  assert.equal(plan.updates[0].patch.draft, null);
+});
+
+test("variété : réponse refusée si elle reprend le début ou les tournures d'une réponse récente de la fiche ; angle et réponses récentes transmis", () => {
+  // Réponses réellement publiées le 2026-12-11 (même moule pour quatre fiches).
+  const recent = [
+    { reply: "Bonjour Astrid, merci sincèrement pour votre note et pour la confiance que vous accordez à Toitures Martin.", reviewer: "Astrid" },
+    { reply: "Bonjour Samantha, merci sincèrement pour votre confiance et pour cette belle note.", reviewer: "Samantha" },
+  ];
+  const c = ctx({ review: { reviewer: "Lucas", rating: 5, comment: null }, recent, angle: model.replyAngle("r1") });
+  const check = (reply) => model.validateReply({ refused: false, reply }, c);
+  assert.equal(check("Bonjour Lucas, merci sincèrement pour votre retour.").reason, "repetitive", "même début, prénom mis à part");
+  assert.equal(check("Lucas, quel plaisir de vous lire : merci pour votre note et pour la confiance accordée.").reason, "repetitive", "suite de 5 mots reprise");
+  const fresh = check("Lucas, toute l’équipe de couverture vous remercie d’avoir pris le temps de recommander Toitures Martin.\nJulien, Toitures Martin");
+  assert.equal(fresh.ok, true, JSON.stringify(fresh));
+  assert.equal(check("Bonjour Lucas,\nMerci pour ce retour sur votre toiture.\nJulien, Toitures Martin").ok, true, "la signature commune ne compte pas");
+  const input = JSON.parse(model.replyInput(c));
+  assert.equal(input.recent_replies.length, 2);
+  assert.ok(model.REPLY_ANGLES.includes(input.writing_angle));
+  assert.equal(model.replyAngle("r1"), model.replyAngle("r1"), "angle stable d'un essai à l'autre");
+  assert.ok(new Set(["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"].map(model.replyAngle)).size >= 3, "les angles changent d'un avis à l'autre");
+  assert.match(model.replyInstructions("vous", false), /recent_replies/);
+  assert.match(model.replyInstructions("vous", false), /writing_angle/);
+});
+
+test("passage de l'agent : une réponse calquée sur une réponse déjà publiée est réécrite avec le motif", async () => {
+  const fake = world({ auto_publish_min_rating: null });
+  fake.tables.google_reviews.push({ id: "old-1", client_id: C, location_name: LOC, review_name: `${LOC}/reviews/old1`, reviewer: "Astrid", rating: 5, comment: null, status: "published",
+    published_reply: "Bonjour Astrid, merci sincèrement pour votre note et pour la confiance que vous accordez à Toitures Martin.", review_created_at: NOW.toISOString(), review_updated_at: NOW.toISOString(), updated_at: NOW.toISOString() });
+  const transport = { request: async (r) => (r.kind === "list" ? { status: 200, body: { reviews: [review("old1", "FIVE"), review("new1", "FIVE", { comment: null, first: "Lucas Petit" })] } } : { status: 404, body: {} }) };
+  const inputs = [];
+  const ai = (_i, input) => { inputs.push(input); return { refused: false, refusal_reason: "", reply: input.includes("PREMIER ESSAI REFUSÉ")
+    ? "Lucas, toute l’équipe vous remercie d’avoir pris le temps de recommander Toitures Martin.\nJulien, Toitures Martin"
+    : "Bonjour Lucas, merci sincèrement pour votre note et pour la confiance que vous accordez à Toitures Martin.\nJulien, Toitures Martin" }; };
+  const { service } = loadService(fake, { ai, sent: [] });
+  await service.runGoogleReviewsTick(NOW, { db: fake.client, vault, transport, refresh: null }, { deadline: Date.now() + 600_000 });
+  const row = fake.tables.google_reviews.find((r) => r.review_name.endsWith("new1"));
+  assert.equal(row.status, "draft");
+  assert.match(row.draft, /^Lucas, toute l’équipe/);
+  assert.equal(inputs.length, 2);
+  assert.match(inputs[0], /merci sincèrement pour votre note/, "les réponses récentes de la fiche sont montrées à l'agent");
+  assert.match(inputs[1], /trop proche d’une réponse récente/);
+});

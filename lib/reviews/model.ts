@@ -25,10 +25,20 @@ export type GbpReview = { name: string; reviewer: string | null; rating: number 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const iso = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : null);
 const STARS: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
-/** Texte d'avis nettoyé : traduction automatique de Google retirée, caractères de contrôle remplacés, longueur bornée. */
+/**
+ * Texte d'avis nettoyé : traduction automatique de Google retirée, caractères de contrôle remplacés, longueur bornée.
+ * Google renvoie deux formes quand il traduit un avis : « (Translated by Google) traduction\n\n(Original)\ntexte » (la
+ * plus courante via l'API) ou « texte\n\n(Translated by Google)\ntraduction ». Dans les deux cas, seul le texte
+ * original est gardé : avant ce correctif, la première forme effaçait tout l'avis et l'agent répondait à l'aveugle.
+ */
+export function originalText(value: string): string {
+  const original = value.match(/\(Original\)\s*([\s\S]*?)(?:\(Translated by Google\)[\s\S]*)?$/);
+  if (original && original[1].trim()) return original[1];
+  return value.replace(/\(Translated by Google\)[\s\S]*$/, "");
+}
 export function cleanText(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
-  const text = value.replace(/\(Translated by Google\)[\s\S]*$/, "").replace(/\(Original\)\s*/, "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").replace(/[ \t]+/g, " ").trim();
+  const text = originalText(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").replace(/[ \t]+/g, " ").trim();
   return text ? text.slice(0, max) : null;
 }
 
@@ -84,6 +94,14 @@ export function planSync(fetched: readonly GbpReview[], stored: readonly StoredR
       plan.answered.push(review.name);
       continue;
     }
+    // Texte perdu par l'ancienne lecture (traduction Google) : il est rattrapé ; un brouillon pas encore publié est refait.
+    if (!row.comment && review.comment) {
+      const redraft = !review.reply && ["draft", "failed", "to_draft"].includes(row.status);
+      plan.updates.push({ id: row.id, patch: redraft
+        ? { status: "to_draft", rating: review.rating, comment: review.comment, review_updated_at: review.updatedAt, draft: null, draft_attempts: 0, auto_publish_at: null, last_error: null }
+        : { comment: review.comment } });
+      continue;
+    }
     // Avis modifié par son auteur (note ou texte) et toujours sans réponse : le brouillon est refait.
     const changed = Date.parse(review.updatedAt) > Date.parse(row.review_updated_at) && (review.rating !== row.rating || review.comment !== row.comment);
     if (changed && !review.reply && ["draft", "failed", "to_draft"].includes(row.status)) {
@@ -110,29 +128,89 @@ export function replyInstructions(address: Address | null, negative: boolean): s
     "- Aucun lien, aucune adresse e-mail, aucun numéro de téléphone sauf s'il figure tel quel dans business.facts.",
     "- Ne promets ni remboursement, ni geste commercial, ni réduction, ni intervention gratuite. Ne conteste pas publiquement la version du client point par point.",
     "- Pas de formule toute faite (« N'hésitez pas », « Votre satisfaction est notre priorité », « Au plaisir de vous revoir » en série), pas de superlatifs vides, pas de tiret long « — ».",
-    `- ${address === "tu" ? "Tutoiement" : "Vouvoiement"} constant. Salue la personne par son prénom (review.reviewer) s'il est fourni, sinon « Bonjour ».`,
+    `- ${address === "tu" ? "Tutoiement" : "Vouvoiement"} constant. Le prénom (review.reviewer) peut ouvrir la réponse, mais pas toujours sous la forme « Bonjour X, merci… » : varie l'entrée.`,
+    "- Variété : recent_replies contient les dernières réponses de la fiche. N'en reprends ni la première phrase, ni la structure, ni les tournures (par exemple « merci pour votre note et pour la confiance que vous accordez à… »). Chaque réponse doit sonner comme écrite à la main pour cette personne, pas comme un modèle rempli.",
+    "- Suis writing_angle : la manière d'aborder cette réponse-ci (elle change d'un avis à l'autre). Elle ne t'autorise jamais à inventer un détail.",
+    "- Ne parle ni du nombre d'étoiles ni de « votre note ».",
     negative
       ? "- Avis négatif : 3 à 5 phrases, 450 caractères au plus hors signature. Remercie pour le retour, reconnais le ressenti sans t'accabler ni accuser, explique en une phrase ce que tu fais de la remarque si business.facts le permet, puis propose d'en parler directement (« contactez-nous » ou les coordonnées de business.facts). Ton calme et professionnel."
       : "- Avis positif ou neutre : 1 à 3 phrases, 300 caractères au plus hors signature. Remercie sincèrement, cite ce que la personne a apprécié, termine simplement.",
-    "- Avis sans texte : une phrase de remerciement courte et naturelle.",
+    "- Avis sans texte : une à deux phrases courtes et naturelles. Tu peux t'appuyer sur business.activity, business.zone ou un fait de business.facts pour ne pas écrire un merci générique, sans prétendre connaître la prestation de cette personne.",
     "- Suis business.tone (consignes de communication et de ton du client) quand elles sont fournies.",
     "- Termine par business.signature si elle est fournie, seule sur la dernière ligne ; sinon pas de signature.",
     "- Si l'avis vise manifestement une autre entreprise, contient des propos haineux ou des données personnelles d'un tiers, mets refused=true avec la raison et reply vide (l'administrateur décidera).",
   ].join("\n");
 }
 
+export type RecentReply = { reply: string; reviewer: string | null };
 export type ReplyContext = {
   business: { name: string; activity: string | null; zone: string | null; facts: string; tone: string; signature: string };
   review: { reviewer: string | null; rating: number | null; comment: string | null };
   exclusions: readonly string[];
   address: Address | null;
+  /** Dernières réponses de la fiche (publiées, brouillons, réponses données à la main) : à ne pas recopier. */
+  recent?: readonly RecentReply[];
+  /** Manière d'aborder la réponse, tirée de l'identifiant de l'avis (voir replyAngle). */
+  angle?: string;
 };
+
+/**
+ * Angles d'écriture. Chaque avis en reçoit un, tiré de son identifiant (stable d'un essai à l'autre), pour que deux
+ * réponses voisines ne suivent pas le même moule. Aucun n'autorise à inventer un détail.
+ */
+export const REPLY_ANGLES: readonly string[] = [
+  "Ouvre sur ce que la personne a apprécié (ou, sans texte, sur le métier du client), le remerciement vient après.",
+  "Très court et chaleureux : une seule phrase, sans salutation classique.",
+  "Réponds au nom de l'équipe et relie le merci au métier du client (business.activity).",
+  "Commence par le prénom seul suivi d'une virgule (s'il est fourni), puis une phrase simple, comme l'artisan qui répond lui-même.",
+  "Relie le merci au secteur du client (business.zone) ou au type de travaux, sans prétendre connaître le chantier de la personne.",
+  "Termine par un souhait simple et concret lié au métier du client, sans promesse ni formule toute faite.",
+  "Mets en avant le geste de la personne (prendre le temps d'écrire, recommander l'entreprise) plutôt que l'entreprise elle-même.",
+];
+export function replyAngle(seed: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  return REPLY_ANGLES[(h >>> 0) % REPLY_ANGLES.length];
+}
 
 export const replyInput = (ctx: ReplyContext) => JSON.stringify({
   business: { name: ctx.business.name, activity: ctx.business.activity, zone: ctx.business.zone, facts: ctx.business.facts.slice(0, 6000), tone: ctx.business.tone.slice(0, 1500), signature: ctx.business.signature },
   review: ctx.review,
+  writing_angle: ctx.angle ?? null,
+  recent_replies: (ctx.recent ?? []).slice(0, RECENT_REPLIES).map((r) => r.reply.slice(0, 400)),
   client_exclusions_never_write: ctx.exclusions,
 });
+
+/** Nombre de réponses récentes de la fiche montrées à l'agent et comparées à sa réponse. */
+export const RECENT_REPLIES = 12;
+const SALUTATIONS = new Set(["bonjour", "bonsoir", "hello", "salut", "cher", "chere"]);
+/** Mots repliés d'une réponse, sans signature ni prénom de l'auteur de l'avis. */
+function replyWords(text: string, signature: string, reviewer: string | null): string[] {
+  const body = signature && text.trim().endsWith(signature) ? text.trim().slice(0, -signature.length) : text;
+  const name = reviewer ? new Set(fold(reviewer).split(" ").filter(Boolean)) : new Set<string>();
+  return fold(body).split(" ").filter((w) => w && !name.has(w));
+}
+const grams = (words: readonly string[], n: number) => { const out = new Set<string>(); for (let i = 0; i + n <= words.length; i++) out.add(words.slice(i, i + n).join(" ")); return out; };
+const opening = (words: readonly string[]) => { let i = 0; while (i < words.length && SALUTATIONS.has(words[i])) i++; return words.slice(i, i + 3).join(" "); };
+
+/**
+ * Réponse trop proche d'une réponse récente de la même fiche : même début (salutation et prénom mis à part), une
+ * suite de 5 mots identique, ou au moins deux suites de 4 mots communes. Renvoie le passage repris, sinon null.
+ */
+export function repeatedPhrase(reply: string, ctx: Pick<ReplyContext, "business" | "review" | "recent">): string | null {
+  const words = replyWords(reply, ctx.business.signature, ctx.review.reviewer);
+  if (words.length < 3) return null;
+  const mine4 = grams(words, 4), mine5 = grams(words, 5), start = opening(words);
+  for (const other of ctx.recent ?? []) {
+    const theirs = replyWords(other.reply, ctx.business.signature, other.reviewer);
+    if (start.split(" ").length === 3 && opening(theirs) === start) return start;
+    const five = [...grams(theirs, 5)].find((g) => mine5.has(g));
+    if (five) return five;
+    const four = [...grams(theirs, 4)].filter((g) => mine4.has(g));
+    if (four.length >= 2) return four[0];
+  }
+  return null;
+}
 
 export type ReplyVerdict = { ok: true; reply: string; audit: StyleAudit } | { ok: false; reason: string; detail?: string };
 
@@ -160,6 +238,8 @@ export function validateReply(raw: { refused?: unknown; refusal_reason?: unknown
     const f = fold(exclusion).trim();
     if (f.length >= 3 && fold(reply).includes(` ${f} `)) return { ok: false, reason: "exclusion", detail: exclusion.slice(0, 60) };
   }
+  const repeated = repeatedPhrase(reply, ctx);
+  if (repeated) return { ok: false, reason: "repetitive", detail: repeated };
   const audit = auditStyle(body, { address: ctx.address });
   if (audit.issues.some((issue) => issue.code === "address_mix" || issue.code === "address_wrong")) return { ok: false, reason: "mixed_address" };
   return { ok: true, reply, audit };
@@ -170,6 +250,7 @@ export const replyFailureLabels: Record<string, string> = {
   too_short: "Réponse trop courte.", too_long: "Réponse trop longue.", em_dash: "Tiret long refusé.", ai_self: "Formulation d’IA refusée.",
   unknown_contact: "Lien, e-mail ou téléphone absent des faits du client.", unknown_number: "Chiffre absent de l’avis et des faits du client.",
   promise: "Promesse (remboursement, gratuité, garantie…) non confirmée.", exclusion: "Terme exclu par le client.", mixed_address: "Mélange du tutoiement et du vouvoiement.",
+  repetitive: "Réponse trop proche d’une réponse récente de la fiche : change l’entrée, la structure et les tournures.",
   ai_unavailable: "IA indisponible.", ai_budget_exceeded: "Plafond IA du client atteint.", empty_review_context: "Contexte du client illisible.",
 };
 

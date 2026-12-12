@@ -36,6 +36,7 @@ import { runConversionTrackingTick } from "@/lib/conversion-tracking/service";
 import { runGbpProfileTick } from "@/lib/gbp-profile/service";
 import { runBillingFollowupTick } from "@/lib/billing-followup/service";
 import { runSocialCommentsTick } from "@/lib/social-comments/service";
+import { runSocialRepliesTick } from "@/lib/social-replies/service";
 import { runLocalCitationsTick } from "@/lib/local-citations/service";
 import { runAcquisitionDiscoveryTick } from "@/lib/acquisition/background";
 import { runProspectingSendTick } from "@/lib/acquisition/send-service";
@@ -148,6 +149,12 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };
     case "local-citations": return { ok: true, message: count(await runLocalCitationsTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "social-comments": return { ok: true, message: count(await runSocialCommentsTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
+    case "social-replies": {
+      const clientId = need();
+      const r = await runSocialRepliesTick(now, undefined, { clientId, deadline: Date.now() + 55_000 });
+      if (r.disabled) return { ok: false, message: r.disabled === "migration" ? "Migration 20261248000000_social_comment_replies à appliquer." : "Connexion Meta non configurée." };
+      return { ok: r.failed === 0, message: count(r, ["newComments", "drafted", "published", "failed"]), href: `/commentaires?client=${clientId}` };
+    }
     case "gbp-profile": return { ok: true, message: count(await runGbpProfileTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "conversion-tracking": return { ok: true, message: count(await runConversionTrackingTick(now, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "prospection-writer": return { ok: true, message: count(await runProspectingWriterTick({ deadline: Date.now() + 55_000 }), ["written", "template"]), href: "/acquisition" };

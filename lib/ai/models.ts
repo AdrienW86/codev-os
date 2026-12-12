@@ -22,7 +22,7 @@ export const agentFamilies: Readonly<Record<string, AiFamily>> = {
   "media-library": "vision", "photo-observation": "vision",
   "fact-check": "review", "editorial-review": "review", "publication-check": "review",
   director: "strategy", architect: "strategy", report: "strategy", seo: "strategy", "google-ads": "strategy", monitoring: "strategy",
-  leads: "writing", prospection: "strategy", "prospection-email": "review", "prospection-writer": "writing", reviews: "writing", veille: "strategy", "competitor-watch": "strategy", "editorial-planning": "strategy",
+  leads: "writing", prospection: "strategy", "prospection-email": "review", "prospection-writer": "writing", reviews: "writing", "social-comments": "writing", veille: "strategy", "competitor-watch": "strategy", "editorial-planning": "strategy",
 };
 
 /**

@@ -31,7 +31,7 @@ test('Meta OAuth: Graph API v26.0, minimum permissions by default, Business Mana
  const base=config.metaOAuthConfig(ENV);assert.equal(base.businessManagerRoles,false);
  let url=new URL(http.metaAuthorizeUrl(base,'S'.repeat(43)));
  assert.equal(url.origin+url.pathname,'https://www.facebook.com/v26.0/dialog/oauth');
- assert.deepEqual(url.searchParams.get('scope').split(','),['pages_show_list','pages_read_engagement','pages_manage_posts','instagram_basic','instagram_content_publish']);
+ assert.deepEqual(url.searchParams.get('scope').split(','),['pages_show_list','pages_read_engagement','pages_manage_posts','instagram_basic','instagram_content_publish','pages_read_user_content','pages_manage_engagement','instagram_manage_comments']);
  assert.equal(url.searchParams.get('redirect_uri'),'http://localhost:3000/api/publications/oauth/meta/callback');
  const bm=config.metaOAuthConfig({...ENV,META_PAGE_ROLES_VIA_BUSINESS_MANAGER:'true'});
  url=new URL(http.metaAuthorizeUrl(bm,'S'.repeat(43)));

@@ -82,7 +82,7 @@ export async function runSocialCommentsTick(now = new Date(), deps: CommentsDeps
 }
 
 /** Jeton de Page et identifiant du propriétaire (Page Facebook, ou compte Instagram professionnel). */
-async function pageAccess(delivery: Delivery, deps: CommentsDeps, cache: Map<string, { token: string; owner: string } | null>) {
+export async function pageAccess(delivery: Pick<Delivery, "platform" | "publication_account_id">, deps: Pick<CommentsDeps, "db" | "vault" | "meta">, cache: Map<string, { token: string; owner: string } | null>) {
   if (cache.has(delivery.publication_account_id)) return cache.get(delivery.publication_account_id) ?? null;
   cache.set(delivery.publication_account_id, null);
   const account = await deps.db.from("publication_accounts").select("connection_id,external_account_id,parent_external_id").eq("id", delivery.publication_account_id).maybeSingle();

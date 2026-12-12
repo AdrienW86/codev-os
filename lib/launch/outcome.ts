@@ -81,7 +81,7 @@ export function resultHref(taskId: string, clientId: string | null): string | nu
     case "billing-followup": return "/finance";
     case "page-optimizer": return "/validation";
     case "client-onboarding": return "/work?kind=incident";
-    case "social-comments": return q("/publications");
+    case "social-comments": case "social-replies": return clientId ? `/commentaires?client=${clientId}` : "/commentaires";
     case "google-reviews": return clientId ? `/avis?client=${clientId}` : "/avis";
     case "site-health": return null;
     case "monitoring": return clientId ? `/clients/${clientId}?tab=health` : null;

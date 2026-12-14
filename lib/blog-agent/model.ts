@@ -10,8 +10,8 @@ export const TITLE_MIN=10,TITLE_MAX=90,META_MIN=50,META_MAX=160,EXCERPT_MIN=30,E
 export const WORDS_MIN=450,WORDS_MAX=1600,SECTIONS_MIN=3;
 export const CTA_SENTENCE='Retrouvez l’intégralité de notre article sur notre site web';
 
-export type BlogAgentSettings={enabled:boolean;perWeek:1|2;siteUrl:string|null;blogPath:string;socialRelay:boolean};
-export const DEFAULT_BLOG_SETTINGS:BlogAgentSettings={enabled:false,perWeek:1,siteUrl:null,blogPath:'/blog',socialRelay:false};
+export type BlogAgentSettings={enabled:boolean;perWeek:1|2;siteUrl:string|null;blogPath:string;socialRelay:boolean;aiWhenOff:boolean};
+export const DEFAULT_BLOG_SETTINGS:BlogAgentSettings={enabled:false,perWeek:1,siteUrl:null,blogPath:'/blog',socialRelay:false,aiWhenOff:false};
 const SITE=/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}$/,PATH=/^\/[a-z0-9-]+(\/[a-z0-9-]+)*$/;
 
 /** Adresse du site normalisée (https, sans chemin ni barre finale), ou null si elle n'est pas exploitable. */
@@ -23,7 +23,7 @@ export function normalizeSiteUrl(value:unknown):string|null{
 export function blogSettingsFromRow(row:Record<string,unknown>|null):BlogAgentSettings{
  if(!row)return {...DEFAULT_BLOG_SETTINGS};
  const site=typeof row.site_url==='string'&&SITE.test(row.site_url)?row.site_url:null,path=typeof row.blog_path==='string'&&PATH.test(row.blog_path)?row.blog_path:'/blog';
- return {enabled:row.enabled===true,perWeek:Number(row.per_week)===2?2:1,siteUrl:site,blogPath:path,socialRelay:row.social_relay===true};
+ return {enabled:row.enabled===true,perWeek:Number(row.per_week)===2?2:1,siteUrl:site,blogPath:path,socialRelay:row.social_relay===true,aiWhenOff:row.ai_when_off===true};
 }
 export function parseBlogSettingsForm(form:{get(name:string):unknown}):BlogAgentSettings|{error:string}{
  const per=Number(form.get('per_week')),enabled=form.get('enabled')==='on';
@@ -33,7 +33,7 @@ export function parseBlogSettingsForm(form:{get(name:string):unknown}):BlogAgent
  if(enabled&&!siteUrl)return {error:'Indiquez l’adresse du site du client pour activer l’agent.'};
  const rawPath=String(form.get('blog_path')??'').trim().toLowerCase().replace(/\/+$/,'')||'/blog',blogPath=rawPath.startsWith('/')?rawPath:'/'+rawPath;
  if(!PATH.test(blogPath))return {error:'Chemin du blog invalide (ex. /blog).'};
- return {enabled,perWeek:per,siteUrl,blogPath,socialRelay:form.get('social_relay')==='on'};
+ return {enabled,perWeek:per,siteUrl,blogPath,socialRelay:form.get('social_relay')==='on',aiWhenOff:form.get('ai_when_off')==='on'};
 }
 
 export type BlogItem={created_at:string;service:string|null;title:string;status:string;library_asset_id?:string|null};

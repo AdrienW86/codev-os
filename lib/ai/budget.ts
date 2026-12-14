@@ -14,9 +14,13 @@ export function monthStart(now: Date): Date {
 }
 
 export type SpendLine = { source: "metered" | "publications" | "media-library"; agent: string; eur: number };
-export type Budget = { cap: number; capIsDefault: boolean; spent: number; byAgent: Record<string, number>; remaining: number; allowed: boolean };
+export type Budget = {
+  cap: number; capIsDefault: boolean; spent: number; byAgent: Record<string, number>; remaining: number; allowed: boolean;
+  /** Agent Blog gardé pour ce client quand son IA est coupée (réglage de l'Agent Blog, case de la fiche client). */
+  blogWhenOff?: boolean;
+};
 
-export function budgetOf(lines: readonly SpendLine[], cap: number | null): Budget {
+export function budgetOf(lines: readonly SpendLine[], cap: number | null, options: { blogWhenOff?: boolean } = {}): Budget {
   const byAgent: Record<string, number> = {};
   let spent = 0;
   for (const line of lines) {
@@ -26,7 +30,8 @@ export function budgetOf(lines: readonly SpendLine[], cap: number | null): Budge
   }
   const effective = cap !== null && Number.isFinite(cap) && cap >= 0 ? cap : DEFAULT_MONTHLY_CAP_EUR;
   spent = round(spent);
-  return { cap: effective, capIsDefault: cap === null, spent, byAgent, remaining: round(Math.max(0, effective - spent)), allowed: round(spent + CALL_GUARD_EUR) <= effective };
+  return { cap: effective, capIsDefault: cap === null, spent, byAgent, remaining: round(Math.max(0, effective - spent)), allowed: round(spent + CALL_GUARD_EUR) <= effective,
+    ...(options.blogWhenOff ? { blogWhenOff: true } : {}) };
 }
 
 /** Plafond réglé explicitement à 0 € : l'IA est coupée pour ce client (seuls les agents sans IA tournent). */
@@ -39,8 +44,20 @@ export const aiDisabledForClient = (budget: Pick<Budget, "cap" | "capIsDefault">
  */
 export const AI_OFF_AGENT_ALLOWANCES_EUR: Readonly<Record<string, number>> = { reviews: 3, "social-comments": 3 };
 
+/**
+ * Agent Blog gardé client par client quand l'IA est coupée (décision de l'administrateur du 2026-12-14 : Protection
+ * Nuisibles, Couverture Catalane, Express Nuisibles). La rédaction et ses deux relectures obligatoires (vérification
+ * des faits, relecture éditoriale) partagent une enveloppe mensuelle : environ 4 à 5 articles par mois.
+ */
+export const BLOG_AI_FAMILY: readonly string[] = ["blog", "fact-check", "editorial-review"];
+export const BLOG_AI_OFF_ALLOWANCE_EUR = 6;
+
 /** L'agent peut-il appeler l'IA pour ce client ? Plafond du client, ou enveloppe propre de l'agent quand l'IA est coupée. */
 export function agentAllowed(budget: Budget, agent: string): boolean {
+  if (budget.blogWhenOff && BLOG_AI_FAMILY.includes(agent) && aiDisabledForClient(budget)) {
+    const familySpent = BLOG_AI_FAMILY.reduce((sum, id) => sum + (budget.byAgent[id] ?? 0), 0);
+    return round(familySpent + CALL_GUARD_EUR) <= BLOG_AI_OFF_ALLOWANCE_EUR;
+  }
   const allowance = AI_OFF_AGENT_ALLOWANCES_EUR[agent];
   if (allowance === undefined || !aiDisabledForClient(budget)) return budget.allowed;
   return round((budget.byAgent[agent] ?? 0) + CALL_GUARD_EUR) <= allowance;

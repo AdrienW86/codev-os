@@ -68,6 +68,19 @@ test("IA coupée pour un client (plafond 0 €) : seul l'Agent Avis garde son en
   assert.equal(budget.agentAllowed(budget.budgetOf([], null), "reviews"), true);
 });
 
+test("Agent Blog gardé client par client quand l'IA est coupée : rédaction et relectures dans une enveloppe commune", () => {
+  const lines = [{ source: "metered", agent: "blog", eur: 3 }, { source: "metered", agent: "fact-check", eur: 1.5 }];
+  const kept = budget.budgetOf(lines, 0, { blogWhenOff: true });
+  for (const agent of ["blog", "fact-check", "editorial-review"]) assert.equal(budget.agentAllowed(kept, agent), true, agent);
+  assert.equal(budget.agentAllowed(kept, "seo"), false, "les autres agents restent coupés");
+  assert.equal(budget.agentAllowed(kept, "publication-photo"), false);
+  const full = budget.budgetOf([...lines, { source: "metered", agent: "editorial-review", eur: 1.49 }], 0, { blogWhenOff: true });
+  assert.equal(budget.agentAllowed(full, "blog"), false, `enveloppe de ${budget.BLOG_AI_OFF_ALLOWANCE_EUR} € atteinte (5,99 + marge)`);
+  assert.equal(budget.agentAllowed(budget.budgetOf([], 0), "blog"), false, "sans la case : Agent Blog coupé");
+  // Plafond client > 0 : la règle commune s'applique, la case ne change rien.
+  assert.equal(budget.agentAllowed(budget.budgetOf([{ source: "metered", agent: "seo", eur: 1 }], 1, { blogWhenOff: true }), "blog"), false);
+});
+
 test("passerelle mesurée : appel refusé au-delà du plafond, journal après appel, hors périmètre inchangé", async () => {
   let calls = 0;
   const raw = async () => { calls++; return { value: { ok: 1 }, usage: { input_tokens: 10, output_tokens: 5, estimated_cost_eur: 0.001, model: "m" } }; };

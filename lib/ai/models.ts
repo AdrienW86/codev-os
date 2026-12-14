@@ -35,7 +35,7 @@ export const familyEffort: Readonly<Record<AiFamily, AiEffort>> = { writing: "hi
  * Exceptions par agent pour les tâches courtes et répétées (verdict oui/non, description d'image) : « medium » suffit et
  * divise la réflexion. Une variable AI_EFFORT_<FAMILLE> reste prioritaire.
  */
-export const agentEffort: Readonly<Record<string, AiEffort>> = { "publication-check": "medium", "publication-photo": "medium", architect: "low", "page-optimizer": "medium" };
+export const agentEffort: Readonly<Record<string, AiEffort>> = { "publication-check": "medium", "publication-photo": "medium", "fact-check": "medium", architect: "low", "page-optimizer": "medium" };
 
 const EFFORTS: readonly AiEffort[] = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_MODEL = /^claude-[a-z0-9.-]{1,60}$/;

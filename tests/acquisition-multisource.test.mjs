@@ -295,10 +295,14 @@ test("Google Maps : recherches par métier et code postal, plafonnées, rapproch
   const t = (id, name, postalCode, segment, city = "LYON 3EME") => ({ id, siren: null, siret: null, name, postalCode, segment, city });
   const targets = [
     t("a", "CABINET DUPONT IMMOBILIER", "69003", "property_managers"), t("b", "SYNDIC MARTIN", "69003", "property_managers"), t("c", "REGIE X", "69003", "property_managers"),
-    t("d", "ARCHI Y", "69100", "architects", "VILLEURBANNE"), t("e", "COMPTA Z", "69003", "accountants"),
+    t("d", "ARCHI Y", "69100", "architects", "VILLEURBANNE"), t("e", "COMPTA Z", "69003", "printers"),
   ];
   const plan = maps.planMapsQueries(targets);
   assert.deepEqual(json(plan), [{ segment: "property_managers", postcode: "69003", city: "LYON 3EME", keyword: "syndic de copropriété 69003 Lyon" }]);
+  assert.deepEqual(json(maps.planMapsQueries(targets, 250, new Set(["property_managers|69003"]))), [], "couple déjà cherché : écarté");
+  assert.equal(maps.mapsQueryKey(plan[0]), "property_managers|69003");
+  assert.equal(maps.MAPS_SEARCH_TERMS.accountants, "expert-comptable", "prescripteurs d'une agence web couverts");
+  assert.equal(maps.MAPS_SEARCH_TERMS.accountants, "expert-comptable", "segments de l’gence web couverts");
   assert.equal(maps.planMapsQueries(Array.from({ length: 900 }, (_, i) => t(String(i), "N" + i, String(69000 + (i % 300)), "architects")), 250).length, 250);
   const places = maps.parseMapsResults({ tasks: [{ status_code: 20000, result: [{ items: [
     { type: "maps_search", title: "Dupont Immobilier", place_id: "P1", address_info: { zip: "69003", city: "Lyon" }, url: "https://dupont-immo.fr/", phone: "+33 4 00" },

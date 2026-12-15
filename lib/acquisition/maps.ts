@@ -26,6 +26,12 @@ export const MAPS_SEARCH_TERMS: Record<string, string> = {
   developers: "promoteur immobilier",
   home_builders: "constructeur maison individuelle",
   social_landlords: "bailleur social",
+  accountants: "expert-comptable",
+  consultants: "conseil en gestion d'entreprise",
+  advertising: "agence de communication",
+  it_services: "société de services informatiques",
+  printers: "imprimerie",
+  photographers: "photographe professionnel",
 };
 
 export type MapsQuery = { segment: string; postcode: string; city: string; keyword: string };

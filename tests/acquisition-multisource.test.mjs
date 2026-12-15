@@ -299,6 +299,8 @@ test("Google Maps : recherches par métier et code postal, plafonnées, rapproch
   ];
   const plan = maps.planMapsQueries(targets);
   assert.deepEqual(json(plan), [{ segment: "property_managers", postcode: "69003", city: "LYON 3EME", keyword: "syndic de copropriété 69003 Lyon" }]);
+  assert.deepEqual(json(maps.planMapsQueries(targets, 250, new Set(["property_managers|69003"]))), [], "couple déjà cherché : écarté");
+  assert.equal(maps.mapsQueryKey(plan[0]), "property_managers|69003");
   assert.equal(maps.planMapsQueries(Array.from({ length: 900 }, (_, i) => t(String(i), "N" + i, String(69000 + (i % 300)), "architects")), 250).length, 250);
   const places = maps.parseMapsResults({ tasks: [{ status_code: 20000, result: [{ items: [
     { type: "maps_search", title: "Dupont Immobilier", place_id: "P1", address_info: { zip: "69003", city: "Lyon" }, url: "https://dupont-immo.fr/", phone: "+33 4 00" },

@@ -136,7 +136,7 @@ export function ClientCompetitionView({ clientId, clientName, data }: { clientId
                       {row.aiOverview?.present && (row.aiOverview.cited ? " Site cité dans la réponse IA de Google." : " Réponse IA de Google affichée, site non cité.")}
                     </p>
                     <OrganicList entries={row.top10} clientRank={row.clientRank} clientName={clientName} />
-                    {!row.complete && <p className="mt-2 text-[11px] text-muted">Relevé ancien : seul le top 3 et les sites suivis étaient gardés. Le top 10 complet arrive au prochain relevé.</p>}
+                    {!row.complete && <p className="mt-2 text-[11px] text-muted">Relevé fait avant l’ajout du top 10 : seuls le top 3 et les sites suivis sont connus. Le top 10 complet arrive au prochain relevé.</p>}
                   </>
                 )}
               </Panel>
@@ -168,7 +168,7 @@ export function ClientCompetitionView({ clientId, clientName, data }: { clientId
                     ))}
                     {!k.ranking.some((e) => e.client) && <Row client><Num n={null} /><span className="flex-1">{clientName}</span><span className="text-xs">jamais dans le top 3</span></Row>}
                   </ol>
-                ) : <p className="mt-3 text-xs text-muted">Relevé ancien sans les concurrents par point ; le classement arrive au prochain relevé.</p>}
+                ) : <p className="mt-3 text-xs text-muted">Relevé fait avant l’ajout des concurrents par point ; le classement arrive au prochain relevé.</p>}
               </Panel>
             ))}
             {maps.search && (
@@ -186,7 +186,7 @@ export function ClientCompetitionView({ clientId, clientName, data }: { clientId
                     </Row>
                   ))}
                 </ol>
-                {!maps.search.complete && <p className="mt-2 text-[11px] text-muted">Relevé ancien : 5 concurrents gardés. Les 10 premières fiches arrivent au prochain relevé.</p>}
+                {!maps.search.complete && <p className="mt-2 text-[11px] text-muted">Relevé fait avant l’ajout du top 10 : 5 concurrents connus. Les 10 premières fiches arrivent au prochain relevé.</p>}
               </Panel>
             )}
           </div>
@@ -226,7 +226,7 @@ export function ClientCompetitionView({ clientId, clientName, data }: { clientId
             <h3 className="font-medium">Annonces sur chaque recherche suivie</h3>
             {ads.searches && ads.searches.rows.length ? (
               <>
-                <p className="mt-1 text-xs text-muted">Relevé du {day(ads.searches.checkedAt)}{ads.searches.localized === false ? ", depuis la France entière (annonces locales invisibles)" : ""}.</p>
+                <p className="mt-1 text-xs text-muted">Relevé du {day(ads.searches.checkedAt)}{ads.searches.localized === false ? ", depuis la France entière (annonces locales invisibles)" : ", une seule lecture depuis la fiche, sur ordinateur"}. Les annonces tournent selon l’heure et le budget restant : « absent » ici ne veut pas dire jamais affiché.</p>
                 <ul className="mt-3 space-y-3">
                   {ads.searches.rows.map((row) => (
                     <li key={row.keyword} className="text-sm">
@@ -256,7 +256,7 @@ export function ClientCompetitionView({ clientId, clientName, data }: { clientId
             <h3 className="font-medium">{clientName}</h3>
             {(() => {
               const own = contacts.sources.find((s) => s.key === "lsa");
-              return <p className="mt-1 text-sm">{data.hasLsaCampaign ? <>Campagne Local Services active · <span className="font-semibold">{own?.value === null ? "appels non mesurés" : `${count(own?.value ?? null)} appel(s) sur 30 jours`}</span><span className="block text-xs text-muted">{own?.detail}</span></> : own?.detail}</p>;
+              return <p className="mt-1 text-sm">{data.hasLsaCampaign ? <>Campagne Local Services active · <span className="font-semibold">{own?.value === null ? "contacts non mesurés" : `${count(own?.value ?? null)} contact(s) sur 30 jours`}</span><span className="block text-xs text-muted">{own?.detail}</span></> : own?.detail}</p>;
             })()}
           </Panel>
           <Panel className="p-4">

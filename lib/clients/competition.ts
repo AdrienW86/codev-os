@@ -35,7 +35,8 @@ export async function loadClientCompetition(client: { id: string; name: string; 
     snapshots(GEOGRID_PROVIDER, null, 60, 30),
     snapshots(COMPETITION_PROVIDER, null, 60, 1),
     snapshots(ADS_MAP_PROVIDER, ADS_MAP_REPORT, 90, 1),
-    snapshots("google-ads", "weekly_summary", 40, 20),
+    // Un bilan glissant par jour : 40 lignes couvrent les 4 semaines sans chevauchement.
+    snapshots("google-ads", "weekly_summary", 40, 40),
     optional(db.from("local_seo_snapshots").select("period_start,period_end,metrics,previous_metrics,fetched_at").eq("client_id", client.id).order("fetched_at", { ascending: false }).limit(1)),
     optional(db.from("leads").select("source,state").eq("client_id", client.id).gte("received_at", since).limit(2000)),
     loadAdsCallSignals(client.id, now).catch(() => ({ ok: false as const, message: "Google Ads n’a pas répondu. Rechargez la page." })),

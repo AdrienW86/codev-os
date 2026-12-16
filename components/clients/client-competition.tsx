@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Panel } from "@/components/ui/primitives";
+import { actionClass } from "@/components/ui/button";
+import { LaunchButton } from "@/components/launch/launch-button";
 import { formatDate } from "@/lib/format-date";
 import type { ClientCompetition } from "@/lib/clients/competition";
 import type { OrganicEntry } from "@/lib/clients/competition-model";
@@ -75,8 +77,8 @@ export function ClientCompetitionView({ clientId, clientName, data }: { clientId
           detail={contacts.total === null ? "Aucune source mesurée" : `${contacts.calls === null ? "appels non mesurés" : `dont ${count(contacts.calls)} appel(s)`} · ${contacts.missing.length ? `${contacts.missing.length} source(s) non mesurée(s)` : "toutes sources mesurées"}`} />
         <Kpi label="Google (naturel)" value={organic && organic.measured ? `${organic.inTop10}/${organic.measured}` : "—"} href="#google"
           detail={organic && organic.measured ? "recherches où le site est dans le top 10" : "Positions pas encore relevées"} />
-        <Kpi label="Google Maps" value={mainMap ? (mainMap.clientPlace ? `${mainMap.clientPlace}e sur la zone` : "Hors top 10") : "—"} href="#maps"
-          detail={mainMap ? `« ${mainMap.keyword} » · top 3 sur ${mainMap.client.top3}/${mainMap.measured} points` : "Carte pas encore relevée"} />
+        <Kpi label="Google Maps" value={mainMap ? (mainMap.clientPlace ? `${mainMap.clientPlace}e` : "Hors top 10") : "—"} href="#maps"
+          detail={mainMap ? `${mainMap.clientPlace ? "sur la zone · " : ""}« ${mainMap.keyword} » · top 3 sur ${mainMap.client.top3}/${mainMap.measured} points` : "Carte pas encore relevée"} />
         <Kpi label="Annonces Google Ads" value={ads.map ? `${ads.map.clientPoints}/${ads.map.measured}` : ads.own ? euro(ads.own.cost) : "—"} href="#ads"
           detail={ads.map ? `points où l’annonce de ${clientName} s’affiche` : ads.own ? `dépensés en ${ads.own.weeks} semaine(s)` : "Pas de relevé des annonces"} />
       </div>
@@ -86,9 +88,21 @@ export function ClientCompetitionView({ clientId, clientName, data }: { clientId
         {actions.length ? (
           <Panel className="divide-y divide-border">
             {actions.map((action, i) => (
-              <div key={i} className="flex gap-3 p-4" data-competition-action={action.area}>
-                <span className={`mt-0.5 h-fit shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${action.priority === "haute" ? "bg-danger/10 text-danger" : "bg-warning/10 text-warning"}`}>{action.area}</span>
-                <p className="min-w-0 text-sm leading-6">{action.text}{action.href && <> <Link href={action.href} className="text-accent hover:underline">Ouvrir →</Link></>}</p>
+              <div key={i} className="p-4" data-competition-action={action.area}>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${action.priority === "haute" ? "bg-danger/10 text-danger" : "bg-warning/10 text-warning"}`}>{action.area}</span>
+                    <p className="mt-1.5 text-sm font-semibold">{action.title}</p>
+                    <p className="mt-0.5 text-xs text-muted">{action.gain}</p>
+                  </div>
+                  {action.cta?.kind === "launch" && <LaunchButton task={action.cta.task} clientId={clientId} label={action.cta.label} confirm={action.cta.confirm} compact />}
+                  {action.cta?.kind === "link" && <Link href={action.cta.href} className={actionClass("secondary")}>{action.cta.label}</Link>}
+                  {!action.cta && <span className="text-xs text-muted">Étape hors de l’application</span>}
+                </div>
+                <details className="group mt-2">
+                  <summary className="cursor-pointer list-none text-xs text-accent hover:underline"><span className="group-open:hidden">Détail</span><span className="hidden group-open:inline">Masquer le détail</span></summary>
+                  <p className="mt-2 whitespace-pre-line text-sm leading-6 text-muted">{action.text}</p>
+                </details>
               </div>
             ))}
           </Panel>

@@ -9,10 +9,10 @@ import { loadTeam } from "@/lib/harness/team-service";
 import { loadActivity } from "@/lib/dashboard/activity-service";
 import { loadDailyAudit } from "@/lib/agency/daily-audit-service";
 import { listNotifications } from "@/lib/notifications/service";
-import { activityLines, decisionCards, teamStatuses, todoAudits, todoTotal } from "@/lib/dashboard/overview";
+import { activityLines, decisionCards, splitTodo, teamStatuses, todoAudits, todoTotal } from "@/lib/dashboard/overview";
 import { DecisionsBlock, ActivityBlock, TeamBlock } from "@/components/dashboard/overview-blocks";
 import { AlertsBlock } from "@/components/dashboard/alerts-block";
-import { ClientAuditCard } from "@/components/dashboard/audit-card";
+import { SetupBlock, UpkeepBlock, UrgentClientsBlock } from "@/components/dashboard/todo-blocks";
 
 export const metadata: Metadata = { title: "À faire" };
 export const dynamic = "force-dynamic";
@@ -21,9 +21,10 @@ async function firstName() {
   try { return (await currentUser())?.firstName || "Adrien"; } catch { return "Adrien"; }
 }
 
-// Accueil = page unique « À faire » (2026-12-10) : tout ce qui attend l'administrateur au même endroit, dans cet ordre :
-// décisions cruciales, points à régler de l'audit du jour (solution en un clic), alertes non lues. Ce que l'agence a
-// fait et l'état des agents restent en dessous, repliés. Chaque source en panne est signalée sans bloquer la page.
+// Accueil = page unique « À faire » (2026-12-10, en trois niveaux depuis le 2026-12-16) : d'abord ce qui presse
+// (décisions cruciales, clients qui attendent, alertes non lues), puis les branchements à faire une fois (regroupés par
+// type), puis l'entretien courant replié. Ce que l'agence a fait et l'état des agents restent repliés en bas. Chaque
+// source en panne est signalée sans bloquer la page.
 export default async function DashboardPage() {
   await requireAdmin();
   if (await getActiveScenario()) return <SimDashboard name={await firstName()} />;
@@ -40,6 +41,8 @@ export default async function DashboardPage() {
   // L'audit du jour est déjà affiché en entier ci-dessous : sa notification n'est pas répétée dans les alertes.
   const alerts = notifications ? notifications.filter((n) => !n.read && n.category !== "daily_audit") : null;
   const total = todoTotal(decisions, toFix, alerts?.length ?? null);
+  const split = toFix ? splitTodo(toFix) : null;
+  const urgentTotal = decisions && alerts && split ? decisions.reduce((n, d) => n + d.manual, 0) + split.counts.urgent + alerts.length : null;
   const done = activity ? activityLines(activity) : null;
   const teams = team ? teamStatuses(team.teams.map((t) => ({ id: t.id, name: t.name, members: t.members.map((m) => ({ name: m.charter.name, state: m.health.state })) }))) : null;
 
@@ -48,23 +51,20 @@ export default async function DashboardPage() {
       <header className="pt-2 sm:pt-6">
         <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Bonjour {name}</h1>
         <p className="mt-2 text-base text-muted" data-todo-total={total ?? "unknown"}>
-          {total === null ? "Une source est illisible : la liste ci-dessous peut être incomplète."
+          {total === null || urgentTotal === null || !split ? "Une source est illisible : la liste ci-dessous peut être incomplète."
             : total === 0 ? "Rien à faire : l’agence tourne seule."
-            : `${total} chose${total > 1 ? "s" : ""} à faire, tout est sur cette page.`}
-          {" "}Demandez n’importe quoi au directeur, en bas à droite.
+            : [urgentTotal ? `${urgentTotal} à traiter maintenant` : "Rien d’urgent", split.counts.setup ? `${split.counts.setup} branchement${split.counts.setup > 1 ? "s" : ""} à faire une fois` : null, split.counts.upkeep ? `${split.counts.upkeep} relevé${split.counts.upkeep > 1 ? "s" : ""} à relancer` : null].filter(Boolean).join(" · ") + "."}
         </p>
       </header>
-      <DecisionsBlock cards={decisions} />
-      <section aria-labelledby="home-fix" data-home-block="fix">
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-          <h2 id="home-fix" className="text-lg font-semibold">À régler chez les clients</h2>
-          <Link href="/audit" className="text-xs text-accent hover:underline">Audit complet et audit de l’application</Link>
-        </div>
-        {toFix === null ? <p className="rounded-2xl border border-border bg-surface p-5 text-sm text-warning shadow-card">Audit du jour illisible pour le moment : rien n’est affirmé sur l’état des clients.</p>
-          : toFix.length === 0 ? <p className="rounded-2xl border border-border bg-surface p-5 text-sm text-muted shadow-card">Tous les services de tous les clients tournent seuls.</p>
-          : <div className="space-y-3" data-daily-audit>{toFix.map(({ running: _running, ...audit }) => { void _running; return <ClientAuditCard key={audit.clientId} audit={audit} />; })}</div>}
-      </section>
-      <AlertsBlock alerts={alerts} />
+      {/* Blocs vides masqués : l'en-tête dit déjà « Rien d'urgent ». */}
+      {decisions?.length !== 0 && <DecisionsBlock cards={decisions} />}
+      {split && <UrgentClientsBlock urgent={split.urgent} />}
+      {alerts?.length !== 0 && <AlertsBlock alerts={alerts} />}
+      {toFix === null ? <p className="rounded-2xl border border-border bg-surface p-5 text-sm text-warning shadow-card">Audit du jour illisible pour le moment : rien n’est affirmé sur l’état des clients.</p>
+        : split && <>
+          <SetupBlock setup={split.setup} count={split.counts.setup} />
+          <UpkeepBlock upkeep={split.upkeep} count={split.counts.upkeep} />
+        </>}
       <details className="group space-y-10" data-home-more>
         <summary className="cursor-pointer list-none text-sm text-accent hover:underline">
           <span className="group-open:hidden">Voir ce que l’agence a fait et l’état des agents</span>
@@ -79,7 +79,8 @@ export default async function DashboardPage() {
         Historiques : <Link href="/validation" className="text-accent hover:underline">décisions</Link>{" · "}
         <Link href="/work" className="text-accent hover:underline">travail des agents</Link>{" · "}
         <Link href="/notifications" className="text-accent hover:underline">alertes</Link>{" · "}
-        <Link href="/news" className="text-accent hover:underline">veille IA et SEO</Link>
+        <Link href="/news" className="text-accent hover:underline">veille IA et SEO</Link>{" · "}
+        <Link href="/audit" className="text-accent hover:underline">audit complet</Link>
       </p>
     </div>
   );

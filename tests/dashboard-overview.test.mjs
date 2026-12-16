@@ -55,3 +55,16 @@ test("page À faire : clients avec un point à régler, blocages d'abord, sans r
   assert.equal(overview.todoTotal(null, todo, 1), null);
   assert.equal(overview.todoTotal([], todo, null), null);
 });
+
+test("page À faire en trois niveaux : urgent (devis, paiement), branchements regroupés par type, entretien à part", () => {
+  const p = (id, severity) => ({ id, severity, label: id, detail: "" });
+  const split = overview.splitTodo([
+    { clientId: "a", name: "Alpha", problems: [p("leads", "blocked"), p("google-business", "blocked"), p("positions", "watch")] },
+    { clientId: "b", name: "Beta", problems: [p("google-business", "blocked"), p("reports", "blocked"), p("payment", "watch")] },
+    { clientId: "c", name: "Gamma", problems: [p("site", "watch")] },
+  ]);
+  assert.deepEqual(json(split.urgent.map((c) => [c.name, c.problems.map((x) => x.id)])), [["Alpha", ["leads"]], ["Beta", ["payment"]]]);
+  assert.deepEqual(json(split.setup.map((g) => [g.id, g.clients.map((c) => c.name)])), [["google-business", ["Alpha", "Beta"]], ["reports", ["Beta"]]]);
+  assert.deepEqual(json(split.upkeep.map((c) => [c.name, c.problems.map((x) => x.id)])), [["Alpha", ["positions"]], ["Gamma", ["site"]]]);
+  assert.deepEqual(json(split.counts), { urgent: 2, setup: 3, upkeep: 2 });
+});

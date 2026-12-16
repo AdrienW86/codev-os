@@ -244,45 +244,89 @@ export function lsaOf(ranks: RanksReport | null, client: { name: string; domain:
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────────────────────────────────────────
-export type CompetitionAction = { area: "Appels" | "Google" | "Google Maps" | "Google Ads" | "Local Services"; priority: "haute" | "moyenne"; text: string; href?: string };
+// Chaque action se lit en une ligne (titre + gain attendu) avec un bouton ; le raisonnement complet reste dans `text`,
+// affiché replié. Les recherches Google et les mots-clés Maps sont regroupés en une action chacun (2026-12-16).
+export type CompetitionCta = { kind: "launch"; task: string; label: string; confirm?: string } | { kind: "link"; href: string; label: string };
+export type CompetitionAction = {
+  area: "Appels" | "Google" | "Google Maps" | "Google Ads" | "Local Services"; priority: "haute" | "moyenne";
+  /** Ce qu'il faut faire, en quelques mots. */
+  title: string;
+  /** Pourquoi : l'écart mesuré, en une ligne. */
+  gain: string;
+  /** Détail complet (concurrents, chiffres, méthode). */
+  text: string;
+  cta?: CompetitionCta;
+  /** Lien de lecture vers l'écran concerné (conservé pour compatibilité). */
+  href?: string;
+};
+
+const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
 export function actionsOf(input: { clientId: string; clientName: string; contacts: ContactsView; organic: OrganicView; maps: MapsView; ads: AdsView; lsa: LsaView; hasLsaCampaign: boolean }): CompetitionAction[] {
   const out: CompetitionAction[] = [];
   const name = input.clientName;
+  const base = `/clients/${input.clientId}`;
   // Appels : une source attendue non mesurée fausse le total.
   const gbp = input.contacts.sources.find((s) => s.key === "gbp");
-  if (gbp && gbp.value === null && /API/.test(gbp.detail)) out.push({ area: "Appels", priority: "haute", text: "Les appels reçus via la fiche Google ne sont pas comptés : activer l’API « Business Profile Performance » dans Google Cloud (projet de l’agence) pour les voir ici." });
-  // Google naturel : recherches où des artisans sont devant, et annuaires qui tiennent le haut de page.
+  if (gbp && gbp.value === null && /API/.test(gbp.detail)) out.push({ area: "Appels", priority: "haute", title: "Compter les appels de la fiche Google",
+    gain: "Sans eux, le total des contacts est incomplet.",
+    text: "Les appels reçus via la fiche Google ne sont pas comptés : activer l’API « Business Profile Performance » dans Google Cloud (projet de l’agence) pour les voir ici." });
+  // Google naturel : une seule action pour toutes les recherches où des artisans sont devant.
   const o = input.organic;
   if (o) {
-    for (const row of o.rows.filter((r) => r.measured && (r.clientRank === null || r.clientRank > 3))) {
-      const pros = row.ahead.filter((e) => !e.directory).slice(0, 3);
-      if (!pros.length) continue;
-      out.push({ area: "Google", priority: row.clientRank === null || row.clientRank > 10 ? "haute" : "moyenne",
-        text: `« ${row.keyword} » : ${row.clientRank ? `${name} est ${place(row.clientRank)}` : `${name} n’est pas dans les 20 premiers`}, ${pros.map((e) => `${e.domain} (${place(e.rank)})`).join(", ")} ${pros.length > 1 ? "sont" : "est"} devant. Page dédiée à cette recherche à créer ou renforcer (titre, contenu local, liens internes), via l’Agent Optimisation des pages.`,
-        href: `/clients/${input.clientId}?tab=health` });
+    const behind = o.rows.filter((r) => r.measured && (r.clientRank === null || r.clientRank > 3))
+      .map((row) => ({ row, pros: row.ahead.filter((e) => !e.directory).slice(0, 3) }))
+      .filter((x) => x.pros.length);
+    if (behind.length) {
+      const out10 = behind.filter((x) => x.row.clientRank === null || x.row.clientRank > 10).length;
+      out.push({ area: "Google", priority: out10 ? "haute" : "moyenne",
+        title: behind.length > 1 ? `Créer ou renforcer une page pour ${behind.length} recherches` : `Créer ou renforcer la page « ${behind[0].row.keyword} »`,
+        gain: out10 ? `${name} est hors du top 10 sur ${plural(out10, "recherche suivie", "recherches suivies")}.` : `${name} est entre la 4e et la 10e place : la 1re page est à portée.`,
+        text: behind.map(({ row, pros }) => `« ${row.keyword} » : ${row.clientRank ? `${name} est ${place(row.clientRank)}` : `${name} n’est pas dans les 20 premiers`}, ${pros.map((e) => `${e.domain} (${place(e.rank)})`).join(", ")} ${pros.length > 1 ? "sont" : "est"} devant.`).join("\n")
+          + "\nUne page dédiée par recherche (titre, contenu local, liens internes), via l’Agent Optimisation des pages.",
+        cta: { kind: "launch", task: "page-optimizer", label: "Lancer l’optimisation" }, href: `${base}?tab=health` });
     }
     const directories = [...new Set(o.rows.flatMap((r) => r.top10.filter((e) => e.directory && e.rank <= 5).map((e) => e.domain)))].slice(0, 5);
-    if (directories.length) out.push({ area: "Google", priority: "moyenne", text: `Annuaires dans le top 5 : ${directories.join(", ")}. Vérifier que ${name} y a une fiche complète (avis, photos, lien vers le site) : c’est une place gagnée sans dépasser l’annuaire.` });
+    if (directories.length) out.push({ area: "Google", priority: "moyenne", title: "Compléter les fiches annuaires",
+      gain: `${plural(directories.length, "annuaire", "annuaires")} dans le top 5 : une place gagnée sans ${directories.length > 1 ? "les" : "le"} dépasser.`,
+      text: `Annuaires dans le top 5 : ${directories.join(", ")}. Vérifier que ${name} y a une fiche complète (avis, photos, lien vers le site) : c’est une place gagnée sans dépasser l’annuaire.`,
+      cta: { kind: "launch", task: "local-citations", label: "Vérifier les annuaires", confirm: "6 recherches DataForSEO facturées (quelques centimes). Lancer ?" } });
   }
-  // Google Maps : la fiche devant le client et l'écart d'avis.
-  for (const k of input.maps.keywords) {
-    const leader = k.ahead[0];
-    if (!leader) continue;
-    const reviewsGap = leader.reviews !== null && input.maps.clientReviews !== null && leader.reviews > input.maps.clientReviews;
-    out.push({ area: "Google Maps", priority: k.clientPlace === null || k.client.share === null || k.client.share < 30 ? "haute" : "moyenne",
-      text: `« ${k.keyword} » : ${leader.name} est dans le top 3 sur ${leader.top3} points (1er sur ${leader.first}), ${name} sur ${k.client.top3} (1er sur ${k.client.first}), sur ${k.measured} points relevés.${reviewsGap ? ` ${leader.name} a ${leader.reviews} avis contre ${input.maps.clientReviews} : demander un avis à chaque chantier terminé.` : ""} Publier sur la fiche Google en citant les communes où ${name} n’apparaît pas.` });
+  // Google Maps : une action pour la présence sur la carte, une pour l'écart d'avis.
+  const mapRows = input.maps.keywords.filter((k) => k.ahead[0]);
+  if (mapRows.length) {
+    const main = mapRows[0];
+    const leader = main.ahead[0];
+    out.push({ area: "Google Maps", priority: mapRows.some((k) => k.clientPlace === null || k.client.share === null || k.client.share < 30) ? "haute" : "moyenne",
+      title: "Publier sur la fiche Google en citant les communes manquantes",
+      gain: `« ${main.keyword} » : top 3 sur ${main.client.top3}/${main.measured} points, contre ${leader.top3} pour ${leader.name}.`,
+      text: mapRows.map((k) => `« ${k.keyword} » : ${k.ahead[0].name} est dans le top 3 sur ${k.ahead[0].top3} points (1er sur ${k.ahead[0].first}), ${name} sur ${k.client.top3} (1er sur ${k.client.first}), sur ${k.measured} points relevés.`).join("\n")
+        + `\nPublier sur la fiche Google en citant les communes où ${name} n’apparaît pas.`,
+      cta: { kind: "link", href: `/analytics?source=local&client=${input.clientId}#carte-concurrents`, label: "Voir la carte" } });
+    const reviewsLeader = mapRows.map((k) => k.ahead[0]).find((l) => l.reviews !== null && input.maps.clientReviews !== null && l.reviews > input.maps.clientReviews);
+    if (reviewsLeader) out.push({ area: "Google Maps", priority: "moyenne", title: "Demander un avis à chaque chantier terminé",
+      gain: `${input.maps.clientReviews} avis contre ${reviewsLeader.reviews} pour ${reviewsLeader.name}.`,
+      text: `${reviewsLeader.name} a ${reviewsLeader.reviews} avis contre ${input.maps.clientReviews} : demander un avis à chaque chantier terminé.`,
+      cta: { kind: "link", href: `/avis?client=${input.clientId}`, label: "Avis Google" } });
   }
   // Google Ads : zones où seuls les concurrents s'affichent.
   const map = input.ads.map;
-  if (map && map.competitorsOnly > 0) out.push({ area: "Google Ads", priority: map.clientPoints === 0 ? "haute" : "moyenne",
-    text: `Sur ${map.competitorsOnly} des ${map.measured} points relevés, seuls des concurrents s’affichent en annonce${map.ranking[0] && !map.ranking[0].client ? ` (le plus présent : ${map.ranking[0].domain}, ${map.ranking[0].points} points)` : ""}. Vérifier zone de ciblage, budget et enchères des campagnes (proposition à valider).`, href: `/clients/${input.clientId}?tab=ads` });
+  if (map && map.competitorsOnly > 0) out.push({ area: "Google Ads", priority: map.clientPoints === 0 ? "haute" : "moyenne", title: "Revoir zone, budget et enchères des annonces",
+    gain: `Seuls des concurrents s’affichent sur ${map.competitorsOnly}/${map.measured} points.`,
+    text: `Sur ${map.competitorsOnly} des ${map.measured} points relevés, seuls des concurrents s’affichent en annonce${map.ranking[0] && !map.ranking[0].client ? ` (le plus présent : ${map.ranking[0].domain}, ${map.ranking[0].points} points)` : ""}. Vérifier zone de ciblage, budget et enchères des campagnes (proposition à valider).`,
+    cta: { kind: "link", href: `${base}?tab=ads`, label: "Ouvrir les campagnes" }, href: `${base}?tab=ads` });
   const own = input.ads.own;
-  if (own && (own.cost ?? 0) > 0 && (own.conversions ?? 0) === 0) out.push({ area: "Google Ads", priority: "haute", text: `${Math.round(own.cost ?? 0).toLocaleString("fr-FR")} € dépensés en ${own.weeks} semaine(s) sans conversion comptée : vérifier le suivi des appels et formulaires avant d’ajuster les enchères.`, href: `/clients/${input.clientId}?tab=ads` });
+  if (own && (own.cost ?? 0) > 0 && (own.conversions ?? 0) === 0) out.push({ area: "Google Ads", priority: "haute", title: "Faire compter les appels et formulaires dans Google Ads",
+    gain: `${Math.round(own.cost ?? 0).toLocaleString("fr-FR")} € dépensés en ${own.weeks} semaine(s), 0 conversion comptée.`,
+    text: `${Math.round(own.cost ?? 0).toLocaleString("fr-FR")} € dépensés en ${own.weeks} semaine(s) sans conversion comptée : vérifier le suivi des appels et formulaires avant d’ajuster les enchères.`,
+    cta: { kind: "launch", task: "conversion-tracking", label: "Vérifier la mesure" }, href: `${base}?tab=ads` });
   // Local Services : concurrents présents dans le bloc, client absent.
   const lsaRivals = input.lsa.ranking.filter((r) => !r.client);
   if (lsaRivals.length && !input.lsa.ranking.some((r) => r.client)) out.push({ area: "Local Services", priority: input.hasLsaCampaign ? "moyenne" : "haute",
-    text: `${lsaRivals.slice(0, 3).map((r) => r.name).join(", ")} ${lsaRivals.length > 1 ? "apparaissent" : "apparaît"} dans les annonces Local Services${input.hasLsaCampaign ? `, pas ${name} : vérifier budget, zone et horaires de la campagne Local Services.` : ` : ${name} n’a pas de campagne Local Services. Badge « Vérifié par Google » et campagne à ouvrir (vérifications au nom de l’entreprise).`}` });
+    title: input.hasLsaCampaign ? "Revoir la campagne Local Services" : "Ouvrir une campagne Local Services",
+    gain: `${plural(lsaRivals.length, "concurrent affiché", "concurrents affichés")}, pas ${name}.`,
+    text: `${lsaRivals.slice(0, 3).map((r) => r.name).join(", ")} ${lsaRivals.length > 1 ? "apparaissent" : "apparaît"} dans les annonces Local Services${input.hasLsaCampaign ? `, pas ${name} : vérifier budget, zone et horaires de la campagne Local Services.` : ` : ${name} n’a pas de campagne Local Services. Badge « Vérifié par Google » et campagne à ouvrir (vérifications au nom de l’entreprise).`}`,
+    cta: { kind: "link", href: `${base}?tab=ads`, label: "Ouvrir la publicité" } });
   const rank = { haute: 0, moyenne: 1 } as const;
   return out.sort((a, b) => rank[a.priority] - rank[b.priority]).slice(0, 10);
 }

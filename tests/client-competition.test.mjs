@@ -56,6 +56,13 @@ test("Google naturel : sites devant le client, annuaires repérés, ancien relev
   const actions = m.actionsOf({ clientId: "c", clientName: "Jrenov", contacts: m.contactsOf({ gbp: null, gbpState: "no_listing", ads: null, leads: null, hasAds: false }), organic: view, maps: { keywords: [], search: null, clientReviews: null, clientRating: null }, ads: { own: null, map: null, searches: null, auction: null }, lsa: { rows: [], read: false, ranking: [], checkedAt: null }, hasLsaCampaign: false });
   assert.ok(actions.some((a) => a.area === "Google" && /couvreur meyzieu/.test(a.text) && /toiture-69\.fr/.test(a.text) && !/pagesjaunes\.fr \(/.test(a.text)));
   assert.ok(actions.some((a) => /Annuaires dans le top 5 : pagesjaunes\.fr/.test(a.text)));
+  // Une ligne lisible par action (titre + écart mesuré + bouton), les recherches Google regroupées en une seule.
+  const google = actions.filter((a) => a.area === "Google" && a.cta?.task === "page-optimizer");
+  assert.equal(google.length, 1);
+  assert.ok(google[0].title.length < 60 && google[0].gain.length < 90);
+  assert.equal(actions.find((a) => /Annuaires/.test(a.text)).cta.task, "local-citations");
+  assert.ok(actions.find((a) => /Annuaires/.test(a.text)).cta.confirm);
+  for (const a of actions) assert.ok(a.title && a.gain, a.text);
 });
 
 test("Google Maps : classement des fiches par points dans le top 3, client placé à son rang", () => {
@@ -102,6 +109,8 @@ test("Google Ads : annonceurs classés par points, client inséré ; présence p
   const actions = m.actionsOf({ clientId: "c", clientName: "Jrenov", contacts: m.contactsOf({ gbp: null, gbpState: "no_listing", ads: null, leads: null, hasAds: false }), organic: null, maps: { keywords: [], search: null, clientReviews: null, clientRating: null }, ads: view, lsa: { rows: [], read: false, ranking: [], checkedAt: null }, hasLsaCampaign: false });
   assert.ok(actions.some((a) => a.area === "Google Ads" && /6 des 72 points/.test(a.text)));
   assert.ok(actions.some((a) => /409 € dépensés/.test(a.text)));
+  assert.equal(actions.find((a) => /409 € dépensés/.test(a.text)).cta.task, "conversion-tracking");
+  assert.ok(actions.every((a) => a.title && a.gain && a.cta));
 });
 
 test("Local Services : concurrents du bloc classés par recherches ; ancien relevé = non lu", () => {
@@ -136,4 +145,17 @@ test("onglet Concurrence branché sur la fiche client", () => {
   const page = readFileSync(new URL("../app/(cockpit)/clients/[id]/page.tsx", import.meta.url), "utf8");
   assert.match(page, /tab === "competition"/);
   assert.match(page, /loadClientCompetition\(client\)/);
+});
+
+test("actions Google Maps : une action pour la carte (tous mots-clés), une pour l'écart d'avis", () => {
+  const kw = (keyword, top3) => ({ keyword, measured: 49, clientPlace: 2, client: { top3, first: 2, share: 22 }, ahead: [{ name: "Matray", top3: 15, first: 7, reviews: 19 }] });
+  const actions = m.actionsOf({ clientId: "c", clientName: "Jrenov", contacts: m.contactsOf({ gbp: null, gbpState: "no_listing", ads: null, leads: null, hasAds: false }), organic: null,
+    maps: { keywords: [kw("couvreur", 11), kw("couvreur meyzieu", 11)], search: null, clientReviews: 13, clientRating: 5 },
+    ads: { own: null, map: null, searches: null, auction: null }, lsa: { rows: [], read: false, ranking: [], checkedAt: null }, hasLsaCampaign: false });
+  const maps = actions.filter((a) => a.area === "Google Maps");
+  assert.equal(maps.length, 2);
+  assert.match(maps[0].gain, /11\/49 points.*15 pour Matray/);
+  assert.match(maps[0].text, /couvreur meyzieu/);
+  assert.equal(maps[0].priority, "haute");
+  assert.match(maps[1].gain, /13 avis contre 19 pour Matray/);
 });

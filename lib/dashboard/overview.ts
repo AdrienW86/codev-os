@@ -78,3 +78,38 @@ export function todoTotal(decisions: readonly { manual: number }[] | null, audit
   if (decisions === null || audits === null || unreadAlerts === null) return null;
   return decisions.reduce((n, d) => n + d.manual, 0) + audits.reduce((n, a) => n + a.problems.length, 0) + unreadAlerts;
 }
+
+// Page « À faire » en trois niveaux (2026-12-16) : ce qui coûte un client tout de suite (devis sans réponse, paiement
+// en retard), les branchements à faire une seule fois (regroupés par type, tous clients confondus, au lieu d'être
+// répétés carte par carte) et l'entretien courant (relevés à relancer), replié par défaut.
+export const URGENT_AUDIT_IDS = new Set(["leads", "payment"]);
+
+export type TodoFixProblem = TodoAuditProblem & { label: string; detail: string };
+export type SetupGroup<P extends TodoFixProblem> = { id: string; label: string; clients: { clientId: string; name: string; problem: P }[] };
+export type TodoSplit<P extends TodoFixProblem> = {
+  urgent: { clientId: string; name: string; problems: P[] }[];
+  setup: SetupGroup<P>[];
+  upkeep: { clientId: string; name: string; problems: P[] }[];
+  counts: { urgent: number; setup: number; upkeep: number };
+};
+
+/** Répartit les points de l'audit (déjà filtrés par todoAudits) entre urgent, à brancher et entretien. */
+export function splitTodo<P extends TodoFixProblem>(audits: readonly TodoClientAudit<P>[]): TodoSplit<P> {
+  const urgent: TodoSplit<P>["urgent"] = [];
+  const upkeep: TodoSplit<P>["upkeep"] = [];
+  const setup = new Map<string, SetupGroup<P>>();
+  for (const audit of audits) {
+    const now = audit.problems.filter((p) => URGENT_AUDIT_IDS.has(p.id));
+    const later = audit.problems.filter((p) => !URGENT_AUDIT_IDS.has(p.id) && p.severity === "watch");
+    if (now.length) urgent.push({ clientId: audit.clientId, name: audit.name, problems: now });
+    if (later.length) upkeep.push({ clientId: audit.clientId, name: audit.name, problems: later });
+    for (const problem of audit.problems.filter((p) => !URGENT_AUDIT_IDS.has(p.id) && p.severity === "blocked")) {
+      const group = setup.get(problem.id) ?? { id: problem.id, label: problem.label, clients: [] };
+      group.clients.push({ clientId: audit.clientId, name: audit.name, problem });
+      setup.set(problem.id, group);
+    }
+  }
+  const groups = [...setup.values()].sort((a, b) => b.clients.length - a.clients.length || a.label.localeCompare(b.label, "fr"));
+  const sum = (list: { problems: unknown[] }[]) => list.reduce((n, c) => n + c.problems.length, 0);
+  return { urgent, setup: groups, upkeep, counts: { urgent: sum(urgent), setup: groups.reduce((n, g) => n + g.clients.length, 0), upkeep: sum(upkeep) } };
+}

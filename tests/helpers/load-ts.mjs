@@ -39,6 +39,9 @@ export function loadTs(path, mocks = {}, globals = {}) {
       if (name === "@/lib/notifications/alerts") return { notifyServiceAlert: async () => true, serviceAlertHref: () => "/notifications" };
       // Audit du jour : module pur (texte du push).
       if (name === "@/lib/agency/daily-audit") return loadTs("lib/agency/daily-audit.ts");
+      // Classement quotidien par mot clé : règles pures (texte du push) ; le service est absent sauf si un test fournit le sien.
+      if (name === "@/lib/keyword-ranking/model") return loadTs("lib/keyword-ranking/model.ts", { "@/lib/local-competition/model": loadTs("lib/local-competition/model.ts") });
+      if (name === "@/lib/keyword-ranking/service") return { productionKeywordRankingDeps: () => null, runKeywordRankingTick: async () => ({ posted: 0, searches: 0, collected: 0, waiting: 0, failed: 0, alerts: 0 }) };
       // Agent Stratège concurrence : règles pures ; le dernier plan (base) est absent sauf si un test fournit le sien.
       if (name === "@/lib/competitor-strategy/model") return loadTs("lib/competitor-strategy/model.ts");
       if (name === "@/lib/competitor-strategy/service") return { latestStrategy: async () => null };

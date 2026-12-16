@@ -18,7 +18,7 @@ export type RanksTransport={
   */
  post:(keywords:readonly string[],near?:{lat:number;lng:number}|null)=>Promise<{status:number;body:unknown}>;
  /** Dépose une recherche par point (carte des annonces Google) : chaque tâche part de son propre point, 100 au plus. */
- postAt:(jobs:readonly {keyword:string;lat:number;lng:number}[])=>Promise<{status:number;body:unknown}>;
+ postAt:(jobs:readonly {keyword:string;lat:number;lng:number}[],options?:{depth?:10|20;device?:'desktop'|'mobile'})=>Promise<{status:number;body:unknown}>;
  /** Résultat d'une tâche déposée (lecture gratuite). */
  get:(taskId:string)=>Promise<{status:number;body:unknown}>;
  /** Solde du compte (lecture gratuite). */
@@ -47,9 +47,12 @@ export function ranksTransport(keys:{login?:string|null;password?:string|null},f
    const where=near?{location_coordinate:`${near.lat.toFixed(6)},${near.lng.toFixed(6)},200`}:{location_code:2250};
    return call(DATAFORSEO_TASK_POST_URL,{method:'POST',body:JSON.stringify(keywords.map((keyword,i)=>({keyword:keyword.trim(),...where,language_code:'fr',device:'desktop',os:'windows',depth:20,tag:`k${i}`})))});
   },
-  postAt:async(jobs)=>{
+  postAt:async(jobs,options)=>{
    if(!jobs.length||jobs.length>100||!jobs.every(job=>validKeyword(job.keyword)&&validPoint(job)))throw Error('invalid search');
-   return call(DATAFORSEO_TASK_POST_URL,{method:'POST',body:JSON.stringify(jobs.map((job,i)=>({keyword:job.keyword.trim(),location_coordinate:`${job.lat.toFixed(6)},${job.lng.toFixed(6)},200`,language_code:'fr',device:'desktop',os:'windows',depth:20,tag:`p${i}`})))});
+   // Profondeur 20 sur ordinateur par défaut (2 pages facturées) ; le classement quotidien par mot clé demande la 1re page
+   // seulement (10) sur mobile, l'appareil de la plupart des clics Google Ads des artisans.
+   const depth=options?.depth===10?10:20,device=options?.device==='mobile'?{device:'mobile',os:'android'}:{device:'desktop',os:'windows'};
+   return call(DATAFORSEO_TASK_POST_URL,{method:'POST',body:JSON.stringify(jobs.map((job,i)=>({keyword:job.keyword.trim(),location_coordinate:`${job.lat.toFixed(6)},${job.lng.toFixed(6)},200`,language_code:'fr',...device,depth,tag:`p${i}`})))});
   },
   get:async(taskId)=>{
    if(!TASK_ID.test(taskId))throw Error('invalid task');

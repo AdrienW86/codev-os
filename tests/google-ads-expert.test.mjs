@@ -11,7 +11,7 @@ const dashboard = loadTs("lib/integrations/google-ads/dashboard.ts", { "./period
 const business = loadTs("lib/integrations/google-ads/business-context.ts");
 const expert = loadTs("lib/integrations/google-ads/expert.ts");
 const ai = loadTs("lib/integrations/google-ads/ai-analysis.ts", { "./dashboard": dashboard, "./expert": expert });
-const client = loadTs("lib/integrations/google-ads/client.ts", { "@/lib/require-admin": { requireAdmin: async () => ({}) }, "./queries": queries, "./validation": validation });
+const client = loadTs("lib/integrations/google-ads/client.ts", { "@/lib/require-admin": { requireAdmin: async () => ({}) }, "./queries": queries, "./calls": loadTs("lib/integrations/google-ads/calls.ts"), "./validation": validation });
 
 const metrics = (cost, conversions, clicks = 40, impressions = 900) => ({ cost, conversions, clicks, impressions, ctr: clicks / impressions, averageCpc: cost / clicks, costPerConversion: conversions ? cost / conversions : null, conversionValue: null });
 const row = (id, name, m, type = "SEARCH") => ({ id, name, type, status: "ENABLED", metrics: m, hasActivity: true, localServices: type === "LOCAL_SERVICES", budget: { amount: 20, shared: false, period: "DAILY" }, subType: null, previous: null });

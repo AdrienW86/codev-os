@@ -1,8 +1,9 @@
 import "server-only";
 import { requireAdmin } from "@/lib/require-admin";
-import { accountSummaryQuery, campaignsQuery, campaignPerformanceQuery, accountPerformanceQuery, campaignInventoryQuery, campaignMetricsQuery, localServicesLeadsQuery, conversionActionsQuery, accountDailyQuery, searchTermsQuery, impressionShareQuery, keywordQualityQuery, deviceQuery, keywordRecommendationsQuery } from "./queries";
+import { accountSummaryQuery, campaignsQuery, campaignPerformanceQuery, accountPerformanceQuery, campaignInventoryQuery, campaignMetricsQuery, localServicesLeadsQuery, conversionActionsQuery, accountDailyQuery, searchTermsQuery, impressionShareQuery, keywordQualityQuery, deviceQuery, keywordRecommendationsQuery, adCallsQuery, conversionsByActionQuery } from "./queries";
+import { readAdCalls, readLsaLeads, readSiteCalls } from "./calls";
 import { normalizeCustomerId } from "./validation";
-import type { AdsAccount, AdsCampaign, AdsMetrics, AdsPeriod, CampaignDashboardRaw, GoogleAdsReadClient, ConversionActionDiagnostic, AdsExpertSignals, AdsKeywordIdea, AdsRecommendedKeyword, KeywordIdeaRequest } from "./types";
+import type { AdsAccount, AdsCampaign, AdsMetrics, AdsPeriod, CampaignDashboardRaw, GoogleAdsReadClient, ConversionActionDiagnostic, AdsExpertSignals, AdsKeywordIdea, AdsRecommendedKeyword, KeywordIdeaRequest, AdsCallSignals } from "./types";
 
 export class GoogleAdsError extends Error {
   constructor(public readonly kind: "configuration" | "authentication" | "access" | "quota" | "unavailable" | "response", public readonly requestId: string | null = null) {
@@ -235,6 +236,23 @@ class RestGoogleAdsReadClient implements GoogleAdsReadClient {
       }
     }
     return { inventory, current: Object.fromEntries(current), previous: before ? Object.fromEntries(before) : null, accountTotals: accountNow, accountPrevious: accountBefore, leads };
+  }
+
+  // Trois lectures indépendantes : un refus rend la source « indisponible » (null) sans bloquer les autres.
+  async getCallSignals(account: AdsAccount, period: AdsPeriod, managerId?: string): Promise<AdsCallSignals> {
+    const search = (query: string) => this.#search(account.id, query, managerId);
+    const [ads, site, inventory] = await Promise.all([
+      search(adCallsQuery(period)).then(readAdCalls).catch(() => null),
+      search(conversionsByActionQuery(period)).then(readSiteCalls).catch(() => null),
+      search(campaignsQuery).catch(() => null),
+    ]);
+    let lsa: AdsCallSignals["lsa"] = null;
+    if (inventory === null) lsa = { available: false, reason: "Campagnes du compte illisibles." };
+    else if (inventory.some((row) => row.campaign?.advertisingChannelType === "LOCAL_SERVICES")) {
+      try { lsa = readLsaLeads(await search(localServicesLeadsQuery(period))); }
+      catch (error) { lsa = { available: false, reason: error instanceof GoogleAdsError && error.kind === "access" ? "Accès refusé aux leads Local Services." : "Leads Local Services indisponibles via l’API pour ce compte." }; }
+    }
+    return { adCalls: ads, siteCalls: site, lsa };
   }
 
   async getDailyMetrics(account: AdsAccount, period: AdsPeriod, managerId?: string) {

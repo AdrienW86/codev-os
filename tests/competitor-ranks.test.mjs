@@ -39,7 +39,7 @@ test("DataForSEO responses: tasks created, queue states, no credit, ads with the
   assert.deepEqual(plain(m.readPostResponse(401, null, ["a b"])), { ok: false, problem: "auth" });
   assert.equal(m.readTaskResult(200, { status_code: 20000, tasks: [{ status_code: 40602 }] }).state, "pending");
   assert.equal(m.readTaskResult(200, { status_code: 20000, tasks: [{ status_code: 40601 }] }).state, "pending");
-  assert.deepEqual(plain(m.readTaskResult(200, { status_code: 20000, tasks: [{ status_code: 40102 }] })), { state: "ready", serp: { organic: [], paid: [], aiOverview: null } });
+  assert.deepEqual(plain(m.readTaskResult(200, { status_code: 20000, tasks: [{ status_code: 40102 }] })), { state: "ready", serp: { organic: [], paid: [], aiOverview: null, lsa: null } });
   const ready = m.readTaskResult(200, serpBody([
     { type: "paid", domain: "www.alpha-toiture.fr", title: "Couvreur Perpignan 24/7", description: "Devis gratuit en 24 h.", url: "https://alpha-toiture.fr/devis", position: "left" },
     { type: "organic", rank_group: 1, domain: "toiturepro66.fr", url: "https://toiturepro66.fr/", title: "Toiture Pro" },
@@ -263,4 +263,22 @@ test("relocate: a weekly reading made before zone searches is redone at once whe
   assert.equal((await run([grid, weekly({ version: 1, localized: false })])).posted, 0, "France fallback after a refused point → weekly cadence");
   assert.equal((await run([weekly({ version: 1 })])).posted, 0, "zone unknown → weekly cadence");
   assert.equal(m.ranksDue({ lastAt: "2026-11-28T13:00:00Z", lastFailureAt: null, batches30d: 6, relocate: true }, now), false, "30-day cap kept");
+});
+
+test("relevé : top 10 naturel gardé et bloc Local Services lu (mêmes réponses, aucun coût en plus)", () => {
+  const body = { status_code: 20000, tasks: [{ status_code: 20000, result: [{ items: [
+    { type: "local_services", items: [{ type: "local_services_element", title: "Toit Pro Lyon", url: "https://toitpro.fr/", rating: { value: 4.9, votes_count: 40 } }, { type: "local_services_element", title: "Jrenov" }] },
+    ...Array.from({ length: 12 }, (_, i) => ({ type: "organic", rank_group: i + 1, domain: `site${i + 1}.fr`, url: `https://site${i + 1}.fr/`, title: `Site ${i + 1}` })),
+  ] }] }] };
+  const ready = m.readTaskResult(200, body);
+  assert.equal(ready.state, "ready");
+  assert.deepEqual(plain(ready.serp.lsa), [{ name: "Toit Pro Lyon", domain: "toitpro.fr", rating: 4.9, reviews: 40 }, { name: "Jrenov", domain: null, rating: null, reviews: null }]);
+  const report = m.buildRanksReport({ now: new Date("2026-12-16T12:00:00Z"), postedAt: "2026-12-16T11:00:00Z", clientDomain: "site6.fr", competitors: [], results: [{ keyword: "couvreur lyon", serp: ready.serp }], previous: null, auction: { status: "not_linked", periodStart: null, periodEnd: null, rows: [] } });
+  const row = report.keywords[0];
+  assert.equal(row.top10.length, 10);
+  assert.deepEqual(plain(row.top10[0]), { rank: 1, domain: "site1.fr", title: "Site 1" });
+  assert.equal(row.client.rank, 6);
+  assert.equal(row.lsa.length, 2);
+  // Aucun bloc sur la page : null (lu, absent), jamais une liste inventée.
+  assert.equal(m.readTaskResult(200, { status_code: 20000, tasks: [{ status_code: 20000, result: [{ items: [] }] }] }).serp.lsa, null);
 });

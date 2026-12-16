@@ -41,6 +41,9 @@ test("Places parsing, client found by domain then by name, medians of the top 5 
   assert.deepEqual(plain(snap.client), { name: "Couverture Catalane", rating: 4.2, reviews: 12 });
   assert.equal(snap.competitors.length, 5);
   assert.equal(snap.medianReviews, 80); assert.equal(snap.medianRating, 4.6);
+  // 10 premières fiches gardées, client compris et repéré (onglet Concurrence).
+  assert.deepEqual(plain(snap.leaders.map((l) => [l.rank, l.client])), [[1, false], [2, false], [3, true], [4, false], [5, false], [6, false]]);
+  assert.deepEqual(plain(m.readCompetition(plain(snap)).leaders), plain(snap.leaders));
   const byName = m.findClient(results, { ...target, domain: null });
   assert.equal(byName.name, "Couverture Catalane");
   const absent = m.buildCompetition("google-places", "couvreur Perpignan", results.filter((r) => r.name !== "Couverture Catalane"), target, now);

@@ -23,7 +23,10 @@ export type CompetitionSnapshot = {
   version: 1; source: LocalSource; keyword: string; checkedAt: string; depth: number;
   rank: number | null; client: { name: string; rating: number | null; reviews: number | null; lat?: number | null; lng?: number | null } | null;
   competitors: LocalResult[]; medianRating: number | null; medianReviews: number | null;
+  /** 10 premières fiches de la recherche, client compris (client: true) ; absent = relevé antérieur. */
+  leaders?: LocalLeader[];
 };
+export type LocalLeader = { rank: number; name: string; domain: string | null; rating: number | null; reviews: number | null; client: boolean };
 export type CompetitionFinding = { code: CompetitionCode; severity: "medium" | "low"; title: string; detail: string; fix: string };
 export const COMPETITION_CODES = ["not_visible", "rank_drop", "reviews_gap", "rating_gap"] as const;
 export type CompetitionCode = (typeof COMPETITION_CODES)[number];
@@ -144,6 +147,7 @@ export function buildCompetition(source: LocalSource, keyword: string, results: 
     rank: own?.rank ?? null, client: own ? { name: own.name, rating: own.rating, reviews: own.reviews, ...(source === "dataforseo-maps" ? { lat: own.lat ?? null, lng: own.lng ?? null } : {}) } : null, competitors,
     medianRating: median(competitors.flatMap((row) => (row.rating === null ? [] : [row.rating]))),
     medianReviews: median(competitors.flatMap((row) => (row.reviews === null ? [] : [row.reviews]))),
+    leaders: results.filter((row) => row.rank >= 1 && row.rank <= 10).slice(0, 10).map((row) => ({ rank: row.rank, name: clean(row.name, 80), domain: row.domain, rating: row.rating, reviews: row.reviews, client: row === own })),
   };
 }
 
@@ -161,6 +165,9 @@ export function readCompetition(value: unknown): CompetitionSnapshot | null {
     rank: typeof data.rank === "number" && Number.isInteger(data.rank) && data.rank > 0 ? data.rank : null,
     client: typeof client.name === "string" ? { name: clean(client.name, 80), rating: numOrNull(client.rating, 5), reviews: numOrNull(client.reviews, 10_000_000), lat: coordinate(client.lat, 90), lng: coordinate(client.lng, 180) } : null,
     competitors, medianRating: numOrNull(data.medianRating, 5), medianReviews: numOrNull(data.medianReviews, 10_000_000),
+    ...(Array.isArray(data.leaders) ? { leaders: (data.leaders as unknown[]).map(rec).filter((row) => typeof row.name === "string" && typeof row.rank === "number" && Number.isInteger(row.rank) && row.rank >= 1 && row.rank <= 100).slice(0, 10).map((row) => ({
+      rank: row.rank as number, name: clean(String(row.name), 80), domain: typeof row.domain === "string" ? row.domain : null, rating: numOrNull(row.rating, 5), reviews: numOrNull(row.reviews, 10_000_000), client: row.client === true,
+    })) } : {}),
   };
 }
 

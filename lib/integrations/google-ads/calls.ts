@@ -12,8 +12,9 @@ export function readAdCalls(rows: readonly Row[]): number | null {
   if (!rows.length) return 0;
   let total: number | null = null;
   for (const row of rows) { const v = num(row.metrics?.phoneCalls); if (v !== null) total = (total ?? 0) + v; }
-  // Compte sans aucun appel : Google omet souvent l'indicateur à zéro mais renvoie la ligne de métriques.
-  return total ?? (rows.some((row) => row.metrics) ? 0 : null);
+  // Requête sans segment : Google renvoie une ligne pour le compte et omet les indicateurs à zéro (parfois tout le bloc
+  // metrics). Une ligne reçue sans phone_calls veut donc dire 0 appel, pas une lecture manquée.
+  return total ?? 0;
 }
 
 const SITE_CALL_TYPES = new Set(["WEBSITE_CALL", "CLICK_TO_CALL"]);

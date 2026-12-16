@@ -64,20 +64,22 @@ export function contactsOf(input: { gbp: GbpCallsInput; gbpState: "ok" | "no_lis
   sources.push({ key: "site", label: "Clics sur le numéro du site (après une annonce)", value: a && a.ok ? a.signals.siteCalls : null, detail: a && a.ok ? (a.signals.siteCalls === null ? "Conversions illisibles." : `${period} · conversions « appel » comptées par Google Ads`) : adsDetail("Non relevé.") });
   const lsa = a && a.ok ? a.signals.lsa : null;
   sources.push({
-    key: "lsa", label: "Annonces Local Services (appels)",
-    value: lsa && lsa.available ? lsa.calls : null,
+    key: "lsa", label: "Annonces Local Services (appels et messages)",
+    // Tous les contacts Local Services (appels, messages, réservations) ; seuls les appels comptent comme appels.
+    value: lsa && lsa.available ? lsa.total : null,
     detail: !input.hasAds ? "Pas de compte Google Ads relié." : a && !a.ok ? a.message
       : lsa === null ? "Aucune campagne Local Services sur le compte Google Ads."
-      : lsa.available ? `${period}${lsa.messages ? ` · ${lsa.messages} message(s)` : ""}${lsa.bookings ? ` · ${lsa.bookings} réservation(s)` : ""}${lsa.charged !== null ? ` · ${lsa.charged} facturé(s)` : ""}` : lsa.reason,
+      : lsa.available ? `${period} · ${lsa.calls} appel(s)${lsa.messages ? ` · ${lsa.messages} message(s)` : ""}${lsa.bookings ? ` · ${lsa.bookings} réservation(s)` : ""}${lsa.charged !== null ? ` · ${lsa.charged} facturé(s)` : ""}` : lsa.reason,
   });
   const leads = input.leads;
   sources.push({ key: "forms", label: "Formulaires et e-mails reçus", value: leads ? leads.form + leads.other : null, detail: leads ? `depuis le ${leads.since.slice(8, 10)}/${leads.since.slice(5, 7)}${leads.other ? ` · dont ${leads.other} par e-mail ou saisie` : ""} · hors indésirables` : "Demandes de devis illisibles." });
   const measured = sources.filter((s) => s.value !== null);
-  const calls = sources.filter((s) => s.key !== "forms" && s.value !== null);
+  const callOf = (s: ContactSource) => (s.key === "lsa" ? (lsa && lsa.available ? lsa.calls : null) : s.key === "forms" ? null : s.value);
+  const callValues = sources.map(callOf).filter((v): v is number => v !== null);
   const sum = (rows: ContactSource[]) => Math.round(rows.reduce((t, s) => t + (s.value ?? 0), 0) * 10) / 10;
   return {
     sources, measured: measured.length,
-    calls: calls.length ? sum(calls) : null, total: measured.length ? sum(measured) : null,
+    calls: callValues.length ? Math.round(callValues.reduce((a, b) => a + b, 0) * 10) / 10 : null, total: measured.length ? sum(measured) : null,
     // Une source sans compte (pas de Local Services, pas de Google Ads) n'est pas un manque : seules les sources attendues comptent.
     missing: sources.filter((s) => s.value === null && !(s.key === "lsa" && input.hasAds && lsa === null) && !(!input.hasAds && (s.key === "ads" || s.key === "site" || s.key === "lsa"))).map((s) => s.label),
   };

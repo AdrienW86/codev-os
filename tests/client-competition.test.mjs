@@ -21,8 +21,8 @@ test("appels : chaque canal dit sa source, jamais de zéro inventé ; total des 
     ads: { ok: true, period: { start: "2026-11-16", end: "2026-12-15", days: 30 }, signals: { adCalls: 4, siteCalls: 3, lsa: { available: true, total: 6, calls: 5, messages: 1, bookings: 0, charged: 5 } } },
     leads: { form: 5, other: 1, since: "2026-11-16" }, hasAds: true,
   });
-  assert.equal(view.calls, 24);
-  assert.equal(view.total, 30);
+  assert.equal(view.calls, 24, "appels : fiche 12 + annonces 4 + site 3 + Local Services 5 (messages exclus)");
+  assert.equal(view.total, 31, "contacts : appels + message Local Services + 6 formulaires");
   assert.deepEqual(plain(view.missing), []);
   const none = m.contactsOf({ gbp: null, gbpState: "no_metrics", ads: null, leads: { form: 2, other: 0, since: "2026-11-16" }, hasAds: false });
   assert.equal(none.sources.find((s) => s.key === "gbp").value, null);
@@ -34,7 +34,7 @@ test("appels : chaque canal dit sa source, jamais de zéro inventé ; total des 
   // Compte Ads sans campagne Local Services : pas un manque non plus.
   const noLsa = m.contactsOf({ gbp: null, gbpState: "no_listing", ads: { ok: true, period: { start: "2026-11-16", end: "2026-12-15", days: 30 }, signals: { adCalls: 0, siteCalls: 2, lsa: null } }, leads: null, hasAds: true });
   assert.equal(noLsa.sources.find((s) => s.key === "lsa").value, null);
-  assert.ok(!noLsa.missing.includes("Annonces Local Services (appels)"));
+  assert.ok(!noLsa.missing.includes("Annonces Local Services (appels et messages)"));
 });
 
 test("Google naturel : sites devant le client, annuaires repérés, ancien relevé complété sans rien inventer", () => {
@@ -120,6 +120,7 @@ test("appels Google Ads : bouton des annonces, numéro du site sans doubler AD_C
   assert.equal(calls.readAdCalls([{ metrics: { phoneCalls: "7" } }]), 7);
   assert.equal(calls.readAdCalls([{ metrics: {} }]), 0);
   assert.equal(calls.readAdCalls([]), 0);
+  assert.equal(calls.readAdCalls([{ customer: {} }]), 0, "ligne reçue sans indicateur = 0 appel");
   assert.equal(calls.readSiteCalls([
     { conversionAction: { type: "AD_CALL", category: "PHONE_CALL_LEAD", name: "Appels depuis annonces" }, metrics: { allConversions: 9 } },
     { conversionAction: { type: "WEBPAGE", category: "PHONE_CALL_LEAD", name: "Clic tel" }, metrics: { allConversions: 2 } },

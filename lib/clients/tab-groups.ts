@@ -1,11 +1,11 @@
-// Fiche client en 5 onglets (2026-12-10) : les 9 vues historiques sont regroupées sous 5 onglets principaux. Les
+// Fiche client en 6 onglets (Concurrence ajouté le 2026-12-16) (2026-12-10) : les 9 vues historiques sont regroupées sous 5 onglets principaux. Les
 // identifiants d'URL (?tab=media, ?tab=health…) restent valables : liens des notifications, de l'audit et du
 // directeur inchangés. Module pur.
-export const clientTabIds = ["overview", "publications", "media", "ads", "health", "projects", "activity", "agents", "information"] as const;
+export const clientTabIds = ["overview", "competition", "publications", "media", "ads", "health", "projects", "activity", "agents", "information"] as const;
 export type ClientTabId = (typeof clientTabIds)[number];
 
 export type ClientTabGroup = {
-  id: "overview" | "content" | "ads" | "google" | "settings";
+  id: "overview" | "competition" | "content" | "ads" | "google" | "settings";
   label: string;
   /** Vues internes du groupe, dans l'ordre ; la première visible est ouverte par l'onglet principal. */
   views: { id: ClientTabId; label: string }[];
@@ -15,6 +15,10 @@ export type ClientTabGroup = {
 
 export const clientTabGroups: readonly ClientTabGroup[] = [
   { id: "overview", label: "Vue d’ensemble", views: [{ id: "overview", label: "Vue d’ensemble" }] },
+  // Concurrence (2026-12-16) : positions Google, Maps, annonces et Local Services face aux concurrents, appels de tous canaux.
+  { id: "competition", label: "Concurrence", views: [{ id: "competition", label: "Face aux concurrents" }], links: [
+    { id: "competitor-maps", label: "Cartes Google Maps", href: (clientId) => `/analytics?source=local&client=${clientId}#carte-concurrents` },
+  ] },
   { id: "content", label: "Publications et photos", views: [{ id: "publications", label: "Publications" }, { id: "media", label: "Photothèque" }] },
   { id: "ads", label: "Publicité", views: [{ id: "ads", label: "Campagnes Google Ads" }], links: [
     { id: "advertising", label: "Espace publicitaire complet", href: (clientId) => `/advertising?client=${clientId}` },

@@ -11,7 +11,7 @@ import { createRecommendation } from "@/lib/recommendations/data";
 import { isAgentUuid } from "@/lib/agents/validation";
 import { createGoogleAdsReadClient, GoogleAdsError } from "./client";
 import { getAdsPeriod, normalizeCustomerId } from "./validation";
-import type { AdsAnalysisContext, AdsFormState, AdsMetrics, AdsPeriod, CampaignDashboardRaw, GoogleAdsConnection } from "./types";
+import type { AdsAnalysisContext, AdsCallSignals, AdsFormState, AdsMetrics, AdsPeriod, CampaignDashboardRaw, GoogleAdsConnection } from "./types";
 import { normalizeMetrics } from "./client";
 import { PeriodError, describeDates, previousPeriod, resolvePeriod, type PeriodSelection } from "./periods";
 import { parseScope, storeScope, type AdsScope } from "./scope";
@@ -282,6 +282,26 @@ export async function loadCampaignDashboard(clientId: string, filters: Dashboard
   try { connection = await checkedConnection(clientId); } catch { return { ok: false, message: "Aucun compte Google Ads associé à ce client." }; }
   if (connection.status !== "connected") return { ok: false, message: "Connexion Google Ads à tester depuis l’onglet Agents avant d’afficher les campagnes." };
   return readDashboard(connection, filters, now, undefined, options);
+}
+
+/**
+ * Appels venus de Google Ads sur les 30 derniers jours complets (fuseau du compte) : bouton des annonces, clics sur le
+ * numéro du site, leads Local Services. Lecture seule, administrateur requis ; null quand le client n'a pas de compte relié.
+ */
+export async function loadAdsCallSignals(clientId: string, now = new Date()): Promise<{ ok: true; period: AdsPeriod; signals: AdsCallSignals } | { ok: false; message: string } | null> {
+  await requireAdmin();
+  if (!isAgentUuid(clientId)) return null;
+  let connection: GoogleAdsConnection;
+  try { connection = await checkedConnection(clientId); } catch { return null; }
+  if (connection.status !== "connected") return { ok: false, message: "Connexion Google Ads à tester depuis Réglages → Agents et connexions." };
+  try {
+    const client = createGoogleAdsReadClient();
+    if (!client.getCallSignals) return { ok: false, message: "Lecture des appels indisponible." };
+    const account = await client.getAccountSummary(connection.external_account_id!, connection.metadata.manager_customer_id);
+    const resolved = resolvePeriod({ preset: "last_30" }, account.timezone, now);
+    const period = { start: resolved.start, end: resolved.end, days: resolved.days };
+    return { ok: true, period, signals: await client.getCallSignals(account, period, connection.metadata.manager_customer_id) };
+  } catch { return { ok: false, message: "Google Ads n’a pas répondu. Rechargez la page." }; }
 }
 
 /** Internal worker repository: caller must be the authenticated scheduler, never a browser action. */

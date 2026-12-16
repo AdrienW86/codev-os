@@ -12,6 +12,8 @@ import { ServicesAgentsSection } from "@/components/clients/services-agents-sect
 import { loadServiceLines } from "@/lib/agency/service-lines-service";
 import { loadClientOverview } from "@/lib/clients/overview";
 import { ClientOverviewView } from "@/components/clients/client-overview";
+import { loadClientCompetition } from "@/lib/clients/competition";
+import { ClientCompetitionView } from "@/components/clients/client-competition";
 import type { ServiceId } from "@/lib/services/catalog";
 import { GoogleAdsPanel } from "@/components/clients/google-ads-panel";
 import { CampaignDashboard } from "@/components/google-ads/campaign-dashboard";
@@ -167,7 +169,7 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
       {payment && <p className={`mb-4 text-sm ${payment.state === "late" ? "text-warning" : "text-muted"}`} data-client-payment={payment.state}>Paiements Qonto : <Link href={`/finance?client=${client.id}#paiements`} className="font-medium underline">{paymentStateLabel[payment.state]}</Link>. {paymentDetail(payment)}</p>}
       {(() => {
         // 5 onglets principaux ; les vues d'un même groupe (et les pages globales filtrées sur le client) en sous-onglets.
-        const visible = (id: TabId) => id === "overview" || id === "health" || id === "activity" || id === "agents" || id === "information"
+        const visible = (id: TabId) => id === "overview" || id === "competition" || id === "health" || id === "activity" || id === "agents" || id === "information"
           || (id === "publications" && shown("publications", subscribedIds.has("social")))
           || (id === "media" && shown("media", subscribedIds.has("social") || subscribedIds.has("website")))
           || (id === "ads" && shown("ads", subscribedIds.has("google-ads")))
@@ -237,6 +239,8 @@ export default async function ClientDetailPage({ params, searchParams }: PagePro
           </>
         );
       })()}
+
+      {tab === "competition" && <Suspense fallback={<Panel className="p-6"><p className="text-sm text-muted" aria-busy="true">Lecture des relevés et des appels Google Ads…</p></Panel>}><CompetitionTab client={client} /></Suspense>}
 
       {tab === "projects" && (
         <div className="space-y-10">
@@ -390,6 +394,13 @@ async function BlogAgentSection({ clientId }: { clientId: string }) {
         : <p role="alert" className="text-sm">Agent Blog indisponible (migration à appliquer ou lecture impossible). Rechargez la page.</p>}
     </AgentRow>
   );
+}
+
+// Onglet « Concurrence » : chargé en flux (lecture Google Ads en direct pour les appels), la page s'affiche tout de suite.
+async function CompetitionTab({ client }: { client: { id: string; name: string; website: string | null } }) {
+  const data = await safeRead("client-competition", () => loadClientCompetition(client), null);
+  if (!data.data) return <Panel className="p-6"><p role="alert" className="text-sm">Concurrence indisponible pour le moment. Rechargez la page.</p></Panel>;
+  return <ClientCompetitionView clientId={client.id} clientName={client.name} data={data.data} />;
 }
 
 async function ActivityTab({ clientId, recommendations, runs, actions }: { clientId: string } & Pick<Parameters<typeof ClientAgenticActivity>[0], "recommendations" | "runs" | "actions">) {

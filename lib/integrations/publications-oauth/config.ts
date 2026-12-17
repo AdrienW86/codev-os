@@ -7,7 +7,9 @@ import type {ConnectionProvider} from '@/lib/publications/connections/model';
 // Graph API v26.0 (released 2026-07-29; no change to the Pages / Instagram publishing / Login endpoints used here).
 export const META_GRAPH_VERSION='v26.0';
 // Official callback paths (the redirect URI is the configured base URL + this path, nothing else).
-export const OAUTH_CALLBACK_PATHS:Record<ConnectionProvider,string>={meta:'/api/publications/oauth/meta/callback',google_business_profile:'/api/publications/oauth/google-business-profile/callback',tiktok:'/api/publications/oauth/tiktok/callback',snapchat:'/api/publications/oauth/snapchat/callback'};
+export const OAUTH_CALLBACK_PATHS:Record<ConnectionProvider,string>={meta:'/api/publications/oauth/meta/callback',google_business_profile:'/api/publications/oauth/google-business-profile/callback',tiktok:'/api/publications/oauth/tiktok/callback',snapchat:'/api/publications/oauth/snapchat/callback',
+ // Buffer : pas d'OAuth (clé API saisie dans CODE-V OS) ; chemin jamais servi, présent pour la complétude du type.
+ buffer:'/api/publications/oauth/buffer/callback'};
 // businessManagerRoles: the administrator's role on the client Pages comes from a Business Manager (business
 // portfolio). Meta then also requires ads_management + ads_read for Instagram publishing (official content publishing
 // guide). Off by default (minimum permissions); META_PAGE_ROLES_VIA_BUSINESS_MANAGER=true turns it on.

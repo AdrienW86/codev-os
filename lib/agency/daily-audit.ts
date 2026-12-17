@@ -6,6 +6,8 @@ import { QONTO_LATE_BLOCKING_DAYS, paymentDetail, type ClientPaymentSummary } fr
 
 export const DAILY_AUDIT_HOUR = 12;
 export const DAILY_AUDIT_PREFIX = "daily-audit:";
+/** Une demande de devis sans réponse n'est signalée que 7 jours (2026-12-17) : au-delà, elle reste dans /leads sans relancer. */
+export const LEAD_WAIT_DAYS = 7;
 
 /** Clé de la notification du jour : un seul envoi par jour, comptes inclus pour le texte du push. */
 export const dailyAuditKey = (day: string, problems: number, clients: number) => `${DAILY_AUDIT_PREFIX}${day}:${problems}:${clients}`;
@@ -37,7 +39,7 @@ export type AuditFix =
 export type AuditProblem = { id: string; label: string; detail: string; severity: "blocked" | "watch"; fix: AuditFix | null };
 export type ClientAudit = { clientId: string; name: string; problems: AuditProblem[]; running: number };
 export type AuditExtras = { pendingImages: number; pendingRecommendations: number; pendingActions: number;
-  /** Demandes de devis reçues depuis plus d'une heure, sans aucune réponse au prospect (30 derniers jours). */
+  /** Demandes de devis reçues depuis plus d'une heure, sans aucune réponse au prospect (LEAD_WAIT_DAYS derniers jours). */
   leadsWaiting?: number;
   /** État des paiements lu dans Qonto (factures clients) ; absent si Qonto n'est pas relié ou le client pas rapproché. */
   payment?: ClientPaymentSummary | null };

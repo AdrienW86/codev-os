@@ -7,6 +7,7 @@ import { createFakeSupabase } from "./helpers/fake-supabase.mjs";
 const schema = loadTs("lib/notifications/schema.ts");
 const deviceId = "11111111-1111-4111-8111-111111111111";
 const resolution = loadTs("lib/notifications/resolution.ts");
+const recent = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
 test("Push destination survives login while external redirect paths are rejected", () => {
   const { cockpitReturnPath } = loadTs("lib/auth/return-path.ts");
   assert.equal(cockpitReturnPath(`/notifications?focus=${deviceId}`), `/notifications?focus=${deviceId}`);
@@ -77,10 +78,10 @@ test("Only publication failures, the monthly batch notice and negative Google re
   // Préférences enregistrées avant : les catégories qui ne notifient plus sont ignorées à la lecture.
   const fake = createFakeSupabase({ admin_notification_preferences: [{ user_id: "test_admin", categories: ["publication_review", "incident", "delivery_failed"], push_enabled: true, push_categories: ["report_ready", "delivery_failed"] }],
     admin_notifications: [
-      { id: N(1), category: "publication_review", event_key: "publication-review:day:2026-11-20", href: "/publications/review", created_at: "2026-11-20T08:00:00Z" },
-      { id: N(2), category: "publication_review", event_key: "monthly-review:2026-12", href: "/publications/review", created_at: "2026-11-20T07:30:00Z" },
-      { id: N(3), category: "incident", event_key: "incident:x", href: "/work?kind=incident", created_at: "2026-11-20T07:00:00Z" },
-      { id: N(4), category: "delivery_failed", event_key: "email:r:v1", href: "/notifications", created_at: "2026-11-20T06:00:00Z" }], admin_notification_reads: [] });
+      { id: N(1), category: "publication_review", event_key: "publication-review:day:2026-11-20", href: "/publications/review", created_at: recent(1) },
+      { id: N(2), category: "publication_review", event_key: "monthly-review:2026-12", href: "/publications/review", created_at: recent(1.5) },
+      { id: N(3), category: "incident", event_key: "incident:x", href: "/work?kind=incident", created_at: recent(2) },
+      { id: N(4), category: "delivery_failed", event_key: "email:r:v1", href: "/notifications", created_at: recent(3) }], admin_notification_reads: [] });
   const service = loadTs("lib/notifications/service.ts", { "@/lib/require-admin": { requireAdmin: async () => ({ userId: "test_admin" }) }, "@/lib/supabase/server": { getSupabaseServerClient: () => fake.client }, "./schema": schema, "./resolution": resolution });
   assert.deepEqual(JSON.parse(JSON.stringify(await service.notificationPreferences())), { categories: ["publication_review", "delivery_failed"], push_enabled: true, push_categories: ["delivery_failed"] });
   assert.deepEqual((await service.listNotifications()).map((row) => row.id), [N(2), N(4)]);
@@ -156,4 +157,14 @@ test("Service alert migration allows the new categories and client tabs the code
     const href = alerts.serviceAlertHref(category, deviceId);
     assert.equal(href, `/clients/${deviceId}?tab=${tab}`); assert.equal(schema.safeNotificationHref(href), href);
   }
+});
+
+test("An alert left untreated for 3 days stops counting as unread (admin rule 2026-12-17)", () => {
+  const { isStaleAlert, ALERT_STALE_MS } = loadTs("lib/notifications/schema.ts");
+  const now = Date.parse("2026-12-17T12:00:00Z");
+  assert.equal(ALERT_STALE_MS, 3 * 86_400_000);
+  assert.equal(isStaleAlert("2026-12-14T11:59:00Z", now), true);
+  assert.equal(isStaleAlert("2026-12-15T12:00:00Z", now), false);
+  assert.equal(isStaleAlert(null, now), false, "date inconnue : jamais masquée");
+  assert.match(readFileSync("lib/notifications/service.ts", "utf8"), /read: seen\.has\(row\.id\) \|\| isStaleAlert\(row\.created_at, now\)/);
 });

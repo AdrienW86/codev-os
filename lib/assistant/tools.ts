@@ -148,6 +148,23 @@ export const toolDefinitions = {
     kind: "write", description: "Crée une tâche pour un client.",
     input: z.object({ client: clientName, title: z.string().trim().min(2).max(200), due_date: date.optional(), due_time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), priority: z.enum(["Haute", "Moyenne", "Basse"]).default("Moyenne") }).strict(), capability: null,
   },
+  // « À faire » à la voix (2026-12-17) : même liste que la page d'accueil, numérotée.
+  todo_overview: {
+    kind: "read", description: "Liste « À faire » de la page d’accueil, numérotée et lisible à voix haute : décisions à prendre, clients qui attendent (devis sans réponse, paiement en retard), alertes non lues, puis le nombre de branchements et relevés moins pressés. À appeler pour « qu’est-ce que j’ai à faire », « mes urgences », « quoi de neuf ». Affiche la page À faire.",
+    input: z.object({}).strict(), capability: null,
+  },
+  todo_open: {
+    kind: "read", description: "Affiche à l’écran l’élément numéro N de la dernière liste « À faire » (todo_overview) : « ouvre le 2 », « montre-moi le premier ».",
+    input: z.object({ number: z.number().int().min(1).max(9) }).strict(), capability: null,
+  },
+  todo_fix: {
+    kind: "write", description: "Relance l’agent qui règle l’élément numéro N de la liste « À faire » (même action que son bouton) : « relance le 3 ». Confirmation obligatoire.",
+    input: z.object({ number: z.number().int().min(1).max(9), task: z.string().max(80).optional(), task_label: z.string().max(200).optional(), client: clientName.optional() }).strict(), capability: null,
+  },
+  alerts_mark_read: {
+    kind: "write", description: "Marque comme lues toutes les alertes non lues de la page « À faire » (« marque les alertes comme lues »). Confirmation obligatoire.",
+    input: z.object({ count: z.number().int().min(0).max(200).optional() }).strict(), capability: null,
+  },
 } as const satisfies Record<string, { kind: "read" | "write"; description: string; input: z.ZodType; capability: CapabilityId | null }>;
 
 export type ToolName = keyof typeof toolDefinitions;
@@ -191,6 +208,8 @@ export function describeProposal(name: ToolName, input: Record<string, unknown>)
     const task = launchTasks.find((item) => item.id === input.task);
     return `Lancer maintenant « ${task?.label ?? input.task} »${task?.scope === "global" ? " (tous les clients)" : input.client ? ` pour ${input.client}` : ""}.${task?.paid ? " Appel facturé par le fournisseur." : ""}`;
   }
+  if (name === "todo_fix") return `Relancer « ${input.task_label ?? input.task ?? `l’élément ${input.number}`} »${input.client ? ` pour ${input.client}` : ""} (élément ${input.number} de « À faire »).`;
+  if (name === "alerts_mark_read") return `Marquer ${typeof input.count === "number" ? `${input.count} alerte${input.count > 1 ? "s" : ""}` : "les alertes"} comme lue${input.count === 1 ? "" : "s"}. Rien d’autre n’est modifié.`;
   if (name === "create_task") return `Créer la tâche « ${input.title} » pour ${input.client}${input.due_date ? `, échéance ${input.due_date}${input.due_time ? ` à ${input.due_time}` : ""}` : ""}, priorité ${String(input.priority ?? "Moyenne").toLowerCase()}.`;
   return toolDefinitions[name].description;
 }

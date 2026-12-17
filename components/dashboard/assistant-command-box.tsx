@@ -25,9 +25,13 @@ export const defaultSuggestions: AssistantSuggestion[] = [
  * confirmées par un bouton ; aucune clé ni appel fournisseur côté navigateur.
  */
 export function AssistantCommandBox({ suggestions = defaultSuggestions }: { suggestions?: AssistantSuggestion[] }) {
+  return <AssistantCommandPanel session={useAssistant()} suggestions={suggestions} />;
+}
+
+/** Même panneau, avec une session tenue par le parent (Directeur flottant : voix pilotable panneau fermé). */
+export function AssistantCommandPanel({ session, suggestions = defaultSuggestions }: { session: AssistantSession; suggestions?: AssistantSuggestion[] }) {
   const inputId = useId();
   const statusId = useId();
-  const session = useAssistant();
   const { turns, proposal, pending, notice, view, open, voice } = session;
   const status = session.speaking ? "Lecture de la synthèse… micro suspendu." : voice.message || notice;
   const lastReply = [...turns].reverse().find((turn) => turn.role === "assistant");
@@ -158,8 +162,9 @@ function Composer({ id, describedBy, session, placeholder, compact = false, labe
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
         <button type="button" onClick={session.toggleVoiceOutput} aria-pressed={voiceOutput} className="min-h-11 rounded-lg border border-border px-3">Réponses vocales : {voiceOutput ? "oui" : "non"}</button>
         <button type="button" onClick={session.toggleContinuous} disabled={pending && !voice.continuous} aria-pressed={voice.continuous} className="min-h-11 rounded-lg border border-border px-3 disabled:opacity-60">{voice.continuous ? "Conversation vocale active" : "Mode conversation vocale"}</button>
+        {session.speaking && <button type="button" onClick={session.skipSpeech} className="min-h-11 rounded-lg border border-border px-3">Passer la lecture</button>}
         {(voice.state !== "idle" || session.speaking) && <button type="button" onClick={session.stopVoice} className="min-h-11 rounded-lg border border-danger/50 px-3 text-danger">Arrêter la voix</button>}
-        <span className="text-muted">Écoute au premier plan uniquement. Toute modification exige le bouton Confirmer.</span>
+        <span className="text-muted">Écoute au premier plan, écran maintenu allumé. « Je confirme » lance une action proposée, sauf action cruciale (bouton obligatoire).</span>
       </div>
     </form>
   );

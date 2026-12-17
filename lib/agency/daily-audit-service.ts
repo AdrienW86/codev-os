@@ -6,7 +6,7 @@ import { buildClientServicesView } from "@/lib/services/client-view";
 import type { ServiceId } from "@/lib/services/catalog";
 import { loadServiceLines } from "./service-lines-service";
 import { loadPaymentsOverview } from "@/lib/finance/qonto";
-import { auditClient, auditTotals, dailyAuditDayPrefix, dailyAuditDue, dailyAuditKey, type ClientAudit } from "./daily-audit";
+import { LEAD_WAIT_DAYS, auditClient, auditTotals, dailyAuditDayPrefix, dailyAuditDue, dailyAuditKey, type ClientAudit } from "./daily-audit";
 
 const db = () => getSupabaseServerClient();
 const countBy = (rows: readonly { client_id: string | null }[] | null) => {
@@ -17,7 +17,7 @@ const countBy = (rows: readonly { client_id: string | null }[] | null) => {
 
 /** Audit de tous les clients suivis, ceux qui ont un problème d'abord. */
 export async function loadDailyAudit(now = new Date()): Promise<ClientAudit[]> {
-  const hourAgo = new Date(now.getTime() - 3_600_000).toISOString(), monthAgo = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const hourAgo = new Date(now.getTime() - 3_600_000).toISOString(), leadWindow = new Date(now.getTime() - LEAD_WAIT_DAYS * 86_400_000).toISOString();
   const [clients, services, images, recommendations, actions, payments, leads] = await Promise.all([
     db().from("clients").select("id,name").order("name"),
     db().from("client_services").select("client_id,service_type,status,service_key,lifecycle"),
@@ -25,7 +25,7 @@ export async function loadDailyAudit(now = new Date()): Promise<ClientAudit[]> {
     db().from("recommendations").select("client_id").eq("status", "pending").limit(2000),
     db().from("actions").select("client_id").eq("status", "pending_approval").limit(1000),
     loadPaymentsOverview(now).catch(() => null),
-    db().from("leads").select("client_id").in("state", ["new", "ready"]).is("first_reply_at", null).lte("received_at", hourAgo).gte("received_at", monthAgo).limit(1000),
+    db().from("leads").select("client_id").in("state", ["new", "ready"]).is("first_reply_at", null).lte("received_at", hourAgo).gte("received_at", leadWindow).limit(1000),
   ]);
   if (clients.error || services.error) throw new Error("daily audit read");
   const byClient = new Map<string, { service_type: string; status: string; service_key: string | null; lifecycle: string | null }[]>();

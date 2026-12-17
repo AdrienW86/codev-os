@@ -27,7 +27,7 @@ export function PaymentsPanel({ overview, clients, clientId }: { overview: Payme
       <h2 className="text-lg font-semibold">Paiements clients (Qonto)</h2>
       {overview.configured && overview.available && <form action={syncQontoNow}><button className="min-h-10 rounded-lg border border-border px-4 text-sm">Synchroniser maintenant</button></form>}
     </div>
-    <p className="mt-1 text-sm text-muted">Lecture seule des factures émises dans Qonto : l’application ne crée, ne modifie ni ne paie rien sur le compte. Synchro automatique toutes les 2 h et avant l’audit de midi.</p>
+    <p className="mt-1 text-sm text-muted">État des factures émises dans Qonto, lu toutes les 2 h et avant l’audit de midi. Ce suivi ne modifie rien dans Qonto et aucun virement n’est jamais fait.</p>
     {!overview.available ? <p role="alert" className="mt-4 text-sm text-warning">Suivi indisponible : appliquer d’abord la migration finance_qonto_payments sur Supabase.</p>
     : !overview.configured ? <p role="alert" className="mt-4 text-sm text-warning">Qonto n’est pas encore relié : ajouter QONTO_API_LOGIN et QONTO_API_SECRET_KEY dans les variables d’environnement Vercel (Qonto → Intégrations et partenariats → Clé API).</p>
     : <>

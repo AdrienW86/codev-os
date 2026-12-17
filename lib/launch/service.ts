@@ -36,13 +36,17 @@ import { runConversionTrackingTick } from "@/lib/conversion-tracking/service";
 import { runGbpProfileTick } from "@/lib/gbp-profile/service";
 import { runBillingFollowupTick } from "@/lib/billing-followup/service";
 import { runSocialCommentsTick } from "@/lib/social-comments/service";
+import { runSocialRepliesTick } from "@/lib/social-replies/service";
 import { runLocalCitationsTick } from "@/lib/local-citations/service";
+import { runPageOptimizerTick } from "@/lib/page-optimizer/service";
+import { runClientOnboardingTick } from "@/lib/client-onboarding/service";
 import { runAcquisitionDiscoveryTick } from "@/lib/acquisition/background";
 import { runProspectingSendTick } from "@/lib/acquisition/send-service";
 import { runProspectingWriterTick } from "@/lib/acquisition/writer-service";
 import { productionReviewsDeps, runGoogleReviewsTick } from "@/lib/reviews/service";
 import { runNow } from "@/lib/automations/service";
 import { runLeadsTick } from "@/lib/leads/service";
+import { runSignaturesTick } from "@/lib/signatures/service";
 import type { RunType } from "@/lib/agents/registry";
 
 export type LaunchOutcome = { ok: boolean; message: string; href?: string; details?: string[] };
@@ -145,12 +149,21 @@ async function run(task: LaunchTask, clientId: string | null, actor: LaunchActor
     case "ai-architect": { const r = await runArchitectTick(now, productionArchitectDeps(), { clientId: need() }); return { ok: r.failed === 0 && !r.disabled, message: r.disabled ? "Architecte IA en pause avec l’Agent Rapport." : r.reports ? count(r, ["findings", "recommendations"]) : r.failed ? "Revue impossible pour ce client (lecture en échec)." : "IA coupée pour ce client (plafond 0 €) : aucune revue.", href: "/validation" }; }
     case "lighthouse": return { ok: true, message: count(await runLighthouseTick(now, { clientId: need() }), ["audited", "failed", "alerts"]), href: "/performance" };
     case "site-health": return { ok: true, message: count(await runSiteHealthTick(now, { clientId: need() }), ["checked", "failed", "alerts"]) };
+    case "page-optimizer": { const r = await runPageOptimizerTick(now, { clientId: need() }); return { ok: !r.disabled && r.failed === 0, message: r.disabled ? "En pause avec l’Agent SEO." : r.failed ? "Aucune page du site n’a pu être lue." : count(r, ["checked", "alerts", "resolved", "proposals"]) }; }
+    case "client-onboarding": return { ok: true, message: count(await runClientOnboardingTick(now, { clientId: need() }), ["checked", "complete", "alerts", "resolved"]) };
     case "local-citations": return { ok: true, message: count(await runLocalCitationsTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "social-comments": return { ok: true, message: count(await runSocialCommentsTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
+    case "social-replies": {
+      const clientId = need();
+      const r = await runSocialRepliesTick(now, undefined, { clientId, deadline: Date.now() + 55_000 });
+      if (r.disabled) return { ok: false, message: r.disabled === "migration" ? "Migration 20261248000000_social_comment_replies à appliquer." : "Connexion Meta non configurée." };
+      return { ok: r.failed === 0, message: count(r, ["newComments", "drafted", "published", "failed"]), href: `/commentaires?client=${clientId}` };
+    }
     case "gbp-profile": return { ok: true, message: count(await runGbpProfileTick(now, undefined, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "conversion-tracking": return { ok: true, message: count(await runConversionTrackingTick(now, { clientId: need() }), ["checked", "failed", "alerts", "resolved"]) };
     case "prospection-writer": return { ok: true, message: count(await runProspectingWriterTick({ deadline: Date.now() + 55_000 }), ["written", "template"]), href: "/acquisition" };
     case "prospection-email": return { ok: true, message: count(await runProspectingSendTick(new Date()), ["sent", "failed", "stopped"]), href: "/acquisition" };
+    case "signatures": return { ok: true, message: count(await runSignaturesTick(new Date()), ["reminded", "expired", "failed"]), href: "/signatures" };
     case "leads": return { ok: true, message: count(await runLeadsTick(new Date(), { deadline: Date.now() + 50_000 }), ["processed", "followups", "auto_sent", "closed", "failed"]), href: "/leads" };
     case "prospection": return { ok: true, message: count(await runAcquisitionDiscoveryTick({ deadline: Date.now() + 50_000 }), ["runs"]), href: "/acquisition" };
     case "seo-analyze": case "monitoring": case "ads-monitor": case "veille": {

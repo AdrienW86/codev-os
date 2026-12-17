@@ -35,7 +35,7 @@ export async function reviewContent(input: ReviewInput): Promise<ReviewOutcome> 
       const { value } = await structuredResponse(withCharter("fact-check", FACT_CHECK_INSTRUCTIONS), JSON.stringify({
         text_to_check_untrusted: `${input.title}\n\n${input.text}`.slice(0, 16000), facts_untrusted: input.facts.slice(0, 8000),
         client_exclusions_never_write: input.exclusions.slice(0, 30),
-      }), FACT_CHECK_SCHEMA, { maxOutputTokens: 3000, timeoutMs: 120000 });
+      }), FACT_CHECK_SCHEMA, { maxOutputTokens: 4000, timeoutMs: 120000 });
       return readFactCheck(value, input.facts);
     }),
     sameChannel.length ? withAiScope({ agent: "editorial-review", clientId: input.clientId }, async () => {

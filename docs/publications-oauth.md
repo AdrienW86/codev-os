@@ -43,6 +43,12 @@ Générer une clé : `node -e "console.log(require('crypto').randomBytes(32).toS
 | `pages_manage_posts` | Publier sur la Page (P11-b) — demandée maintenant pour éviter un second consentement. | Oui |
 | `instagram_basic` | Lire le compte Instagram professionnel lié (`instagram_business_account`). | Oui pour l’accès avancé |
 | `instagram_content_publish` | Publier sur Instagram (P11-b). | Oui |
+| `pages_read_user_content` | Lire les commentaires des internautes sous les posts de la Page (Agent Messages et commentaires). | Oui pour l’accès avancé |
+| `pages_manage_engagement` | Répondre aux commentaires au nom de la Page. | Oui pour l’accès avancé |
+| `instagram_manage_comments` | Lire les commentaires Instagram et y répondre. | Oui pour l’accès avancé |
+
+Accès standard (sans App Review) : suffit pour les Pages et comptes Instagram que gèrent les personnes ayant un rôle
+sur l’app (administrateur, développeur, testeur). L’accès avancé n’est utile que pour des comptes gérés par d’autres.
 
 Option `META_PAGE_ROLES_VIA_BUSINESS_MANAGER=true` : ajoute `ads_management` et `ads_read`, exigées par Meta pour
 publier sur Instagram **quand ton rôle sur la Page vient d’un Business Manager** (guide officiel *Content

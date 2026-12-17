@@ -3,7 +3,7 @@ import {withCharter} from '@/lib/harness/charter';
 import {createHash,randomUUID} from 'node:crypto';
 import sharp from 'sharp';
 import {getSupabaseServerClient} from '@/lib/supabase/server';
-import {structuredResponse,withAiScope,isBudgetExceeded} from '@/lib/ai/metered';
+import {structuredResponse,withAiScope,isBudgetExceeded,aiAvailableFor} from '@/lib/ai/metered';
 import {isAuthorizedAdmin} from '@/lib/admin-policy';
 import {writeAudit} from '@/lib/core/audit';
 import {assetOriginal} from '@/lib/whatsapp/originals';
@@ -47,7 +47,7 @@ export type BlogArticle={id:string;client_id:string;slug:string;title:string;met
  image_path:string|null;image_alt:string|null;library_asset_id:string|null;social:Partial<Record<RelayPlatform,string>>;status:'scheduled'|'published'|'cancelled';
  publish_at:string;notified_at:string|null;published_at:string|null;cancelled_at:string|null;social_status:'pending'|'off'|'done'|'partial'|'failed';
  social_publication_ids:string[];created_by:string;created_at:string;updated_at:string};
-type AgentRow={client_id:string;enabled:boolean;per_week:number;site_url:string|null;blog_path:string;social_relay:boolean;updated_by:string|null};
+type AgentRow={client_id:string;enabled:boolean;per_week:number;site_url:string|null;blog_path:string;social_relay:boolean;ai_when_off?:boolean;updated_by:string|null};
 
 /** URL publique d'une image d'article (bucket public). */
 export function blogImageBase():string{return db().storage.from(BLOG_BUCKET).getPublicUrl('x').data.publicUrl.replace(/\/x$/,'');}
@@ -68,10 +68,16 @@ export async function getBlogAgent(clientId:string):Promise<BlogAgentView>{
 export async function saveBlogAgent(userId:string,clientId:string,form:FormData):Promise<{ok:boolean;message:string}>{
  if(!UUID.test(clientId))return {ok:false,message:'Client invalide.'};
  const parsed=parseBlogSettingsForm(form);if('error' in parsed)return {ok:false,message:parsed.error};
- const {error}=await db().from('client_blog_agents').upsert({client_id:clientId,enabled:parsed.enabled,per_week:parsed.perWeek,site_url:parsed.siteUrl,blog_path:parsed.blogPath,
-  social_relay:parsed.socialRelay,updated_by:userId,updated_at:new Date().toISOString()},{onConflict:'client_id'});
+ const row={client_id:clientId,enabled:parsed.enabled,per_week:parsed.perWeek,site_url:parsed.siteUrl,blog_path:parsed.blogPath,
+  social_relay:parsed.socialRelay,updated_by:userId,updated_at:new Date().toISOString()};
+ let {error}=await db().from('client_blog_agents').upsert({...row,ai_when_off:parsed.aiWhenOff},{onConflict:'client_id'});
+ // Colonne ai_when_off absente (migration non appliquée) : les autres réglages sont enregistrés, sans l'exception IA.
+ if(error&&/ai_when_off/.test(String((error as {message?:unknown}).message??''))){
+  if(parsed.aiWhenOff)return {ok:false,message:'Exception IA indisponible tant que la mise à jour de la base n’est pas appliquée.'};
+  ({error}=await db().from('client_blog_agents').upsert(row,{onConflict:'client_id'}));
+ }
  if(error)return {ok:false,message:'Réglages non enregistrés. Réessayez.'};
- await writeAudit({kind:'admin',userId},{action:'blog_agent.configured',resource_type:'client',resource_id:clientId,metadata:{enabled:parsed.enabled,per_week:parsed.perWeek,social_relay:parsed.socialRelay}}).catch(()=>{});
+ await writeAudit({kind:'admin',userId},{action:'blog_agent.configured',resource_type:'client',resource_id:clientId,metadata:{enabled:parsed.enabled,per_week:parsed.perWeek,social_relay:parsed.socialRelay,ai_when_off:parsed.aiWhenOff}}).catch(()=>{});
  return {ok:true,message:parsed.enabled?`Agent Blog activé : ${parsed.perWeek} article${parsed.perWeek>1?'s':''} par semaine, annoncé${parsed.perWeek>1?'s':''} 24 h avant.`:'Réglages enregistrés (agent désactivé).'};
 }
 
@@ -392,6 +398,8 @@ export async function runBlogAgentTick(now=new Date()):Promise<{published:number
   if(!items||!blogDue({enabled:row.enabled,perWeek:row.per_week===2?2:1,siteUrl:row.site_url},items,now))continue;
   // Dernier essai planifié récent sans article : on attend avant de retenter (évite de relancer l'IA tous les quarts d'heure).
   if(retryPending(row.last_planned_at,items,now))continue;
+  // IA coupée ou plafond atteint pour ce client : aucun article possible, l'agent est en pause pour lui.
+  if(!await aiAvailableFor(row.client_id,'blog',now))continue;
   try{const r=await generateBlogArticle(row.client_id,{trigger:'scheduled',now});if(r.ok)result.generated++;else{result.failed++;
    // Échec (photo, prestations, contrôles) : le client passe en fin de file pour ne pas bloquer les autres.
    await db().from('client_blog_agents').update({last_planned_at:now.toISOString()}).eq('client_id',row.client_id);}}

@@ -35,7 +35,7 @@ const reportBuilder = load("lib/reports/google-ads.ts", { "@/lib/integrations/go
 function response(body, status = 200) { return { ok: status < 400, status, headers: new Headers(), json: async () => body }; }
 function transport(respond) {
   const calls = [];
-  const adsModule = load("lib/integrations/google-ads/client.ts", { "@/lib/require-admin": { requireAdmin: async () => { calls.push("auth"); } }, "./queries": queries, "./validation": validation }, {
+  const adsModule = load("lib/integrations/google-ads/client.ts", { "@/lib/require-admin": { requireAdmin: async () => { calls.push("auth"); } }, "./queries": queries, "./calls": load("lib/integrations/google-ads/calls.ts"), "./validation": validation }, {
     process: { env: { GOOGLE_ADS_CLIENT_ID: "unit-client", GOOGLE_ADS_CLIENT_SECRET: "unit-secret", GOOGLE_ADS_REFRESH_TOKEN: "unit-refresh" } },
     fetch: async (url, options) => { calls.push({ url, options }); return url.includes("oauth2") ? response({ access_token: "unit-access" }) : respond(JSON.parse(options.body).query); },
   });

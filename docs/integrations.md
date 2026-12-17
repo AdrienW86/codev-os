@@ -32,7 +32,9 @@ Pour chaque intégration : variables, callback, scopes, vérification.
 
 - Dictée : `MediaRecorder` → `/api/assistant/transcribe` (OpenAI). Audio ≤ 4 Mo, 60 s maximum, ni stocké ni journalisé.
 - Repli : `SpeechRecognition` du navigateur (Chrome, Edge, Safari). Firefox : saisie au clavier.
-- Lecture : `speechSynthesis` (voix française si disponible ; message explicite sinon).
+- Lecture : voix naturelle OpenAI via `/api/assistant/speech` (`ASSISTANT_TTS_MODEL`, défaut `gpt-4o-mini-tts` ; `ASSISTANT_TTS_VOICE`, défaut `coral` ; `ASSISTANT_TTS_MODEL=off` pour couper). Résumé seulement (700 caractères au plus, coupé à une fin de phrase), environ 1,5 ct par minute lue. Repli : `speechSynthesis` du navigateur. Logs : `[voice] Synthèse réussie|en échec` (modèle, voix, longueur, durée ; jamais le texte).
+- Conversation mains libres (smartphone) : bouton micro rond à côté de « Directeur IA ». Écran maintenu allumé (Wake Lock), pause de 1,5 s pour finir une phrase, jusqu’à 3 silences ou incompréhensions d’affilée avant la mise en pause. « Passer » coupe la lecture et rouvre le micro.
+- Confirmation à la voix : « je confirme » / « vas-y » exécute une action proposée par dictée, « annule » l’abandonne. Un « oui » ou « ok » seul ne confirme jamais. Actions cruciales (`lib/assistant/voice-confirm.ts`, `VOICE_CONFIRM_BLOCKED_TOOLS`) : bouton Confirmer obligatoire, refus vérifié aussi côté serveur.
 - **Vérifier** : bouton micro → autoriser → parler → la demande s’affiche et part ; micro refusé → message « Accès au micro refusé ».
 
 - **Diagnostiquer un 502 de `/api/assistant/transcribe`** : Paramètres → Connexions → « Tester la connexion IA » vérifie aussi le modèle de transcription (`ASSISTANT_STT_MODEL`, défaut `whisper-1`), sans audio ni coût. Logs Vercel : `[voice] Transcription en échec` avec `model`, `mime`, `container`, `size`, `kind`, `status`, `code` (jamais la clé, l’audio ni la transcription). L’interface affiche la raison (quota, clé, modèle, format…).

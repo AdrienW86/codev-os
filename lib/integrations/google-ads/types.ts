@@ -41,6 +41,16 @@ export type AdsKeywordIdea = { text: string; avgMonthlySearches: number | null; 
 export type AdsRecommendedKeyword = { campaignId: string | null; text: string; matchType: string };
 export type KeywordIdeaRequest = { seeds: string[]; zone: string | null; language: "fr" };
 export type OrganicQuery = { query: string; clicks: number; impressions: number; ctr: number | null; position: number | null };
+/**
+ * Appels venus de Google Ads (lecture seule). null = lecture indisponible, jamais zéro.
+ * adCalls : appels passés depuis le bouton des annonces ; siteCalls : clics sur le numéro du site comptés comme conversion
+ * (actions de type appel depuis le site, ou nommées « appel / téléphone ») ; lsa : leads Local Services par type
+ * (null quand le compte n'a aucune campagne Local Services).
+ */
+export type AdsCallSignals = {
+  adCalls: number | null; siteCalls: number | null;
+  lsa: { available: true; total: number; calls: number; messages: number; bookings: number; charged: number | null } | { available: false; reason: string } | null;
+};
 export interface GoogleAdsReadClient {
   getConversionActionDiagnostics(customerId: string, managerId?: string): Promise<ConversionActionDiagnostic[]>;
   getAccountSummary(customerId: string, managerId?: string): Promise<AdsAccount>;
@@ -53,6 +63,8 @@ export interface GoogleAdsReadClient {
   getExpertSignals?(account: AdsAccount, period: AdsPeriod, campaignIds: string[], managerId?: string): Promise<AdsExpertSignals>;
   /** Lecture seule : Planificateur de mots-clés (idées, volumes, enchères estimées) ; null si l'accès est refusé. */
   getKeywordIdeas?(account: AdsAccount, request: KeywordIdeaRequest, managerId?: string): Promise<AdsKeywordIdea[] | null>;
+  /** Lecture seule : appels depuis les annonces, clics sur le numéro du site, leads Local Services. */
+  getCallSignals?(account: AdsAccount, period: AdsPeriod, managerId?: string): Promise<AdsCallSignals>;
 }
 export type GoogleAdsConnection = {
   id: string; client_id: string; provider: string; status: string; external_account_id: string | null;

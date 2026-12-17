@@ -123,7 +123,15 @@ export function aggregate(rows: readonly { clicks: number; impressions: number; 
 // ——— Instantané ———
 
 export type DimensionRow = Metrics & { key: string; previous: Metrics | null };
-export type SectionKey = "daily" | "previousDaily" | "queries" | "pages" | "countries" | "devices";
+export type SectionKey = "daily" | "previousDaily" | "queries" | "pages" | "countries" | "devices" | "ai";
+/**
+ * Fonctions IA de Google (AI Overviews et AI Mode, comptés ensemble) : `scope: "generativeAi"` de l'API Search Analytics
+ * (annonce Google du 9 décembre 2026). Clics, impressions et taux de clic uniquement : ni position, ni détail par requête.
+ * Ces clics font déjà partie du total des clics Google ; Google ne fournit rien avant le 18 mai 2026.
+ */
+export const GENERATIVE_AI_DATA_START = "2026-05-18";
+export type AiMetrics = { clicks: number; impressions: number; ctr: number | null };
+export type AiDailyMetrics = { date: string; clicks: number; impressions: number };
 export type SearchConsoleSnapshot = {
   version: number;
   property: string;
@@ -142,6 +150,8 @@ export type SearchConsoleSnapshot = {
   countries: DimensionRow[];
   devices: DimensionRow[];
   sections: Partial<Record<SectionKey, { ok: boolean; error?: string }>>;
+  /** Clics venus de l'IA de Google sur la période (jours depuis le 18 mai 2026) ; null : non récupéré. Absent des anciens instantanés. */
+  ai?: { totals: AiMetrics; previousTotals: AiMetrics | null; days: number; previousDays: number } | null;
 };
 
 // ——— Indicateurs ———

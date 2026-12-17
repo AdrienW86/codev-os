@@ -39,7 +39,10 @@ export const GOOGLE_BUSINESS_SCOPE='https://www.googleapis.com/auth/business.man
 // Minimum Meta permissions (official permission reference): list the managed Pages, read the Page / its linked
 // Instagram professional account, and the two publishing permissions needed later (P11-b) so that no second consent
 // is required. business_management is NOT requested (only for Pages reachable through Business Manager only).
-export const META_SCOPES=['pages_show_list','pages_read_engagement','pages_manage_posts','instagram_basic','instagram_content_publish'] as const;
+// Réponses aux commentaires (Agent Messages et commentaires, 2026-12-12) : lire les commentaires et répondre au nom de la
+// Page (pages_read_user_content, pages_manage_engagement) et sur Instagram (instagram_manage_comments). Avec Facebook
+// Login for Business (META_LOGIN_CONFIG_ID), ces droits s'ajoutent dans la configuration du tableau de bord Meta.
+export const META_SCOPES=['pages_show_list','pages_read_engagement','pages_manage_posts','instagram_basic','instagram_content_publish','pages_read_user_content','pages_manage_engagement','instagram_manage_comments'] as const;
 // Only when the Page roles come from a Business Manager (official Instagram content publishing guide).
 export const META_BUSINESS_MANAGER_SCOPES=['ads_management','ads_read'] as const;
 export function metaScopes(config:Pick<MetaOAuthConfig,'businessManagerRoles'>):string[]{return config.businessManagerRoles?[...META_SCOPES,...META_BUSINESS_MANAGER_SCOPES]:[...META_SCOPES];}

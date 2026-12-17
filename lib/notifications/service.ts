@@ -1,7 +1,7 @@
 import "server-only";
 import { requireAdmin } from "@/lib/require-admin";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
-import { alertCategories, isAlertCategory, isNotifiable, preferencesSchema, subscriptionSchema } from "./schema";
+import { alertCategories, isAlertCategory, isNotifiable, isStaleAlert, preferencesSchema, subscriptionSchema } from "./schema";
 import { deliveryIdOf, resolvedDeliveryNotifications, withinUncertainGrace } from "./resolution";
 const db = () => getSupabaseServerClient();
 const defaults = { categories: [...alertCategories], push_enabled: false, push_categories: [...alertCategories] };
@@ -13,7 +13,7 @@ export async function notificationPreferences() {
   return data ? preferencesSchema.parse({ push_enabled: data.push_enabled, categories: data.categories.filter(isAlertCategory), push_categories: data.push_categories.filter(isAlertCategory) }) : defaults;
 }
 export async function listNotifications() {
-  const { userId } = await requireAdmin(); const prefs = await notificationPreferences();
+  const { userId } = await requireAdmin(); const prefs = await notificationPreferences(); const now = Date.now();
   // Les notifications retirées (lues puis supprimées de la liste) sont exclues ; 100 visibles au plus.
   const events = await db().from("admin_notifications").select("id,category,href,created_at,event_key").in("category", prefs.categories).order("created_at", { ascending: false }).limit(300);
   const reads = await db().from("admin_notification_reads").select("notification_id,dismissed_at").eq("user_id", userId).in("notification_id", (events.data ?? []).map((row) => row.id));
@@ -22,7 +22,7 @@ export async function listNotifications() {
   const dismissed = new Set(reads.data?.filter((row) => row.dismissed_at).map((row) => row.notification_id));
   const resolved = await resolvedDeliveryAlerts(events.data ?? [], seen);
   return (events.data ?? []).filter(isNotifiable).filter((row) => !dismissed.has(row.id)).filter((row) => !resolved.has(row.id)).filter((row) => !withinUncertainGrace(row)).slice(0, 100)
-    .map(({ event_key: _key, ...row }) => { void _key; return { ...row, read: seen.has(row.id) }; });
+    .map(({ event_key: _key, ...row }) => { void _key; return { ...row, read: seen.has(row.id) || isStaleAlert(row.created_at, now) }; });
 }
 /**
  * Une alerte « diffusion incertaine / en échec » dont la diffusion est depuis confirmée publiée n'a plus d'objet :

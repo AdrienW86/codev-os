@@ -42,7 +42,9 @@ la Page). Si ce rôle passe par un Business Manager : `META_PAGE_ROLES_VIA_BUSIN
    permissions ci-dessous ; reporter son identifiant dans `META_LOGIN_CONFIG_ID`), ou produit **Facebook Login**
    classique (laisser `META_LOGIN_CONFIG_ID` vide).
 2. Permissions : `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `instagram_basic`,
-   `instagram_content_publish` (+ `ads_management`, `ads_read` si Business Manager).
+   `instagram_content_publish`, `pages_read_user_content`, `pages_manage_engagement`, `instagram_manage_comments`
+   (+ `ads_management`, `ads_read` si Business Manager). Avec Facebook Login for Business, ajouter ces permissions
+   dans la *configuration*, puis reconnecter Facebook et Instagram pour chaque client (un clic chacun).
 3. *Valid OAuth Redirect URIs* : `http://localhost:3000/api/publications/oauth/meta/callback` (local) et l’URL de
    production équivalente ; *Strict Mode* activé.
 4. Rôles de l’app : ton compte Facebook comme administrateur.

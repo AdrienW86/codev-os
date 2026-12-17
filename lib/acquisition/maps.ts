@@ -26,17 +26,32 @@ export const MAPS_SEARCH_TERMS: Record<string, string> = {
   developers: "promoteur immobilier",
   home_builders: "constructeur maison individuelle",
   social_landlords: "bailleur social",
+  accountants: "expert-comptable",
+  consultants: "conseil en gestion d'entreprise",
+  advertising: "agence de communication",
+  it_services: "société de services informatiques",
+  printers: "imprimerie",
+  photographers: "photographe professionnel",
 };
 
 export type MapsQuery = { segment: string; postcode: string; city: string; keyword: string };
 export type MapsTarget = MatchTarget & { segment: string | null; city: string | null };
 
-/** Recherches à faire : (segment, code postal) les plus fournis d'abord, plafonné. */
-export function planMapsQueries(targets: MapsTarget[], max = MAPS_MAX_QUERIES): MapsQuery[] {
+/** Clé d'une recherche déjà faite (« segment|code postal »), gardée dans la progression du balayage. */
+export function mapsQueryKey(q: { segment: string; postcode: string }): string {
+  return `${q.segment}|${q.postcode}`;
+}
+
+/**
+ * Recherches à faire : (segment, code postal) les plus fournis d'abord, plafonné. Les couples déjà cherchés par un
+ * balayage précédent du même espace (`skip`) sont écartés : un nouveau balayage (rayon élargi) ne paie que le neuf.
+ */
+export function planMapsQueries(targets: MapsTarget[], max = MAPS_MAX_QUERIES, skip: ReadonlySet<string> = new Set()): MapsQuery[] {
   const groups = new Map<string, { segment: string; postcode: string; city: string; count: number }>();
   for (const t of targets) {
     if (!t.segment || !MAPS_SEARCH_TERMS[t.segment] || !t.postalCode || !/^\d{5}$/.test(t.postalCode)) continue;
-    const key = `${t.segment}|${t.postalCode}`;
+    const key = mapsQueryKey({ segment: t.segment, postcode: t.postalCode });
+    if (skip.has(key)) continue;
     const g = groups.get(key) ?? { segment: t.segment, postcode: t.postalCode, city: (t.city ?? "").trim(), count: 0 };
     g.count += 1;
     groups.set(key, g);

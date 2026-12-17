@@ -108,7 +108,7 @@ export function agentCosts(input: Pick<ArchitectInput, "usage" | "runs" | "now" 
 /** Agent responsable d'un échec journalisé (préfixe de l'action) ; null = système (planificateur, jobs). */
 const failureAgents: Readonly<Record<string, string>> = {
   publication_image: "publication-photo", competitor_watch: "competitor-watch", competitor_ranks: "competitor-watch", ads: "google-ads",
-  blog_agent: "blog", visual_agent: "visual", video_agent: "video", leads: "leads", google_reviews: "reviews", acquisition: "prospection",
+  blog_agent: "blog", visual_agent: "visual", video_agent: "video", leads: "leads", google_reviews: "reviews", social_comments: "social-comments", acquisition: "prospection",
   editorial_review: "editorial-review", publication: "publications", ai_architect: "architect",
 };
 export function failureAgent(action: string): string | null {

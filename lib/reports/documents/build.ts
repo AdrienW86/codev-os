@@ -99,7 +99,13 @@ export function buildAdsDocument(input: AdsDocumentInput, period: DocumentPeriod
 }
 
 // --- Référencement Google (Search Console) ----------------------------------------------------
-export type SearchDay = { date: string; clicks: number; impressions: number; position: number | null };
+/** aiClicks / aiImpressions : fonctions IA de Google (AI Overviews, AI Mode) ; null ou absent = non relevé. */
+export type SearchDay = { date: string; clicks: number; impressions: number; position: number | null; aiClicks?: number | null; aiImpressions?: number | null };
+function aiTotals(days: SearchDay[], period: DocumentPeriod) {
+  const rows = days.filter((row) => row.date >= period.start && row.date <= period.end && typeof row.aiClicks === "number" && typeof row.aiImpressions === "number");
+  const clicks = rows.reduce((sum, row) => sum + row.aiClicks!, 0), impressions = rows.reduce((sum, row) => sum + row.aiImpressions!, 0);
+  return { days: rows.length, clicks, impressions, ctr: impressions ? clicks / impressions : null };
+}
 function searchTotals(days: SearchDay[], period: DocumentPeriod) {
   const rows = days.filter((row) => row.date >= period.start && row.date <= period.end);
   let clicks = 0, impressions = 0, weighted = 0, weight = 0;
@@ -123,6 +129,14 @@ export function buildSearchDocument(input: { days: SearchDay[] }, period: Docume
     ...(before ? [comparedTo(period)] : []),
     "Position moyenne : plus le chiffre est bas, mieux le site est classé (1 = premier résultat).",
   ];
+  // Clics venus de l'IA de Google : affichés seulement s'ils ont été relevés sur la période (jamais un zéro supposé).
+  const ai = aiTotals(input.days, period), aiPrior = aiTotals(input.days, previousOf(period));
+  const aiBefore = ai.days === length && aiPrior.days === length ? aiPrior : null;
+  const aiKpis = ai.days ? [
+    kpi("Clics venus de l’IA de Google", nf(ai.clicks), variation(ai.clicks, aiBefore?.clicks)),
+    kpi("Affichages dans l’IA de Google", nf(ai.impressions), variation(ai.impressions, aiBefore?.impressions)),
+  ] : [];
+  if (ai.days) notes.push(`IA de Google : réponses AI Overviews et AI Mode, déjà comptées dans les clics depuis Google. Google ne précise ni la position ni les questions posées${ai.days < length ? ` ; relevé sur ${ai.days} jour${ai.days > 1 ? "s" : ""} sur ${length}` : ""}.`);
   return {
     key: "search", title: "Référencement Google",
     summary: `Le site est apparu ${nf(now.impressions)} fois dans les résultats de recherche Google et a reçu ${nf(now.clicks)} visite${now.clicks > 1 ? "s" : ""} depuis ces résultats${now.position !== null ? `, avec une position moyenne de ${nf(now.position, 1)}` : ""}.`,
@@ -131,6 +145,7 @@ export function buildSearchDocument(input: { days: SearchDay[] }, period: Docume
       kpi("Impressions", nf(now.impressions), variation(now.impressions, before?.impressions)),
       kpi("Taux de clic", percent(now.ctr), variation(now.ctr, before?.ctr, { mode: "points" })),
       kpi("Position moyenne", now.position === null ? "—" : nf(now.position, 1), variation(now.position, before?.position, { mode: "places", lowerIsBetter: true })),
+      ...aiKpis,
     ],
     charts: days.length > 1 ? [
       { type: "line", title: "Clics depuis Google par jour", labels: days.map(dayLabel), series: [{ name: "Clics", values: days.map((date) => byDay.get(date)!.clicks) }] },

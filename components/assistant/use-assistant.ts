@@ -7,10 +7,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { speak, stopSpeaking, useVoice } from "@/components/assistant/use-voice";
 import { postAssistant } from "@/lib/assistant/client-api";
+import { CRUCIAL_BUTTON_HINT, isVoiceCancel, isVoiceConfirmation } from "@/lib/assistant/voice-confirm";
 import { writeFilters, type DashboardFilters } from "@/lib/integrations/google-ads/dashboard";
 import type { AssistantContext, AssistantView, ViewLink } from "@/lib/assistant/views";
 
-export type Proposal = { tool: string; input: Record<string, unknown>; summary: string; heard?: string };
+export type Proposal = { tool: string; input: Record<string, unknown>; summary: string; heard?: string; voice?: boolean };
 export type DirectorMission = { actions?: { title: string; source: "seo" | "ads"; priority: "critical" | "high" | "medium" | "low" | "info" | "unrated"; date?: string; href: string; origin?: "diagnostic"; detail?: string; evidence?: string[] }[]; steps: { agent: string; status: "completed" | "failed" | "awaiting_approval" | "launched" }[] };
 export type Reply = { mission?: DirectorMission; navigation?: { destination: string; href: string }; keepProposal?: boolean; reply?: string; links?: ViewLink[]; proposal?: Proposal; view?: AssistantView; context?: AssistantContext; degraded?: boolean; degradedReason?: string; error?: string };
 export type Turn = { role: "user" | "assistant"; content: string; links?: ViewLink[]; via?: "voice" };
@@ -52,6 +53,10 @@ export function useAssistant(initialContext: AssistantContext = {}) {
     if (active instanceof HTMLElement && active !== document.body && !active.closest("dialog")) trigger.current = active;
   };
   const busy = useRef(false);
+  /** Lecture coupée par l'administrateur (« Passer ») : la conversation continue, ce n'est pas un échec. */
+  const skipped = useRef(false);
+  const proposalRef = useRef<Proposal | null>(null);
+  useEffect(() => { proposalRef.current = proposal; }, [proposal]);
 
   const call = useCallback(async (body: unknown, signal?: AbortSignal): Promise<Reply> => {
     const own = signal ? null : new AbortController();
@@ -86,6 +91,7 @@ export function useAssistant(initialContext: AssistantContext = {}) {
     const result = await speak(text, signal ? AbortSignal.any([signal, controller.signal]) : controller.signal);
     setSynthesisMs(Math.round(performance.now() - synthesisStart));
     if (playback.current === controller) { playback.current = null; setSpeaking(false); }
+    if (skipped.current) { skipped.current = false; return !signal?.aborted; }
     if (result !== "ok" && !signal?.aborted) setNotice("Lecture vocale interrompue ou indisponible. Utilisez le bouton micro ou le clavier.");
     return result === "ok";
   }, []);
@@ -93,13 +99,36 @@ export function useAssistant(initialContext: AssistantContext = {}) {
   const send = useCallback(async (text: string, via: "text" | "voice" = "text", base: Turn[] = turns, externalSignal?: AbortSignal) => {
     const content = text.trim().slice(0, 2000);
     if (!content || busy.current || externalSignal?.aborted) return false;
+    const waiting = proposalRef.current;
+    // Réponse dictée à une proposition : « je confirme » exécute (sauf action cruciale), « annule » abandonne.
+    if (via === "voice" && waiting && (isVoiceConfirmation(content) || isVoiceCancel(content))) {
+      setTurns([...base, { role: "user" as const, content, via }].slice(-12));
+      if (isVoiceCancel(content)) {
+        setProposal(null);
+        const text = "Proposition abandonnée. Rien n’a été modifié.";
+        setTurns((current) => [...current, { role: "assistant" as const, content: text }].slice(-12));
+        return readReply(text, externalSignal);
+      }
+      if (!waiting.voice) {
+        setTurns((current) => [...current, { role: "assistant" as const, content: CRUCIAL_BUTTON_HINT }].slice(-12));
+        return readReply(CRUCIAL_BUTTON_HINT, externalSignal);
+      }
+      busy.current = true; setPending(true); setProposal(null);
+      try {
+        const reply = await call({ confirm: { tool: waiting.tool, input: waiting.input }, via: "voice" }, externalSignal);
+        if (reply.error === "cancelled") { setProposal(waiting); return false; }
+        deliver(reply);
+        if (reply.error) setProposal(waiting);
+        const spoken = await readReply(reply.reply ?? failure, externalSignal);
+        return !reply.error && spoken;
+      } finally { setPending(false); busy.current = false; }
+    }
     busy.current = true;
     const controller = new AbortController(); request.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000), ...(externalSignal ? [externalSignal] : [])]);
     rememberTrigger();
     const history = [...base, { role: "user" as const, content, ...(via === "voice" ? { via } : {}) }].slice(-12);
     setTurns(history);
-    const waiting = proposal;
     setProposal(null);
     setFailed(null);
     setPending(true);
@@ -123,7 +152,7 @@ export function useAssistant(initialContext: AssistantContext = {}) {
     busy.current = false;
     if (request.current === controller) request.current = null;
     }
-  }, [call, deliver, proposal, readReply, turns]);
+  }, [call, deliver, readReply, turns]);
 
   const retry = useCallback(() => {
     if (!failed) return;
@@ -182,6 +211,9 @@ export function useAssistant(initialContext: AssistantContext = {}) {
     context.current = { clientId, clientName, view: "ads_campaigns", adsQuery: writeFilters(new URLSearchParams(), filters).toString() };
   }, []);
 
+  /** « Passer » : coupe la lecture en cours ; en conversation continue, le micro se rouvre aussitôt. */
+  const skipSpeech = useCallback(() => { if (!playback.current) return; skipped.current = true; playback.current.abort(); stopSpeaking(); }, []);
+
   const toggleVoiceOutput = useCallback(() => {
     const next = !voiceOutputRef.current;
     voiceOutputRef.current = next;
@@ -199,7 +231,7 @@ export function useAssistant(initialContext: AssistantContext = {}) {
 
   return {
     turns, proposal, mission, pending, refreshing, latency, latencyMs, synthesisMs, notice, setNotice, view, viewVersion, open, setOpen, failed, voice, voiceOutput,
-    speaking, stopVoice, toggleContinuous, trigger, rememberTrigger, send, retry, confirm, cancelProposal, proposeFromView, syncAdsFilters, toggleVoiceOutput,
+    speaking, skipSpeech, stopVoice, toggleContinuous, trigger, rememberTrigger, send, retry, confirm, cancelProposal, proposeFromView, syncAdsFilters, toggleVoiceOutput,
   };
 }
 

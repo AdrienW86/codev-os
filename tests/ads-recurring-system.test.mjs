@@ -12,7 +12,7 @@ function setup({expired=false,replaceAfterRead=false,replaceAfterOAuth=false}={}
  const requests=[],logs=[];
  const fake=createFakeSupabase({jobs:[{id:jobId,client_id:clientId,run_type:'ads.report.prepare',worker_id:'worker-A',status:'running',lease_expires_at:new Date(Date.now()+(expired?-60000:300000)).toISOString()}],client_connections:[{id:'connection',client_id:clientId,provider:'google_ads',status:'connected',external_account_id:'1234567890',metadata:{}}]});
  const admin={requireAdmin:async()=>{throw Error('No browser session');}};
- const client=loadTs('lib/integrations/google-ads/client.ts',{'@/lib/require-admin':admin,'./validation':validation,'./queries':queries},{process:{env:{GOOGLE_ADS_CLIENT_ID:'fake',GOOGLE_ADS_CLIENT_SECRET:'fake-secret',GOOGLE_ADS_REFRESH_TOKEN:'fake-refresh'}},console:{error:(...x)=>logs.push(x)},fetch:async(url,init)=>{
+ const client=loadTs('lib/integrations/google-ads/client.ts',{'@/lib/require-admin':admin,'./validation':validation,'./queries':queries,'./calls':loadTs('lib/integrations/google-ads/calls.ts')},{process:{env:{GOOGLE_ADS_CLIENT_ID:'fake',GOOGLE_ADS_CLIENT_SECRET:'fake-secret',GOOGLE_ADS_REFRESH_TOKEN:'fake-refresh'}},console:{error:(...x)=>logs.push(x)},fetch:async(url,init)=>{
   requests.push({url,body:String(init.body)});
   if(url==='https://oauth2.googleapis.com/token'){if(replaceAfterOAuth)fake.tables.jobs[0].worker_id='replacement';return Response.json({access_token:'fake-access'});}
   assert.ok(url.endsWith('/googleAds:search'),'only read endpoint allowed');

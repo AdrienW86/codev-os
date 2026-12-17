@@ -102,8 +102,13 @@ export function readPendingBatch(value: unknown): PendingBatch | null {
 
 export type OrganicHit = { rank: number; domain: string; url: string | null; title: string | null };
 export type PaidAd = { domain: string; title: string | null; description: string | null; url: string | null; position: string | null };
-/** aiOverview : domaines cités par le bloc AI Overview de la page ; null = aucun bloc affiché dans ce relevé. */
-export type RankSerp = { organic: OrganicHit[]; paid: PaidAd[]; aiOverview?: { domains: string[] } | null };
+/** Entreprise affichée dans le bloc des annonces Local Services (« Garanti / Vérifié par Google ») de la page. */
+export type LsaHit = { name: string; domain: string | null; rating: number | null; reviews: number | null };
+/**
+ * aiOverview : domaines cités par le bloc AI Overview de la page ; null = aucun bloc affiché dans ce relevé.
+ * lsa : entreprises du bloc Local Services de la page ; null = aucun bloc affiché ; absent = relevé antérieur.
+ */
+export type RankSerp = { organic: OrganicHit[]; paid: PaidAd[]; aiOverview?: { domains: string[] } | null; lsa?: LsaHit[] | null };
 
 /** Domaines cités dans un bloc (AI Overview, AI Mode) : toute clé « domain » ou « url », à toute profondeur. */
 export function citedDomains(value: unknown, depth = 0, out = new Set<string>()): Set<string> {
@@ -126,12 +131,13 @@ export function readTaskResult(status: number, body: unknown): { state: "ready";
   // 40601 : tâche prise en charge, 40602 : tâche en file d'attente.
   if (code === 40601 || code === 40602) return { state: "pending" };
   // 40102 : aucun résultat pour cette recherche (relevé valide, page vide).
-  if (status === 200 && root.status_code === 20000 && code === 40102) return { state: "ready", serp: { organic: [], paid: [], aiOverview: null } };
+  if (status === 200 && root.status_code === 20000 && code === 40102) return { state: "ready", serp: { organic: [], paid: [], aiOverview: null, lsa: null } };
   if (status !== 200 || root.status_code !== 20000 || code !== 20000) return { state: "failed", problem: code !== null && NO_CREDIT.has(code) ? "no_credit" : "failed" };
   const result = rec(Array.isArray(task.result) ? (task.result as unknown[])[0] : null);
   const items = Array.isArray(result.items) ? (result.items as unknown[]).map(rec) : [];
   const organic: OrganicHit[] = [], paid: PaidAd[] = [];
   const overview = items.find((item) => item.type === "ai_overview");
+  const lsaBlocks = items.filter((item) => typeof item.type === "string" && item.type.startsWith("local_services"));
   for (const item of items) {
     const domain = hostOf(item.domain ?? item.url);
     if (!domain) continue;
@@ -143,7 +149,28 @@ export function readTaskResult(status: number, body: unknown): { state: "ready";
       paid.push({ domain, title: text(item.title, 160), description: text(item.description, 300), url, position });
     }
   }
-  return { state: "ready", serp: { organic: organic.slice(0, RANKS_DEPTH), paid: paid.slice(0, 10), aiOverview: overview ? { domains: [...citedDomains(overview)].slice(0, 20) } : null } };
+  return { state: "ready", serp: { organic: organic.slice(0, RANKS_DEPTH), paid: paid.slice(0, 10), aiOverview: overview ? { domains: [...citedDomains(overview)].slice(0, 20) } : null, lsa: lsaBlocks.length ? readLsa(lsaBlocks) : null } };
+}
+
+/**
+ * Bloc Local Services d'une page Google (type « local_services ») : entreprises listées, dans l'ordre. Lecture prudente
+ * (forme non vérifiée sur un relevé réel) : seules les entrées portant un nom sont gardées, 10 au plus.
+ */
+export function readLsa(blocks: readonly Record<string, unknown>[]): LsaHit[] {
+  const out: LsaHit[] = [];
+  const ratingOf = (value: unknown) => { const r = rec(value); const v = typeof r.value === "number" ? r.value : typeof value === "number" ? value : null; return v !== null && Number.isFinite(v) && v >= 0 && v <= 5 ? v : null; };
+  const countOf = (...values: unknown[]) => { for (const v of values) if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 10_000_000) return v; return null; };
+  for (const block of blocks) {
+    const entries = Array.isArray(block.items) ? (block.items as unknown[]).map(rec) : [block];
+    for (const entry of entries) {
+      const name = text(entry.title, 80) ?? text(entry.name, 80);
+      if (!name || out.some((row) => normalizeName(row.name) === normalizeName(name))) continue;
+      const rating = rec(entry.rating);
+      out.push({ name, domain: hostOf(entry.domain ?? entry.url), rating: ratingOf(entry.rating), reviews: countOf(rating.votes_count, entry.reviews_count, entry.votes_count) });
+      if (out.length >= 10) return out;
+    }
+  }
+  return out;
 }
 
 /** Solde du compte DataForSEO (user_data) en dollars ; null si illisible. */
@@ -199,7 +226,11 @@ export type RankKeywordRow = {
   client: { rank: number | null; before: number | null } | null;
   competitors: { domain: string; rank: number | null; before: number | null }[];
   top3: { rank: number; domain: string }[];
+  /** 10 premiers résultats naturels (mêmes réponses, aucun coût en plus) ; absent = relevé antérieur (top 3 seulement). */
+  top10?: { rank: number; domain: string; title: string | null }[];
   ads: PaidAd[];
+  /** Bloc Local Services de la page : null = non affiché ; absent = relevé antérieur (non lu). */
+  lsa?: LsaHit[] | null;
   /** Bloc AI Overview : affiché ou non, site du client cité ou non. Absent = relevé antérieur (non lu). */
   aiOverview?: { present: boolean; cited: boolean } | null;
 };
@@ -233,7 +264,9 @@ export function buildRanksReport(input: RanksInput): RanksReport {
     client: serp && input.clientDomain ? { rank: rankOf(serp, input.clientDomain), before: previousRank(input.previous, keyword, input.clientDomain, true) } : null,
     competitors: serp ? domains.map((domain) => ({ domain, rank: rankOf(serp, domain), before: previousRank(input.previous, keyword, domain, false) })) : [],
     top3: serp ? serp.organic.filter((row) => row.rank <= 3).map(({ rank, domain }) => ({ rank, domain })) : [],
+    top10: serp ? serp.organic.filter((row) => row.rank <= 10).map(({ rank, domain, title }) => ({ rank, domain, title })) : [],
     ads: serp ? serp.paid : [],
+    lsa: serp ? serp.lsa ?? null : null,
     aiOverview: serp ? { present: Boolean(serp.aiOverview), cited: Boolean(serp.aiOverview && input.clientDomain && serp.aiOverview.domains.some((domain) => domainMatch(domain, input.clientDomain))) } : null,
   }));
   const failed = keywords.filter((row) => !row.measured).length;

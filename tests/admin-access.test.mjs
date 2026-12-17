@@ -38,9 +38,11 @@ function setup(userId, adminId = testAdmin) {
   return { ...guard, proxy: proxy.default, config: proxy.config };
 }
 
-function request(path, method = "GET") {
-  return { nextUrl: new URL(`https://example.test${path}`), url: `https://example.test${path}`, method };
+function request(path, method = "GET", headers = {}) {
+  return { nextUrl: new URL(`https://example.test${path}`), url: `https://example.test${path}`, method, headers: new Headers(headers) };
 }
+
+const pageNavigation = { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" };
 
 const routes = ["/", "/dashboard", "/clients", "/clients/atelier", "/clients/example.css", "/projects", "/tasks", "/agents", "/recommendations", "/settings", "/future-private-route"];
 
@@ -120,4 +122,19 @@ test("actual Next.js matcher covers private paths even with file extensions", ()
   for (const url of ["/_next/static/chunk.js", "/_next/image?url=x", "/favicon.ico"]) {
     assert.equal(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url }), false);
   }
+});
+
+test("a page navigation to an API callback goes back through sign-in and returns to the same address", async () => {
+  const { proxy } = setup(null);
+  const path = "/api/publications/oauth/meta/callback?code=abc&state=xyz";
+  const response = await proxy(request(path, "GET", pageNavigation));
+  assert.equal(response.status, 307);
+  const location = new URL(response.headers.get("location"));
+  assert.equal(location.pathname, "/sign-in");
+  assert.equal(location.searchParams.get("redirect_url"), path);
+  assert.equal((await proxy(request(path))).status, 401, "fetch calls without navigation headers keep the 401");
+  assert.equal((await proxy(request(path, "GET", { "sec-fetch-dest": "empty", "sec-fetch-mode": "cors" }))).status, 401);
+  assert.equal((await proxy(request("/api/private", "POST", pageNavigation))).status, 401, "mutations never redirect");
+  const { proxy: otherProxy } = setup("test-other-user");
+  assert.equal((await otherProxy(request(path, "GET", pageNavigation))).status, 403, "signed-in non-admin still refused");
 });

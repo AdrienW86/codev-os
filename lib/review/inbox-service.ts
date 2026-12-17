@@ -8,6 +8,8 @@ import { buildInbox, previousMonthStart, supersededReports, type Inbox } from ".
 import { clientAiBudget } from "@/lib/ai/metered";
 import { loadLatestAppAudit } from "@/lib/app-audit/service";
 import { appAuditFresh } from "@/lib/app-audit/model";
+import { loadAdsAutoSendClients } from "./ads-auto-send";
+import { LEAD_WAIT_DAYS } from "@/lib/agency/daily-audit";
 
 const LIMIT = 1000;
 
@@ -43,11 +45,14 @@ export async function loadInbox(now = new Date()): Promise<Inbox> {
   const newsletters = await db.from("email_newsletters").select("id,client_id,subject,created_at").eq("status", "draft").limit(LIMIT).then(
     (r) => r.error ? (missing(r.error) ? undefined : null) : r.data ?? [], () => null);
   // Agent Leads (migration 20261229000000) : table absente → pas de section.
-  const leads = await db.from("lead_messages" as never).select("id,client_id,subject,created_at").eq("state", "draft").eq("direction", "out").limit(LIMIT).then(
+  const leads = await db.from("lead_messages" as never).select("id,client_id,subject,created_at").eq("state", "draft").eq("direction", "out").gte("created_at", new Date(now.getTime() - LEAD_WAIT_DAYS * 86_400_000).toISOString()).limit(LIMIT).then(
     (r) => r.error ? (missing(r.error) ? undefined : null) : (r.data ?? []) as unknown[], () => null);
   // Agent Avis Google (migration 20261224010000) : table absente → pas de section.
   const googleReviews = await db.from("google_reviews" as never).select("id,client_id,rating,first_seen_at").eq("status", "draft").is("auto_publish_at", null).limit(LIMIT).then(
     (r) => r.error ? (missing(r.error) ? undefined : null) : ((r.data ?? []) as { id: string; client_id: string; rating: number | null; first_seen_at: string }[]).map((x) => ({ id: x.id, client_id: x.client_id, rating: x.rating, created_at: x.first_seen_at })), () => null);
+  // Agent Messages et commentaires, volet réponses (migration 20261248000000) : table absente → pas de section.
+  const socialComments = await db.from("social_comments" as never).select("id,client_id,category,first_seen_at").eq("status", "draft").is("auto_publish_at", null).limit(LIMIT).then(
+    (r) => r.error ? (missing(r.error) ? undefined : null) : ((r.data ?? []) as { id: string; client_id: string; category: string | null; first_seen_at: string }[]).map((x) => ({ id: x.id, client_id: x.client_id, category: x.category, created_at: x.first_seen_at })), () => null);
   // Plafonds IA atteints : un relevé par client ; suivi non installé (null partout) → pas de section.
   const budgets = await Promise.all(((clients ?? []) as { id: string }[]).map((c) => clientAiBudget(c.id, now).then((b) => b ? { client_id: c.id, b } : undefined, () => null)));
   const aiBudget = budgets.some((b) => b === null) ? null : budgets.every((b) => b === undefined) && budgets.length ? undefined
@@ -55,18 +60,19 @@ export async function loadInbox(now = new Date()): Promise<Inbox> {
   // Audit hebdomadaire de l'application : constats du dernier rapport s'il a moins de 8 jours ; aucun rapport → pas de section.
   const appAudit = await loadLatestAppAudit(db as never).then(
     (latest) => latest && appAuditFresh(latest.report.generatedAt, now) ? latest.report.findings.map((f) => ({ id: f.id, title: f.title })) : undefined, () => null);
+  const adsAutoSendClients = await loadAdsAutoSendClients(db).catch(() => null);
   type Ads = { id: string; client_id: string | null; created_at: string; operation_kind: string | null };
   const flagged = (settings as { client_id: string; auto_approve_enabled: boolean }[] | null);
   return buildInbox({
     clients: (clients ?? []) as { id: string; name: string | null }[],
-    reports: reports as never, bilans, recommendations: recommendations as never, actions: actions as never,
+    reports: reports as never, adsAutoSendClients, bilans, recommendations: recommendations as never, actions: actions as never,
     ads: ads ? (ads as Ads[]).map((a) => ({ id: a.id, client_id: a.client_id, created_at: a.created_at, summary: a.operation_kind ? `Modification à approuver (${a.operation_kind})` : null })) : null,
     publications: publications as never,
     generatedImages: generated as { id: string; client_id: string; created_at: string }[] | null | undefined,
     autoApproveClients: flagged ? new Set(flagged.filter((s) => s.auto_approve_enabled).map((s) => s.client_id)) : null,
     prospection: prospection as never, seo: seo as never,
     leads: leads as { id: string; client_id: string; subject: string | null; created_at: string }[] | null | undefined,
-    newsletters: newsletters as { id: string; client_id: string; subject: string | null; created_at: string }[] | null | undefined, googleReviews, aiBudget,
+    newsletters: newsletters as { id: string; client_id: string; subject: string | null; created_at: string }[] | null | undefined, googleReviews, socialComments, aiBudget,
     seoAgentId: (seoAgent as { id: string }[] | null)?.[0]?.id ?? null,
     photos: photos as never, alerts: alerts as never, appAudit,
   });

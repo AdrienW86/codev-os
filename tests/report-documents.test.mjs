@@ -48,6 +48,14 @@ test("Search Console document: weighted position, no comparison on partial data"
   const partial = build.buildSearchDocument({ days: all.filter((row) => row.date <= "2026-09-27") }, period);
   assert.equal(partial.kpis[0].change, undefined); assert.ok(partial.notes.some((note) => /27 jours sur 30/.test(note)));
   assert.equal(build.buildSearchDocument({ days: [] }, period), null, "no Search Console data: no document");
+  // Clics venus de l'IA de Google : tuiles seulement si relevés ; variation seulement si les deux périodes sont complètes.
+  assert.equal(full.kpis.some((item) => /IA de Google/.test(item.label)), false, "not collected: no AI tile, never a supposed 0");
+  const withAi = all.map((row) => ({ ...row, aiClicks: row.date >= period.start ? 2 : 1, aiImpressions: 40 }));
+  const ai = build.buildSearchDocument({ days: withAi }, period);
+  assert.deepEqual(json(ai.kpis.slice(4).map((item) => [item.label, item.value, item.change])), [["Clics venus de l’IA de Google", "60", "+100 %"], ["Affichages dans l’IA de Google", "1 200", "stable"]]);
+  assert.ok(ai.notes.some((note) => /AI Overviews et AI Mode/.test(note)));
+  const partialAi = build.buildSearchDocument({ days: withAi.map((row) => row.date < period.start ? { ...row, aiClicks: null, aiImpressions: null } : row) }, period);
+  assert.equal(partialAi.kpis[4].change, undefined, "previous period not collected: no variation");
 });
 
 test("Site and social documents: readable labels, comparisons only when known", () => {

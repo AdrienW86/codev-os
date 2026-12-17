@@ -22,13 +22,15 @@ const opportunityTone = (severity: string): StatusTone => severity === "high" ? 
 const providerLabel = (provider: string) => provider === "search-console" ? "Search Console" : provider === "vercel" ? "Vercel" : provider === "github" ? "GitHub" : provider;
 const sourceTone = (status: string, error: string | null): StatusTone => error ? "red" : ["connected","configured"].includes(status) ? "green" : "amber";
 
+// Colonnes de la bande des sources selon le nombre de cartes (classes statiques pour Tailwind).
+const stripColumns: Record<number, string> = { 1: "sm:grid-cols-1", 2: "xl:grid-cols-2", 3: "xl:grid-cols-3", 4: "xl:grid-cols-4", 5: "xl:grid-cols-5" };
+
 export function ClientHealthPanel({ clientId, website, overview, unavailable }: {
   clientId: string;
   website: string | null;
   overview: ClientHealthOverview;
   unavailable: boolean;
 }) {
-  const searchReady = isProviderConfigured("search-console");
   const speedReady = isProviderConfigured("pagespeed");
   const site = overview.siteCheck;
   const search = overview.searchConsole?.data;
@@ -48,15 +50,29 @@ export function ClientHealthPanel({ clientId, website, overview, unavailable }: 
     };
   });
 
+  // Sources non branchées : dites une seule fois, dans un bloc « À brancher », au lieu d'une carte vide par source.
+  const missing = [
+    ...sourceCards.filter((card) => !card.ready && !card.source?.lastError).map((card) => card.label),
+    ...(website ? [] : ["Adresse du site"]),
+  ];
+  const connected = sourceCards.filter((card) => card.ready || card.source?.lastError);
+  const opportunities = overview.opportunities?.findings.filter((item) => item.kind !== "page_growth") ?? [];
+  const events = analytics?.events ?? [];
+  const tiles = [
+    analytics && { key: "audience", label: "Audience", value: number(analytics.visitors), detail: `${number(analytics.pageviews)} pages vues sur le dernier instantané` },
+    search && { key: "organic", label: "Visibilité organique", value: number(search.clicks), detail: `${number(search.impressions)} impressions · CTR ${pct(search.ctr)}` },
+    events.length > 0 && { key: "conversions", label: "Conversions suivies", value: number(events.reduce((sum, item) => sum + (item.count ?? 0), 0)), detail: `${events.length} type(s) d’événement` },
+    (overview.incidents.length > 0 || opportunities.length > 0) && { key: "signals", label: "Signaux à traiter", value: number(overview.incidents.length + opportunities.length), detail: `${overview.incidents.length} incident(s) · ${opportunities.length} opportunité(s)` },
+  ].filter((tile): tile is { key: string; label: string; value: string; detail: string } => Boolean(tile));
+
   return (
     <div className="space-y-8">
       <Panel className="overflow-hidden">
         <div className="border-b border-border bg-surface-raised/50 p-6">
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div className="max-w-2xl">
-              <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted">Centre de données client</p>
-              <h2 className="mt-2 text-2xl font-semibold tracking-tight">Tout ce que CODE-V sait du site, au même endroit</h2>
-              <p className="mt-2 text-sm leading-6 text-muted">Audience, acquisition, SEO, conversions, performance, disponibilité et activité du dépôt. Les données restent séparées par source pour éviter les conclusions trompeuses.</p>
+              <h2 className="text-xl font-semibold tracking-tight">Le site du client</h2>
+              <p className="mt-1 text-sm text-muted">Audience, SEO, performance et disponibilité, chaque chiffre avec sa source.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               <MutationForm action={runClientMonitoringNowAction} fields={{ client_id: clientId }} label="Actualiser les données" pendingLabel="Collecte en cours…" disabled={!website} />
@@ -65,12 +81,18 @@ export function ClientHealthPanel({ clientId, website, overview, unavailable }: 
           </div>
         </div>
 
-        <div className="grid gap-px bg-border md:grid-cols-3 xl:grid-cols-5">
-          {sourceCards.map(({ provider, label, source, ready }) => (
+        {missing.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-warning/5 px-6 py-4" data-health-missing>
+            <p className="min-w-0 text-sm"><span className="font-medium">À brancher :</span> <span className="text-muted">{missing.join(", ")}. Les blocs correspondants apparaîtront ici une fois branchés.</span></p>
+            <Link href={website ? `/clients/${clientId}?tab=agents` : `/clients/${clientId}/edit`} className="inline-flex min-h-10 items-center rounded-lg border border-border-strong px-4 text-sm font-medium hover:border-accent/50">Brancher</Link>
+          </div>
+        )}
+        <div className={`grid gap-px bg-border sm:grid-cols-2 ${stripColumns[Math.min(connected.length + 1 + (website ? 1 : 0), 5)]}`}>
+          {connected.map(({ provider, label, source, ready }) => (
             <div key={provider} className="min-w-0 bg-surface p-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-medium">{label}</p>
-                <StatusBadge label={ready ? "Opérationnel" : source?.lastError ? "Erreur" : "À configurer"} tone={sourceTone(source?.status ?? "", source?.lastError ?? null)} />
+                <StatusBadge label={ready ? "Opérationnel" : "Erreur"} tone={sourceTone(source?.status ?? "", source?.lastError ?? null)} />
               </div>
               <p className="mt-2 truncate text-xs text-muted" title={source?.identifier ?? undefined}>{source?.identifier ?? "Aucun identifiant client"}</p>
               <p className="mt-2 text-[11px] text-muted">{source?.lastSyncAt ? `Synchronisé ${date(source.lastSyncAt)}` : source?.lastError ? source.lastError : "Pas encore synchronisé"}</p>
@@ -81,54 +103,36 @@ export function ClientHealthPanel({ clientId, website, overview, unavailable }: 
             <p className="mt-2 text-2xl font-semibold">{speed?.performance ?? "—"}{typeof speed?.performance === "number" ? "/100" : ""}</p>
             <p className="mt-2 text-[11px] text-muted">{overview.pageSpeed ? `Mesuré ${date(overview.pageSpeed.fetchedAt)}` : "Aucun audit enregistré"}</p>
           </div>
-          <div className="min-w-0 bg-surface p-4">
-            <div className="flex items-center justify-between gap-2"><p className="text-sm font-medium">Site HTTP</p><StatusBadge label={site ? site.ok ? "En ligne" : "Incident" : website ? "Prêt" : "À configurer"} tone={site ? site.ok ? "green" : "red" : "amber"} /></div>
+          {website && <div className="min-w-0 bg-surface p-4">
+            <div className="flex items-center justify-between gap-2"><p className="text-sm font-medium">Site HTTP</p><StatusBadge label={site ? site.ok ? "En ligne" : "Incident" : "Pas encore contrôlé"} tone={site ? site.ok ? "green" : "red" : "amber"} /></div>
             <p className="mt-2 text-2xl font-semibold">{site?.responseMs !== null && site?.responseMs !== undefined ? `${site.responseMs} ms` : "—"}</p>
-            <p className="mt-2 truncate text-[11px] text-muted" title={site?.url}>{site?.url ?? website ?? "Aucune URL"}</p>
-          </div>
+            <p className="mt-2 truncate text-[11px] text-muted" title={site?.url}>{site?.url ?? website}</p>
+          </div>}
         </div>
       </Panel>
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Panel className="p-5">
-          <p className="text-xs uppercase tracking-wide text-muted">Audience</p>
-          <p className="mt-2 text-3xl font-semibold tabular-nums">{number(analytics?.visitors)}</p>
-          <p className="mt-1 text-sm text-muted">{number(analytics?.pageviews)} pages vues sur le dernier instantané</p>
-        </Panel>
-        <Panel className="p-5">
-          <p className="text-xs uppercase tracking-wide text-muted">Visibilité organique</p>
-          <p className="mt-2 text-3xl font-semibold tabular-nums">{number(search?.clicks)}</p>
-          <p className="mt-1 text-sm text-muted">{number(search?.impressions)} impressions · CTR {pct(search?.ctr)}</p>
-        </Panel>
-        <Panel className="p-5">
-          <p className="text-xs uppercase tracking-wide text-muted">Conversions suivies</p>
-          <p className="mt-2 text-3xl font-semibold tabular-nums">{number((analytics?.events ?? []).reduce((sum, item) => sum + (item.count ?? 0), 0))}</p>
-          <p className="mt-1 text-sm text-muted">{analytics?.events?.length ? `${analytics.events.length} type(s) d’événement` : "Tracking métier à instrumenter"}</p>
-        </Panel>
-        <Panel className="p-5">
-          <p className="text-xs uppercase tracking-wide text-muted">Signaux à traiter</p>
-          <p className="mt-2 text-3xl font-semibold tabular-nums">{overview.incidents.length + (overview.opportunities?.findings.filter((item) => item.kind !== "page_growth").length ?? 0)}</p>
-          <p className="mt-1 text-sm text-muted">{overview.incidents.length} incident(s) · {overview.opportunities?.findings.filter((item) => item.kind !== "page_growth").length ?? 0} opportunité(s)</p>
-        </Panel>
-      </section>
+      {tiles.length > 0 && <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {tiles.map((tile) => (
+          <Panel key={tile.key} className="p-5">
+            <p className="text-xs uppercase tracking-wide text-muted">{tile.label}</p>
+            <p className="mt-2 text-3xl font-semibold tabular-nums">{tile.value}</p>
+            <p className="mt-1 text-sm text-muted">{tile.detail}</p>
+          </Panel>
+        ))}
+      </section>}
 
-      <Panel className="flex flex-wrap items-center justify-between gap-4 p-5">
+      {overview.vercelAnalytics && analytics && <Panel className="flex flex-wrap items-center justify-between gap-4 p-5">
         <div className="min-w-0">
           <h2 className="font-semibold">Audience, acquisition & conversions</h2>
-          <p className="mt-1 text-sm text-muted">
-            {overview.vercelAnalytics && analytics
-              ? `Dernier instantané Vercel : ${number(analytics.visitors)} visiteurs, ${number(analytics.pageviews)} pages vues (${overview.vercelAnalytics.periodStart} → ${overview.vercelAnalytics.periodEnd}).`
-              : "Aucun instantané Vercel Analytics. Renseignez le projet Vercel du client puis actualisez les données."}
-          </p>
+          <p className="mt-1 text-sm text-muted">{`Dernier instantané Vercel : ${number(analytics.visitors)} visiteurs, ${number(analytics.pageviews)} pages vues (${overview.vercelAnalytics.periodStart} → ${overview.vercelAnalytics.periodEnd}).`}</p>
         </div>
         <Link href={`/analytics?client=${clientId}`} className="inline-flex min-h-10 items-center rounded-lg bg-accent-strong px-4 text-sm font-medium text-accent-foreground hover:opacity-90">Voir les performances →</Link>
-      </Panel>
+      </Panel>}
 
-      <section className="grid gap-4 xl:grid-cols-[0.8fr_1.2fr]">
-        <Panel className="p-5">
+      {(search || speed || opportunities.length > 0) && <section className={`grid gap-4 ${(search || speed) && opportunities.length ? "xl:grid-cols-[0.8fr_1.2fr]" : ""}`}>
+        {(search || speed) && <Panel className="p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h2 className="font-semibold">SEO & visibilité</h2><p className="mt-1 text-sm text-muted">Search Console et PageSpeed, sans mélange avec les métriques d’audience.</p></div>
-            <StatusBadge label={searchReady ? "Source prête" : "À configurer"} tone={searchReady ? "green" : "amber"} />
           </div>
           {overview.searchConsole && search ? <div className="mt-5 grid grid-cols-2 gap-3">
             <div className="rounded-lg border border-border p-3"><p className="text-xs text-muted">Clics</p><p className="mt-1 text-xl font-semibold">{number(search.clicks)}</p></div>
@@ -139,16 +143,16 @@ export function ClientHealthPanel({ clientId, website, overview, unavailable }: 
           {overview.pageSpeed && speed && <div className="mt-5 border-t border-border pt-4 text-sm">
             <div className="flex flex-wrap gap-x-5 gap-y-2"><span>Performance mobile <strong>{number(speed.performance)}/100</strong></span><span>LCP <strong>{typeof speed.lcpMs === "number" ? `${(speed.lcpMs / 1000).toFixed(1)} s` : "—"}</strong></span><span>CLS <strong>{number(speed.cls, 3)}</strong></span></div>
           </div>}
-        </Panel>
+        </Panel>}
 
-        <Panel className="p-5">
+        {opportunities.length > 0 && <Panel className="p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h2 className="font-semibold">Opportunités détectées</h2><p className="mt-1 text-sm text-muted">Signaux factuels à examiner avant toute modification du site.</p></div>
             {overview.opportunities && <p className="text-xs text-muted">{overview.opportunities.periodStart} → {overview.opportunities.periodEnd}</p>}
           </div>
-          {overview.opportunities?.findings.length ? (
+          {(
             <ul className="mt-4 grid gap-3 lg:grid-cols-2">
-              {overview.opportunities.findings.filter((item) => item.kind !== "page_growth").slice(0, 8).map((item) => (
+              {opportunities.slice(0, 8).map((item) => (
                 <li key={`${item.kind}:${item.key}`} className="rounded-lg border border-border bg-background/40 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <StatusBadge label={opportunityLabel(item.kind)} tone={opportunityTone(item.severity)} />
@@ -160,28 +164,28 @@ export function ClientHealthPanel({ clientId, website, overview, unavailable }: 
                 </li>
               ))}
             </ul>
-          ) : <p className="mt-4 text-sm text-muted">Aucune opportunité enregistrée pour le moment.</p>}
-        </Panel>
-      </section>
+          )}
+        </Panel>}
+      </section>}
 
-      <section className="grid gap-4 lg:grid-cols-2">
-        <Panel className="p-5">
+      {(site || overview.incidents.length > 0 || Boolean(overview.github?.commits.length)) && <section className={`grid gap-4 ${(site || overview.incidents.length > 0) && overview.github?.commits.length ? "lg:grid-cols-2" : ""}`}>
+        {(site || overview.incidents.length > 0) && <Panel className="p-5">
           <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Technique & disponibilité</h2><p className="mt-1 text-sm text-muted">État du site et incidents à traiter.</p></div><Link href="/work" className="text-sm text-accent">Ouvrir Travail</Link></div>
           {site ? <div className="mt-4 rounded-lg border border-border p-4"><div className="flex flex-wrap items-center justify-between gap-2"><StatusBadge label={site.ok ? "Site en ligne" : "Incident"} tone={site.ok ? "green" : "red"} /><span className="text-sm tabular-nums">{site.statusCode ?? "—"} · {site.responseMs !== null ? `${site.responseMs} ms` : "—"}</span></div><p className="mt-2 truncate text-xs text-muted">{site.url}</p></div> : <p className="mt-4 text-sm text-muted">Aucun contrôle technique enregistré.</p>}
           {overview.incidents.length ? <ul className="mt-4 divide-y divide-border">{overview.incidents.map((item) => <li key={item.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm">{item.title}</span><StatusBadge label={item.severity} tone={item.severity === "critical" || item.severity === "high" ? "red" : "amber"} /></div><p className="mt-1 text-xs text-muted">{item.source} · {date(item.detectedAt)}</p></li>)}</ul> : <p className="mt-4 text-sm text-muted">Aucun incident ouvert.</p>}
-        </Panel>
+        </Panel>}
 
-        <Panel className="p-5">
+        {Boolean(overview.github?.commits.length) && <Panel className="p-5">
           <div><h2 className="font-semibold">Code & déploiement</h2><p className="mt-1 text-sm text-muted">Activité récente du dépôt GitHub connecté.</p></div>
           {overview.github?.commits.length ? <ul className="mt-4 divide-y divide-border">{overview.github.commits.slice(0, 6).map((commit) => <li key={commit.sha} className="py-3"><p className="text-sm font-medium">{commit.message ?? "Commit"}</p><p className="mt-1 text-xs text-muted">{commit.sha?.slice(0, 7)}{commit.author ? ` · ${commit.author}` : ""}{commit.date ? ` · ${date(commit.date)}` : ""}</p></li>)}</ul> : <p className="mt-4 text-sm text-muted">Aucune activité GitHub synchronisée.</p>}
           {overview.github && <p className="mt-3 text-xs text-muted">Dernière lecture du dépôt : {date(overview.github.fetchedAt)}</p>}
-        </Panel>
-      </section>
+        </Panel>}
+      </section>}
 
-      <Panel className="p-5">
+      {overview.runs.length > 0 && <Panel className="p-5">
         <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Historique des collectes</h2><p className="mt-1 text-sm text-muted">Dernières exécutions des agents SEO et Monitoring.</p></div></div>
-        {overview.runs.length ? <ul className="mt-3 divide-y divide-border">{overview.runs.map((run) => <li key={run.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm">{run.runType === "seo.analyze" ? "Analyse SEO" : "Collecte & monitoring"}</span><StatusBadge label={run.status} tone={runTone(run.status)} /></div>{run.summary && <p className="mt-1 text-sm text-muted">{run.summary}</p>}<p className="mt-1 text-xs text-muted">{date(run.startedAt)}</p></li>)}</ul> : <p className="mt-3 text-sm text-muted">Aucune collecte enregistrée.</p>}
-      </Panel>
+        {overview.runs.length ? <ul className="mt-3 divide-y divide-border">{overview.runs.map((run) => <li key={run.id} className="py-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm">{run.runType === "seo.analyze" ? "Analyse SEO" : "Collecte & monitoring"}</span><StatusBadge label={run.status} tone={runTone(run.status)} /></div>{run.summary && <p className="mt-1 text-sm text-muted">{run.summary}</p>}<p className="mt-1 text-xs text-muted">{date(run.startedAt)}</p></li>)}</ul> : null}
+      </Panel>}
     </div>
   );
 }

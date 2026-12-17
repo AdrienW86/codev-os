@@ -127,7 +127,7 @@ test('HTTP transports: official endpoints only, secrets server-side, bearer + ap
  for(const path of ['accounts/42/locations/1/localPosts','accounts/../x/locations','v4/accounts'])await assert.rejects(()=>t.request({operation:'read',path,params:{},credential:{accessToken:'x'}}),e=>e.kind==='invalid_path',path);
  const metaUrl=new URL(http.metaAuthorizeUrl(metaCfg,'S'.repeat(43)));
  assert.equal(metaUrl.origin+metaUrl.pathname,'https://www.facebook.com/v26.0/dialog/oauth');
- assert.equal(metaUrl.searchParams.get('scope'),'pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish');
+ assert.equal(metaUrl.searchParams.get('scope'),'pages_show_list,pages_read_engagement,pages_manage_posts,instagram_basic,instagram_content_publish,pages_read_user_content,pages_manage_engagement,instagram_manage_comments');
  assert.deepEqual([metaUrl.searchParams.get('state'),metaUrl.searchParams.get('response_type')],['S'.repeat(43),'code']);
  const gUrl=new URL(http.googleAuthorizeUrl(googleCfg,'S'.repeat(43),'C'.repeat(43)));
  assert.equal(gUrl.origin+gUrl.pathname,'https://accounts.google.com/o/oauth2/v2/auth');

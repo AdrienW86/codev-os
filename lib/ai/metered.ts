@@ -33,11 +33,12 @@ export const isBudgetExceeded = (error: unknown) => (error as { message?: unknow
 export async function clientAiBudget(clientId: string, now = new Date()): Promise<Budget | null> {
   if (!UUID.test(clientId)) throw new Error("client invalid");
   const since = monthStart(now).toISOString();
-  const [metered, cap, runs, media] = await Promise.all([
+  const [metered, cap, runs, media, blog] = await Promise.all([
     db().from("ai_usage" as never).select("agent,estimated_cost_eur").eq("client_id", clientId).gte("created_at", since).limit(5000),
     db().from("client_ai_budgets" as never).select("monthly_cap_eur").eq("client_id", clientId).maybeSingle(),
     db().from("agent_runs").select("estimated_cost_eur").eq("client_id", clientId).gte("started_at", since).limit(5000),
     db().rpc("client_media_ai_month_spend" as never, { p_client_id: clientId } as never),
+    db().from("client_blog_agents").select("ai_when_off").eq("client_id", clientId).maybeSingle(),
   ]);
   if (metered.error && missingTable(metered.error)) return null;
   if (metered.error || cap.error) throw new Error("ai budget read");
@@ -46,7 +47,23 @@ export async function clientAiBudget(clientId: string, now = new Date()): Promis
   if (!runs.error) for (const row of (runs.data ?? []) as { estimated_cost_eur: number | string | null }[]) lines.push({ source: "publications", agent: "publications", eur: Number(row.estimated_cost_eur ?? 0) });
   if (!media.error) lines.push({ source: "media-library", agent: "media-library", eur: Number(media.data ?? 0) });
   const row = cap.data as { monthly_cap_eur: number | string } | null;
-  return budgetOf(lines, row ? Number(row.monthly_cap_eur) : null);
+  // Colonne absente (migration non appliquée) ou lecture en échec : pas d'exception, l'IA reste coupée.
+  const blogWhenOff = !blog.error && (blog.data as { ai_when_off?: unknown } | null)?.ai_when_off === true;
+  return budgetOf(lines, row ? Number(row.monthly_cap_eur) : null, { blogWhenOff });
+}
+
+/**
+ * Passages planifiés : l'agent a-t-il encore droit à l'IA pour ce client ce mois-ci ? Non (IA coupée ou plafond
+ * atteint) : le passage saute le client au lieu de lancer un travail voué au refus toutes les 15 min. Lecture
+ * impossible : oui, l'appel lui-même revérifie le plafond avant de partir.
+ */
+export async function aiAvailableFor(clientId: string, agent: string, now = new Date()): Promise<boolean> {
+  try {
+    const budget = await clientAiBudget(clientId, now);
+    return !budget || agentAllowed(budget, agent);
+  } catch {
+    return true;
+  }
 }
 
 async function record(scope: Scope, usage: Usage | undefined) {

@@ -68,6 +68,19 @@ test("IA coupée pour un client (plafond 0 €) : seul l'Agent Avis garde son en
   assert.equal(budget.agentAllowed(budget.budgetOf([], null), "reviews"), true);
 });
 
+test("Agent Blog gardé client par client quand l'IA est coupée : rédaction et relectures dans une enveloppe commune", () => {
+  const lines = [{ source: "metered", agent: "blog", eur: 3 }, { source: "metered", agent: "fact-check", eur: 1.5 }];
+  const kept = budget.budgetOf(lines, 0, { blogWhenOff: true });
+  for (const agent of ["blog", "fact-check", "editorial-review"]) assert.equal(budget.agentAllowed(kept, agent), true, agent);
+  assert.equal(budget.agentAllowed(kept, "seo"), false, "les autres agents restent coupés");
+  assert.equal(budget.agentAllowed(kept, "publication-photo"), false);
+  const full = budget.budgetOf([...lines, { source: "metered", agent: "editorial-review", eur: 1.49 }], 0, { blogWhenOff: true });
+  assert.equal(budget.agentAllowed(full, "blog"), false, `enveloppe de ${budget.BLOG_AI_OFF_ALLOWANCE_EUR} € atteinte (5,99 + marge)`);
+  assert.equal(budget.agentAllowed(budget.budgetOf([], 0), "blog"), false, "sans la case : Agent Blog coupé");
+  // Plafond client > 0 : la règle commune s'applique, la case ne change rien.
+  assert.equal(budget.agentAllowed(budget.budgetOf([{ source: "metered", agent: "seo", eur: 1 }], 1, { blogWhenOff: true }), "blog"), false);
+});
+
 test("passerelle mesurée : appel refusé au-delà du plafond, journal après appel, hors périmètre inchangé", async () => {
   let calls = 0;
   const raw = async () => { calls++; return { value: { ok: 1 }, usage: { input_tokens: 10, output_tokens: 5, estimated_cost_eur: 0.001, model: "m" } }; };
@@ -103,6 +116,24 @@ test("Blog, Visuels et Vidéo passent par la passerelle mesurée, chacun dans so
     assert.match(source, /from '@\/lib\/ai\/metered'/, file);
     assert.doesNotMatch(source, /from '@\/lib\/integrations\/publications-openai'/, file);
     assert.match(source, new RegExp(`export function ${fn}\\([^)]*\\):Promise<\\w+>\\{return withAiScope\\(\\{agent:'${agent}',clientId\\}`), file);
+  }
+});
+
+test("passages planifiés : Blog, Visuels et Vidéo en pause pour un client sans IA (pas d'essai toutes les 15 min)", async () => {
+  // IA coupée (plafond 0 €) : en pause ; plafond disponible : oui ; dépense illisible ou suivi absent : oui (l'appel revérifie).
+  assert.equal(await gateway({ usageRows: [], cap: 0 }).metered.aiAvailableFor(C, "blog"), false);
+  assert.equal(await gateway({ usageRows: [{ agent: "visual", estimated_cost_eur: 0.99 }], cap: 1 }).metered.aiAvailableFor(C, "visual"), false);
+  assert.equal(await gateway({ usageRows: [{ agent: "blog", estimated_cost_eur: 0.1 }], cap: 1 }).metered.aiAvailableFor(C, "blog"), true);
+  assert.equal(await gateway({ usageRows: [], cap: 0 }).metered.aiAvailableFor(C, "reviews"), true, "enveloppe propre des avis Google");
+  assert.equal(await gateway({ failRead: true }).metered.aiAvailableFor(C, "video"), true);
+  assert.equal(await gateway({ missing: true }).metered.aiAvailableFor(C, "video"), true);
+  for (const [file, agent, tick] of [["lib/blog-agent/service.ts", "blog", "runBlogAgentTick"], ["lib/visual-agent/service.ts", "visual", "runVisualAgentTick"], ["lib/video-agent/service.ts", "video", "runVideoAgentTick"]]) {
+    const source = readFileSync(file, "utf8");
+    const body = source.slice(source.indexOf(`export async function ${tick}`));
+    const check = body.indexOf(`if(!await aiAvailableFor(row.client_id,'${agent}',now))continue;`);
+    assert.ok(check > 0, `${file} : contrôle avant génération`);
+    assert.ok(check < body.indexOf("result.clients++") || !body.includes("result.clients++"), `${file} : contrôle avant de compter le client`);
+    assert.ok(check < body.search(/await generate\w+\(row\.client_id/), `${file} : contrôle avant l'appel`);
   }
 });
 

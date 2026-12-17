@@ -5,7 +5,7 @@ import { PRESCRIBER_SEGMENTS, segmentForNaf } from "./prescribers";
 import { scoreProspect, type SireneCompany } from "./sirene";
 import { initialZoneScan, zoneScanDone, zoneScanStep, type ZoneScanOptions, type ZoneScanState } from "./zone-scan";
 import { buildOverpassTileQuery, matchOsm, osmTiles, OVERPASS_MIRRORS, parseOverpass, type MatchTarget } from "./osm";
-import { DATAFORSEO_MAPS_LIVE_URL, MAPS_DEPTH, MAPS_ENDPOINT, matchMaps, parseMapsResults, planMapsQueries, type MapsQuery, type MapsTarget } from "./maps";
+import { DATAFORSEO_MAPS_LIVE_URL, MAPS_DEPTH, MAPS_ENDPOINT, mapsQueryKey, matchMaps, parseMapsResults, planMapsQueries, type MapsQuery, type MapsTarget } from "./maps";
 import { dataForSeoMeter } from "@/lib/dataforseo/ledger";
 import { estimateTaskUsd, responseCostUsd } from "@/lib/dataforseo/budget";
 import { BODACC_MAX_OFFSET, BODACC_PAGE, buildBodaccUrl, parseBodacc } from "./bodacc";
@@ -132,6 +132,19 @@ async function workspaceTargets(client: SupabaseClient, workspaceId: string): Pr
   return targets;
 }
 
+/** Couples « segment|code postal » déjà cherchés sur Google Maps par les autres balayages de l'espace. */
+async function searchedMapsKeys(client: SupabaseClient, workspaceId: string, runId: string): Promise<Set<string>> {
+  const { data, error } = await client.from("acquisition_discovery_runs").select("id,progress").eq("workspace_id", workspaceId);
+  if (error) throw new Error("storage");
+  const keys = new Set<string>();
+  for (const row of (data ?? []) as { id: string; progress: Record<string, unknown> | null }[]) {
+    if (row.id === runId) continue;
+    const list = row.progress?.maps_searched;
+    if (Array.isArray(list)) for (const k of list) if (typeof k === "string") keys.add(k);
+  }
+  return keys;
+}
+
 /**
  * OpenStreetMap par carreaux (~4 km) : une requête légère par carreau, rapprochement et écriture aussitôt, position
  * gardée d'un passage à l'autre. Un carreau qui échoue sur deux instances est compté puis sauté (pas de blocage).
@@ -195,7 +208,11 @@ export async function phaseMaps(client: SupabaseClient, run: RunRow, until: numb
   const targets = await workspaceTargets(client, run.workspace_id);
   let queue = run.cursor.maps_queue as MapsQuery[] | undefined;
   const progress = { ...run.progress };
-  if (!queue) { queue = planMapsQueries(targets); progress.maps_queries_total = queue.length; }
+  if (!queue) {
+    queue = planMapsQueries(targets, undefined, await searchedMapsKeys(client, run.workspace_id, run.id));
+    progress.maps_queries_total = queue.length;
+    progress.maps_searched = queue.map(mapsQueryKey);
+  }
   let done = Number(progress.maps_queries_done ?? 0), places = Number(progress.maps_places ?? 0), matched = Number(progress.maps_matched ?? 0);
   let failed = Number(progress.maps_failed ?? 0), cost = Number(progress.maps_cost_usd ?? 0), capped = false;
   const meter = dataForSeoMeter(client);

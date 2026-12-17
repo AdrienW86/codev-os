@@ -31,7 +31,9 @@ test("settings: site normalised to https without path, 1 or 2 articles a week, s
   assert.equal(m.normalizeSiteUrl("http://exemple.fr/blog?x=1"), "https://exemple.fr");
   for (const bad of ["", "pas un site", "https://user:pw@exemple.fr", "https://localhost:3000"]) assert.equal(m.normalizeSiteUrl(bad), null, bad);
   assert.deepEqual(json(m.parseBlogSettingsForm(form({ enabled: "on", per_week: "2", site_url: "exemple.fr", blog_path: "actualites/", social_relay: "on" }))),
-    { enabled: true, perWeek: 2, siteUrl: "https://exemple.fr", blogPath: "/actualites", socialRelay: true });
+    { enabled: true, perWeek: 2, siteUrl: "https://exemple.fr", blogPath: "/actualites", socialRelay: true, aiWhenOff: false });
+  assert.equal(m.parseBlogSettingsForm(form({ per_week: "1", site_url: "exemple.fr", ai_when_off: "on" })).aiWhenOff, true, "AI exception only when ticked");
+  assert.equal(m.blogSettingsFromRow({ enabled: true, per_week: 1, site_url: "https://exemple.fr", ai_when_off: true }).aiWhenOff, true);
   assert.ok("error" in m.parseBlogSettingsForm(form({ enabled: "on", per_week: "1", site_url: "" })), "site required when enabled");
   assert.ok("error" in m.parseBlogSettingsForm(form({ per_week: "3", site_url: "exemple.fr" })));
   assert.ok("error" in m.parseBlogSettingsForm(form({ per_week: "1", site_url: "exemple.fr", blog_path: "/Blog Perso" })));

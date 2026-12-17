@@ -23,12 +23,19 @@ export default clerkMiddleware(async (auth, request) => {
   // Formulaire de demande de devis des sites clients (Agent Leads) : clé du client, origine déclarée, limite de débit
   // vérifiées par la route ; dépôt seulement, aucune lecture.
   if (/^\/api\/public\/leads\/[0-9a-f-]{36}$/.test(path) && ["POST", "OPTIONS"].includes(request.method)) return;
+  // Signature électronique des clients (Agent Documents à signer) : lien signé (HMAC) vérifié par la route, qui ne donne
+  // accès qu'à son propre document ; GET affiche, POST enchaîne code par e-mail et signature.
+  if (/^\/signer\/[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}(?:\/pdf)?$/.test(path) && ["GET", "HEAD", "POST"].includes(request.method)) return;
   // Autre exemption : le déclencheur planifié s'authentifie lui-même par CRON_SECRET (voir la route).
   if (path === "/api/internal/scheduler/tick") return;
 
   const { userId, isAuthenticated } = await auth();
   if (!isAuthenticated || !userId) {
-    if (request.method !== "GET" && request.method !== "HEAD" || path.startsWith("/api/") || path.startsWith("/trpc/")) {
+    // Une page ouverte dans le navigateur (retour de connexion Meta, Google, TikTok… après un long passage chez le
+    // fournisseur, quand la session courte de Clerk a expiré) repasse par la connexion puis revient à la même adresse,
+    // au lieu d'afficher « Authentification requise ». Les appels de code vers /api/ gardent leur refus 401.
+    const pageNavigation = request.method === "GET" && request.headers?.get("sec-fetch-dest") === "document" && request.headers?.get("sec-fetch-mode") === "navigate";
+    if (request.method !== "GET" && request.method !== "HEAD" || !pageNavigation && (path.startsWith("/api/") || path.startsWith("/trpc/"))) {
       return new NextResponse("Authentification requise", { status: 401, headers: { "Cache-Control": "no-store" } });
     }
     const signIn = new URL("/sign-in", request.url);

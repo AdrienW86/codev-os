@@ -26,9 +26,9 @@ import {emailSendingStatus,sendEmail} from '@/lib/providers/email';
 import {clientSender,senderFromRow} from '@/lib/emailing/sender';
 import {isBlockedBy,normalizeEmail} from '@/lib/emailing/policy';
 import {
- LOCATION_NAME,MAX_DRAFT_ATTEMPTS,REPLY_SCHEMA,REQUEST_COOLDOWN_DAYS,REQUEST_RETENTION_DAYS,autoPublishAt,isNegative,negativeSeverity,parseRequestForm,parseSettingsForm,planSync,
- readGbpReviews,readNewReviewUri,syncFailureLabel,renderRequest,replyFailureLabels,replyInput,replyInstructions,requestSendAfter,reviewFingerprint,reviewLink,settingsFromRow,syncDue,validateReply,
- type ReplyContext,type ReviewSettings,type ReviewStatus,type StoredReview,
+ LOCATION_NAME,MAX_DRAFT_ATTEMPTS,RECENT_REPLIES,REPLY_SCHEMA,REQUEST_COOLDOWN_DAYS,REQUEST_RETENTION_DAYS,autoPublishAt,isNegative,negativeSeverity,parseRequestForm,parseSettingsForm,planSync,
+ readGbpReviews,readNewReviewUri,syncFailureLabel,renderRequest,replyFailureLabels,replyAngle,replyInput,replyInstructions,requestSendAfter,reviewFingerprint,reviewLink,settingsFromRow,syncDue,validateReply,
+ type RecentReply,type ReplyContext,type ReviewSettings,type ReviewStatus,type StoredReview,
 } from './model';
 
 const ACTOR:Actor={kind:'system',worker:'google-reviews'};
@@ -92,7 +92,7 @@ async function syncClient(db:SupabaseClient,deps:ReviewsDeps,clientId:string,loc
    const parsed=listed.status===200?readGbpReviews(listed.body):null;
    if(!parsed){error=listed.status===403?'accès refusé par Google (API ou droits de la fiche)':`lecture des avis impossible (${listed.status})`;continue;}
    const names=parsed.reviews.map(r=>r.name);
-   const stored=names.length?await db.from('google_reviews').select('id,review_name,status,review_updated_at,rating,comment').in('review_name',names):{data:[],error:null};
+   const stored=names.length?await db.from('google_reviews').select('id,review_name,status,review_updated_at,rating,comment,published_reply').in('review_name',names):{data:[],error:null};
    if(stored.error)throw Error('reviews read');
    const known=await db.from('google_reviews').select('id').eq('location_name',location.external_account_id).limit(1);
    if(known.error)throw Error('reviews read');
@@ -114,17 +114,25 @@ async function syncClient(db:SupabaseClient,deps:ReviewsDeps,clientId:string,loc
 }
 
 /** Contexte de rédaction : faits confirmés, ton et interdits du client (mémoire client), réglages de l'agent. */
-async function replyContext(clientId:string,settings:ReviewSettings,review:{reviewer:string|null;rating:number|null;comment:string|null}):Promise<ReplyContext>{
+async function replyContext(db:SupabaseClient,reviewId:string,clientId:string,settings:ReviewSettings,review:{reviewer:string|null;rating:number|null;comment:string|null}):Promise<ReplyContext>{
  const brand=await clientBrandContext(clientId,'reviews');
  const tone=[settings.toneNotes,brand.guidelines].filter(Boolean).join('\n');
- return {business:{name:brand.client.name,activity:brand.client.activity,zone:brand.client.zone,facts:brand.facts,tone,signature:settings.signature},review,exclusions:brand.exclusions,address:addressFromGuidelines(tone)};
+ return {business:{name:brand.client.name,activity:brand.client.activity,zone:brand.client.zone,facts:brand.facts,tone,signature:settings.signature},review,exclusions:brand.exclusions,address:addressFromGuidelines(tone),
+  recent:await recentReplies(db,clientId,reviewId),angle:replyAngle(reviewId)};
+}
+/** Dernières réponses de la fiche (publiées, brouillons, réponses données à la main) : l'agent ne doit pas les recopier. */
+async function recentReplies(db:SupabaseClient,clientId:string,excludeId:string):Promise<RecentReply[]>{
+ const {data}=await db.from('google_reviews').select('id,reviewer,draft,published_reply,existing_reply').eq('client_id',clientId)
+  .or('published_reply.not.is.null,draft.not.is.null,existing_reply.not.is.null').order('updated_at',{ascending:false}).limit(RECENT_REPLIES+1);
+ return ((data??[]) as {id:string;reviewer:string|null;draft:string|null;published_reply:string|null;existing_reply:string|null}[])
+  .filter(r=>r.id!==excludeId).flatMap(r=>{const reply=r.published_reply??r.existing_reply??r.draft;return reply?[{reply,reviewer:r.reviewer}]:[];}).slice(0,RECENT_REPLIES);
 }
 
 type DraftRow={id:string;client_id:string;rating:number|null;comment:string|null;reviewer:string|null;draft_attempts:number};
 /** Rédige une réponse (deux essais au plus, le second avec le motif du refus). Aucun envoi. */
 async function draftOne(db:SupabaseClient,row:DraftRow,settings:ReviewSettings,now:Date):Promise<'drafted'|'failed'>{
  let ctx:ReplyContext;
- try{ctx=await replyContext(row.client_id,settings,{reviewer:row.reviewer,rating:row.rating,comment:row.comment});}
+ try{ctx=await replyContext(db,row.id,row.client_id,settings,{reviewer:row.reviewer,rating:row.rating,comment:row.comment});}
  catch{return markDraftFailure(db,row,'empty_review_context');}
  let feedback='';let lastReason='ai_unavailable';let best:{reply:string;score:number;issues:unknown[]}|null=null;
  for(let attempt=0;attempt<2;attempt++){
@@ -325,7 +333,7 @@ export async function skipReview(actor:Actor&{kind:'admin'},clientId:string,id:s
 export async function redraftReview(actor:Actor&{kind:'admin'},clientId:string,id:string):Promise<Outcome>{
  const db=getSupabaseServerClient() as unknown as SupabaseClient;
  const row=await ownedReview(db,clientId,id);if(!row)return {ok:false,message:'Avis introuvable.'};
- const {error}=await db.from('google_reviews').update({status:'to_draft',draft:null,draft_attempts:0,auto_publish_at:null,last_error:null,updated_at:new Date().toISOString()}).eq('id',id).in('status',['draft','failed','skipped']);
+ const {error}=await db.from('google_reviews').update({status:'to_draft',draft:null,draft_attempts:0,auto_publish_at:null,last_error:null,updated_at:new Date().toISOString()}).eq('id',id).in('status',['draft','failed','skipped','published']);
  if(error)return {ok:false,message:'Action impossible.'};
  const r=await runGoogleReviewsTick(new Date(),productionReviewsDeps(),{clientId,deadline:Date.now()+100_000}).catch(()=>null);
  return {ok:true,message:r&&r.drafted?'Nouvelle réponse rédigée.':'Nouvelle réponse demandée : elle sera rédigée au prochain passage.'};

@@ -32,7 +32,7 @@ function transport({ env = {}, deny = false, respond = async () => ({}) } = {}) 
   const calls = [], logs = [];
   const clientModule = load("lib/integrations/google-ads/client.ts", {
     "@/lib/require-admin": { requireAdmin: async () => { calls.push("auth"); if (deny) throw new Error("denied"); } },
-    "./queries": queries, "./validation": validation,
+    "./queries": queries, "./calls": load("lib/integrations/google-ads/calls.ts"), "./validation": validation,
   }, { process: { env }, console: { error: (...args) => logs.push(args) }, fetch: async (url, options) => {
     calls.push({ url, options });
     return respond(url, options);

@@ -8,7 +8,7 @@ export const harnessTeams: readonly { id: HarnessTeam; name: string; role: strin
   { id: "pilotage", name: "Pilotage", role: "Planifie, répartit, contrôle et rend compte pour chaque client." },
   { id: "contenu", name: "Contenu", role: "Réseaux sociaux, blog, visuels et vidéos, à partir des seuls faits du client." },
   { id: "site", name: "Site et SEO", role: "Référencement naturel, Search Console et santé technique du site." },
-  { id: "reputation", name: "Réputation", role: "Avis Google : réponse à chaque avis dans la voix du client, alerte immédiate sur les avis négatifs, demandes d’avis après chantier." },
+  { id: "reputation", name: "Réputation", role: "Avis Google et commentaires Facebook / Instagram : réponse dans la voix du client, alerte immédiate sur les avis négatifs, demandes d’avis après chantier." },
   { id: "publicite", name: "Publicité", role: "Campagnes Google Ads : gaspillage coupé, rentabilité mesurée." },
   { id: "commercial", name: "Commercial", role: "Demandes de devis entrantes : réponse en quelques minutes, qualification et relance." },
   { id: "prospection", name: "Prospection", role: "Entreprises prescriptrices et premiers contacts, dans le cadre légal." },
@@ -22,11 +22,11 @@ export type HarnessTrigger =
   | { kind: "manual" };
 
 export type HarnessAgentId =
-  | "director" | "architect" | "app-audit" | "report" | "client-bilan" | "billing"
+  | "director" | "architect" | "app-audit" | "report" | "client-bilan" | "billing" | "client-onboarding"
   | "publications" | "publication-photo" | "publication-check" | "blog" | "visual" | "video" | "media-library"
-  | "seo" | "gbp-profile" | "local-citations" | "monitoring" | "reviews" | "social-comments"
+  | "seo" | "page-optimizer" | "gbp-profile" | "local-citations" | "monitoring" | "reviews" | "social-comments"
   | "google-ads" | "conversion-tracking"
-  | "leads"
+  | "leads" | "signatures"
   | "prospection" | "prospection-writer" | "prospection-email" | "newsletter" | "copywriter" | "fact-check" | "editorial-review"
   | "veille" | "competitor-watch";
 
@@ -93,6 +93,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Bilan du mois en tête du rapport mensuel (premier PDF joint)", "Travail livré au client compté à partir des données enregistrées (publications diffusées, articles, newsletters, interventions, surveillance du site)", "Chiffres clés repris des documents des agents, avec leur évolution", "E-mail d’envoi lisible sans ouvrir les pièces jointes", "Bilans du mois écoulé à envoyer, signalés dans « À valider »"],
     never: ["N’envoie aucun bilan sans action de l’administrateur et confirmation du destinataire", "N’affiche aucun chiffre absent du rapport calculé", "Ne compte jamais comme réalisé ce qui est seulement prévu ou à valider"],
     triggers: [{ kind: "run", runType: "report.generate" }, { kind: "step", step: "monthly_client_reports" }], clientSettings: "Fiche client → e-mail du client (destinataire) ; Agent Rapport rattaché au client",
+  },
+  {
+    id: "client-onboarding", name: "Agent Mise en route", team: "pilotage", expertise: "Chef de projet onboarding d’agence",
+    mission: "Chaque jour, vérifier pour chaque client que tout ce dont ses services actifs ont besoin est en place (fiche client, fiche Google, Search Console, GA4, Google Ads, comptes sociaux, dossier photos, formulaire de devis, logo, lien Qonto) et nommer ce qui manque avec le lien pour le faire.",
+    does: ["Liste de démarrage propre aux services souscrits par le client, avec un pourcentage d’avancement", "Étape bloquante (un service payé ne peut pas tourner) signalée pour tous les clients", "Toutes les étapes manquantes signalées pendant les 90 premiers jours du client", "Incident par étape, fermé dès qu’elle est faite ou n’est plus demandée"],
+    never: ["Ne relie, ne connecte ni ne règle rien à la place de l’administrateur", "Ne demande pas une étape dont aucun service actif du client n’a besoin", "N’appelle aucun service externe : lecture de la base seulement"],
+    triggers: [{ kind: "step", step: "client_onboarding" }, { kind: "manual" }], clientSettings: "Fiche client (services actifs, coordonnées) et connexions du client",
   },
   {
     id: "billing", name: "Agent Facturation", team: "pilotage", expertise: "Responsable administratif et recouvrement d’agence",
@@ -168,6 +175,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     triggers: [{ kind: "step", step: "gbp_profile" }, { kind: "manual" }], clientSettings: "Publications → canal Google Business Profile du client",
   },
   {
+    id: "page-optimizer", name: "Agent Optimisation des pages", team: "site", expertise: "Consultant SEO on-page",
+    mission: "Chaque semaine, contrôler les balises des pages les plus vues sur Google (titre, description, H1, canonical, noindex, contenu, images, données structurées) et proposer les réécritures de titres et descriptions qui feront cliquer davantage.",
+    does: ["Pages les plus vues sur 28 jours (Search Console) ou, à défaut, celles du sitemap, 12 au plus", "Titre, description, H1, canonical, noindex, longueur du contenu, textes alternatifs, schéma LocalBusiness de l’accueil", "Pages vues mais peu cliquées et recherche principale absente du titre (chiffres Search Console)", "Pour un client dont le plafond IA est ouvert : nouveaux titres et descriptions à valider, sans aucun fait absent de la page", "Incident par type d’écart, fermé quand une lecture complète ne le voit plus"],
+    never: ["Ne modifie jamais le site", "N’invente aucun prix, chiffre, délai ou ville dans une réécriture", "Ne déclare jamais conforme une page qui n’a pas pu être lue"],
+    triggers: [{ kind: "step", step: "page_optimization" }, { kind: "manual" }], clientSettings: "Adresse du site sur la fiche client ; Search Console du client ; plafond IA du client pour les réécritures",
+  },
+  {
     id: "local-citations", name: "Agent Citations locales", team: "site", expertise: "Consultant en référencement local (citations et cohérence NAP)",
     mission: "Chaque mois, vérifier que le client est présent sur les principaux annuaires français (PagesJaunes, Yelp, Mappy, 118 712, Cylex, Hoodspot) avec le même nom et le même téléphone que sa fiche Google.",
     does: ["Une recherche Google « site:annuaire \"nom\" ville » par annuaire (DataForSEO, dans le plafond mensuel existant)", "Présence d’une fiche au nom du client", "Téléphone affiché comparé à celui de la fiche Google", "Incident et correction proposée par écart, fermés quand les annuaires sont de nouveau cohérents"],
@@ -190,10 +204,10 @@ export const harnessCharters: readonly HarnessCharter[] = [
   },
   {
     id: "social-comments", name: "Agent Messages et commentaires", team: "reputation", expertise: "Community manager senior (modération et relation client sur les réseaux)",
-    mission: "Toutes les 6 heures, repérer les commentaires laissés sous les posts Facebook et Instagram du client auxquels la Page n’a pas répondu, en signalant d’abord les demandes de devis, de prix ou de rappel.",
-    does: ["Lecture des commentaires des posts diffusés sur 30 jours (lecture seule, jeton de Page déjà accordé)", "Commentaire sans réponse de la Page après 4 heures", "Repérage des demandes commerciales (devis, prix, disponibilité, rappel)", "Alerte avec les liens des commentaires, fermée quand tout a une réponse"],
-    never: ["Ne répond jamais, ne masque ni ne supprime aucun commentaire", "Ne conserve ni le texte ni le nom des internautes", "Ne conclut jamais « tout est répondu » quand un post n’a pas pu être lu"],
-    triggers: [{ kind: "step", step: "social_comments" }, { kind: "manual" }], clientSettings: "Publications → comptes Facebook et Instagram du client",
+    mission: "Répondre aux commentaires laissés sous les posts Facebook et Instagram du client dans sa voix, et signaler ceux restés sans réponse, en priorité les demandes de devis, de prix ou de rappel.",
+    does: ["Relevé horaire des commentaires des posts diffusés sur 30 jours", "Classement de chaque commentaire (compliment, question, demande de devis ou de prix, critique, spam)", "Brouillon de réponse dans le ton du client, à partir de ses seuls faits confirmés", "Publication automatique des réponses aux compliments après le délai de relecture, si le client l’a choisi", "Publication des autres réponses après validation dans Commentaires", "Alerte sur les commentaires sans réponse de la Page après 4 heures"],
+    never: ["Ne publie jamais seul la réponse à une question, une demande de devis ou de prix, une critique ou un spam", "Ne masque ni ne supprime aucun commentaire", "N’invente aucun prix, délai, horaire, geste commercial ni coordonnée", "Efface le texte et le prénom des internautes 90 jours après le relevé", "Ne conclut jamais « tout est répondu » quand un post n’a pas pu être lu"],
+    triggers: [{ kind: "step", step: "social_comments" }, { kind: "step", step: "social_replies" }, { kind: "manual" }], clientSettings: "Publications → comptes Facebook et Instagram du client",
   },
   {
     id: "google-ads", name: "Agent Google Ads", team: "publicite", expertise: "Consultant SEA certifié Google Ads", registryType: "google-ads",
@@ -215,6 +229,13 @@ export const harnessCharters: readonly HarnessCharter[] = [
     does: ["Réception des demandes (formulaire du site, e-mail transféré ou reçu, saisie manuelle)", "Qualification : prestation du client concernée, urgence, lieu, informations manquantes, citations de la demande", "Première réponse au prospect avec les questions utiles au devis", "Alerte immédiate de l’artisan avec le résumé de la demande", "Au plus deux relances (2 puis 3 jours ouvrés), arrêtées dès que le prospect répond"],
     never: ["Ne donne aucun prix, délai, date de passage ou garantie qui ne figure pas dans les faits confirmés du client", "N’envoie rien sans validation, sauf pour un client qui a choisi la réponse automatique", "Ne relance jamais un prospect qui a répondu, demandé l’arrêt ou dont l’adresse est exclue", "Ne promet jamais que le client réalise une prestation absente de ses faits confirmés"],
     triggers: [{ kind: "step", step: "leads" }, { kind: "manual" }], clientSettings: "Demandes de devis → réglages du client",
+  },
+  {
+    id: "signatures", name: "Agent Documents à signer", team: "commercial", expertise: "Juriste d’agence et gestionnaire des contrats (signature électronique simple, preuve)",
+    mission: "Préparer les mandats, contrats et autorisations à partir d’un modèle, les faire signer électroniquement par le client et conserver la preuve de chaque signature.",
+    does: ["Document final rempli depuis un modèle (engagements remplis par l’agence, identité complétée par le client)", "Envoi d’un lien personnel depuis une adresse du domaine de l’agence", "Code à usage unique par e-mail, consentement exprès, empreinte SHA-256 du texte signé", "PDF scellé avec certificat de signature envoyé au client et à l’agence", "Relances à J+3 et J+7, expiration du lien après 30 jours"],
+    never: ["N’envoie aucun document sans action de l’administrateur", "Ne modifie jamais un document signé ni son journal de preuve", "N’invente aucune mention légale : l’identité de l’agence vient de ses réglages, les engagements de l’administrateur"],
+    triggers: [{ kind: "step", step: "signatures" }, { kind: "manual" }], clientSettings: "Documents à signer → réglages",
   },
   {
     id: "prospection", name: "Agent Prospection", team: "prospection", expertise: "Business developer B2B",

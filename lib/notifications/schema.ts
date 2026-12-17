@@ -14,6 +14,15 @@ export const notificationLabels: Record<(typeof categories)[number], string> = {
 export const alertCategories = ["delivery_failed", "publication_review", "negative_review", "ads_alert", "site_performance", "local_rank", "daily_audit"] as const satisfies readonly (typeof categories)[number][];
 export const isAlertCategory = (value: unknown): value is (typeof alertCategories)[number] => (alertCategories as readonly unknown[]).includes(value);
 export const MONTHLY_REVIEW_PREFIX = "monthly-review:";
+/**
+ * Règle de l'administrateur (2026-12-17) : une alerte non traitée sous 3 jours ne réclame plus son attention (l'audit
+ * du jour reprend ce qui reste à régler). Elle reste dans la liste, comptée comme lue.
+ */
+export const ALERT_STALE_MS = 3 * 86_400_000;
+export const isStaleAlert = (createdAt: string | null | undefined, now = Date.now()) => {
+  const at = createdAt ? Date.parse(createdAt) : NaN;
+  return Number.isFinite(at) && now - at > ALERT_STALE_MS;
+};
 /** Une ligne admin_notifications mérite-t-elle une notification ? « À valider » : seulement l'avis mensuel. */
 export function isNotifiable(row: { category?: string | null; event_key?: string | null }) {
   if (row.category === "delivery_failed" || row.category === "negative_review" || row.category === "ads_alert" || row.category === "site_performance" || row.category === "local_rank" || row.category === "daily_audit") return true;

@@ -169,7 +169,7 @@ test("page: one hub with sticky tabs and client filter; each view renders its se
 
 test("shortcuts: sidebar and mobile menu link to the supervision (the simplified home lists only crucial decisions)", () => {
   const nav = src("components/layout/navigation.tsx"), home = src("app/(cockpit)/dashboard/page.tsx");
-  assert.match(nav, /data-supervision-shortcut="sidebar"/); assert.match(nav, /\{ label: "Lancer", href: "\/lancer"/, "téléphone : la barre du bas mène au lancement manuel ; la supervision reste dans le menu");
+  assert.match(nav, /data-supervision-shortcut="sidebar"/); assert.match(nav, /href: "\/lancer", label: "Lancer une action"/, "téléphone : le lancement manuel et la supervision restent dans le menu ; les relances se font depuis « À faire »");
   assert.doesNotMatch(home, /AttentionCard/, "accueil simplifié : plus de cartes « À traiter »");
   for (const file of ["components/layout/navigation.tsx", "app/(cockpit)/dashboard/page.tsx", "components/publications/supervision-tabs.tsx", "components/publications/supervision-preview.tsx", "components/publications/supervision-review-card.tsx", "app/(cockpit)/publications/supervision/page.tsx"])
     assert.doesNotMatch(src(file), /#[0-9a-fA-F]{3,6}\b|rgb\(|(?:text|bg|border)-(?:red|amber|emerald|green|sky|blue|gray|slate)-\d/, file);

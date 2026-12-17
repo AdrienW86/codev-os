@@ -11,7 +11,7 @@ import { ranksSignals } from "@/lib/competitor-ranks/model";
 import { ARCHITECT_PROVIDER, architectSignals } from "@/lib/architect/model";
 import { APP_AUDIT_PROVIDER, appAuditSignals } from "@/lib/app-audit/model";
 import {
-  auditSnapshotSignals, type AuditSnapshotRow, blogSignals, buildAgentBriefing, leadsSignals, type LeadRow, coherenceSignals, competitionSignals, geogridSignals, localSignals, photoSignals, countSignals, directorSignals, monitoringSignals, newsletterSignals, prospectionSignals, prospectingEmailSignals, prospectingWriterSignals, googleReviewSignals, type ProspectingMessageRow, type GoogleReviewRow,
+  auditSnapshotSignals, type AuditSnapshotRow, blogSignals, buildAgentBriefing, leadsSignals, signaturesSignals, type LeadRow, type SignatureRow, coherenceSignals, competitionSignals, geogridSignals, localSignals, photoSignals, countSignals, directorSignals, monitoringSignals, newsletterSignals, prospectionSignals, prospectingEmailSignals, prospectingWriterSignals, googleReviewSignals, type ProspectingMessageRow, type GoogleReviewRow,
   bilanSignals, publicationsSignals, reportSignals, reviewSignals, scoreSignals, snapshotSignals, visualSignals,
   type AgentBriefing, type AuditRow, type BlogRow, type BriefingSignals, type CoherenceRow, type CompetitionRow, type GeneratedImageRow, type HealthRow, type LocalRow, type PostStatsRow, type DeliveryRow, type DiscoveryRow, type IncidentRow,
   type BilanRow, type NewsletterRow, type ReportRow, type ReviewLogRow, type ScoreLogRow, type SiteCheckRow, type SnapshotRow, type VisualRow,
@@ -128,6 +128,12 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
     const rivals = ranks ? ranksSignals(ranks, ctx.now).facts.filter((fact) => /^(Auction Insights|Annonceurs)/.test(fact.statement)) : [];
     return { facts: [...base.facts, ...rivals], gaps: base.gaps };
   },
+  "page-optimizer": async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
+    scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "page-optimizer").gte("fetched_at", since(14)), clientId)
+      .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Pages du site", 10),
+  "client-onboarding": async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
+    scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "client-onboarding").gte("fetched_at", since(4)), clientId)
+      .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Mise en route", 3),
   "local-citations": async ({ db, clientId, now, since }) => auditSnapshotSignals(await optionalRows<AuditSnapshotRow>(
     scoped(db.from("metric_snapshots").select("fetched_at,data").eq("provider", "local-citations").gte("fetched_at", since(40)), clientId)
       .order("fetched_at", { ascending: false }).limit(1).abortSignal(AbortSignal.timeout(TIMEOUT))).catch(() => null), now, "Annuaires", 35),
@@ -146,6 +152,9 @@ export const briefingReaders: Record<HarnessAgentId, Reader> = {
   leads: async ({ db, clientId, now, since }) => leadsSignals(await optionalRows<LeadRow>(
     scoped(db.from("leads").select("state,received_at,first_reply_at").or(`received_at.gte.${since(30)},state.in.(new,ready)`), clientId)
       .order("received_at", { ascending: false }).limit(2000).abortSignal(AbortSignal.timeout(TIMEOUT))), now),
+  signatures: async ({ db, clientId, now, since }) => signaturesSignals(await optionalRows<SignatureRow>(
+    scoped(db.from("signature_requests").select("status,sent_at,signed_at,created_at").or(`created_at.gte.${since(30)},status.eq.sent,signed_at.gte.${since(30)}`), clientId)
+      .limit(500).abortSignal(AbortSignal.timeout(TIMEOUT))), now),
   prospection: async ({ db, clientId, now, since }) => {
     let query = db.from("acquisition_discovery_runs").select("status,found_count,finished_at,created_at").gte("created_at", since(30));
     if (clientId) {

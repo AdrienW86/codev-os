@@ -11,8 +11,9 @@ test("Silence alone sends nothing; short noises do not count as a phrase", () =>
 test("A phrase finishes after a pause, bounded by the recording deadline", () => {
   const detect = createSilenceDetector(0);
   for (let now = 100; now <= 500; now += 100) assert.equal(detect(.05, now), "listen");
-  assert.equal(detect(0, 1699), "listen");
-  assert.equal(detect(0, 1700), "finish");
+  // Pause de 1,5 s : on laisse le temps de chercher ses mots sans couper la phrase.
+  assert.equal(detect(0, 1999), "listen");
+  assert.equal(detect(0, 2000), "finish");
   const nonstop = createSilenceDetector(0);
   for (let now = 100; now < 30000; now += 100) nonstop(.05, now);
   assert.equal(nonstop(.05, 30000), "finish");

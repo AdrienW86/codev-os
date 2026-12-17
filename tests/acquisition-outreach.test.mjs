@@ -89,3 +89,11 @@ test("nom d'usage : enseignes et forme juridique retirées, contrôle de personn
   const audit = outreach.auditOutreachDraft({ subject: "Assurement Votre et Jrenov", body }, "ASSUREMENT VOTRE (ASSUREMENT VOTRE)");
   assert.ok(!audit.issues.some((i) => i.code === "not_personal"));
 });
+
+test("espace interne CODE-V : le brouillon dit ce que fait l'agence, sans repli « son métier »", () => {
+  const vars = outreach.templateVars(p("a", { segment: "accountants", city: "Strasbourg" }), { name: "CODE-V", activity: outreach.INTERNAL_SENDER_ACTIVITY });
+  const draft = outreach.draftMessage(outreach.DEFAULT_OUTREACH_TEMPLATE, vars);
+  assert.match(draft.body, /CODE-V intervient en création de sites internet et référencement/);
+  assert.doesNotMatch(draft.body, /son métier/);
+  assert.equal(outreach.auditOutreachDraft(draft, "Société a").score, 100);
+});

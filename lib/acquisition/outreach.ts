@@ -52,6 +52,12 @@ const GENERIC_BENEFIT = "Vos clients vous demandent parfois un professionnel de 
  * moins de 120 mots, une raison de contacter propre au destinataire, réciprocité, un seul appel à l'action
  * à faible engagement, aucun lien ni pièce jointe (meilleure délivrabilité d'un premier message).
  */
+/**
+ * Métier de CODE-V pour l'espace interne (sans client rattaché) : sans lui, les brouillons et l'Agent Rédacteur
+ * ne savent pas ce que fait l'expéditeur (« intervient en son métier »).
+ */
+export const INTERNAL_SENDER_ACTIVITY = "création de sites internet et référencement";
+
 export const DEFAULT_OUTREACH_TEMPLATE = {
   subject: "{{entreprise}} et {{client}}",
   body: `Bonjour,

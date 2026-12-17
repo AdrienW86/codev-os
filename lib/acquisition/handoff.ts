@@ -5,7 +5,7 @@ import { isBlockedBy, normalizeEmail, type SuppressionScope } from "@/lib/emaili
 import { checkAddressesWithDns } from "@/lib/emailing/address-check-dns";
 import { recentlyUndeliverable } from "@/lib/emailing/address-check";
 import { agentsAiConfigured } from "@/lib/ai/models";
-import { DEFAULT_OUTREACH_TEMPLATE, HANDOFF_STAGES, draftMessage, selectHandoffProspects, templateVars, type HandoffFilter, type HandoffProspect, type HandoffSkip } from "./outreach";
+import { DEFAULT_OUTREACH_TEMPLATE, HANDOFF_STAGES, INTERNAL_SENDER_ACTIVITY, draftMessage, selectHandoffProspects, templateVars, type HandoffFilter, type HandoffProspect, type HandoffSkip } from "./outreach";
 
 function db(): SupabaseClient { return getSupabaseServerClient() as unknown as SupabaseClient; }
 
@@ -20,7 +20,7 @@ export type HandoffOutcome =
  */
 export async function handoffToEmailProspecting(input: { workspaceId: string; filter: HandoffFilter; templateId?: string; limit?: number; personalize?: boolean }): Promise<HandoffOutcome> {
   const client = db();
-  const { data: workspace, error } = await client.from("acquisition_workspaces").select("id,client_id,label").eq("id", input.workspaceId).maybeSingle();
+  const { data: workspace, error } = await client.from("acquisition_workspaces").select("id,client_id,label,is_internal").eq("id", input.workspaceId).maybeSingle();
   if (error || !workspace) return { ok: false, reason: "workspace_missing" };
 
   let template: { subject: string; body: string } = DEFAULT_OUTREACH_TEMPLATE;
@@ -30,7 +30,7 @@ export async function handoffToEmailProspecting(input: { workspaceId: string; fi
     template = { subject: t.subject_template, body: t.body_template };
   }
 
-  let sender = { name: workspace.label as string, activity: null as string | null };
+  let sender = { name: workspace.label as string, activity: (workspace.is_internal ? INTERNAL_SENDER_ACTIVITY : null) as string | null };
   if (workspace.client_id) {
     const { data: c } = await client.from("clients").select("name,company_name,activity").eq("id", workspace.client_id).maybeSingle();
     if (c) sender = { name: c.company_name || c.name || sender.name, activity: c.activity ?? null };

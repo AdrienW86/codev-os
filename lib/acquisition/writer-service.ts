@@ -7,7 +7,7 @@ import { agentsAiConfigured } from "@/lib/ai/models";
 import { safeFetchPage } from "./safe-fetch";
 import { robotsAllows } from "./website";
 import { PRESCRIBER_SEGMENTS, type PrescriberSegmentId } from "./prescribers";
-import { displayCompanyName, templateVars } from "./outreach";
+import { INTERNAL_SENDER_ACTIVITY, displayCompanyName, templateVars } from "./outreach";
 import { WRITER_INSTRUCTIONS, WRITER_SCHEMA, extractPageFacts, validateWriterOutput, writerInput, type WriterContext, type WriterFact } from "./writer";
 
 // Agent Rédacteur prospection (étape acquisition_writer) : réécrit en tâche de fond les brouillons demandés en
@@ -34,11 +34,11 @@ async function pageFacts(url: string | null, now: Date): Promise<WriterFact[]> {
 async function writeOne(draft: Draft, now: Date): Promise<"written" | "template"> {
   const [{ data: prospect }, { data: workspace }] = await Promise.all([
     db().from("acquisition_prospects").select("company_name,city,segment,category,contact_email_source,website,places_website,osm_website,source_url,source_checked_at").eq("id", draft.prospect_id).maybeSingle(),
-    db().from("acquisition_workspaces").select("client_id,label").eq("id", draft.workspace_id).maybeSingle(),
+    db().from("acquisition_workspaces").select("client_id,label,is_internal").eq("id", draft.workspace_id).maybeSingle(),
   ]);
-  const p = prospect as Prospect | null, w = workspace as { client_id: string | null; label: string } | null;
+  const p = prospect as Prospect | null, w = workspace as { client_id: string | null; label: string; is_internal?: boolean } | null;
   if (!p || !w) return "template";
-  let sender = { name: w.label, activity: null as string | null, zone: null as string | null };
+  let sender = { name: w.label, activity: (w.is_internal ? INTERNAL_SENDER_ACTIVITY : null) as string | null, zone: null as string | null };
   if (w.client_id) {
     const { data: c } = await db().from("clients").select("name,company_name,activity,geographic_area").eq("id", w.client_id).maybeSingle();
     if (c) sender = { name: c.company_name || c.name || w.label, activity: c.activity ?? null, zone: c.geographic_area ?? null };

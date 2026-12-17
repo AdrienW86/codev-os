@@ -140,9 +140,9 @@ test("new pages stay behind the admin guard; the assistant box only talks to its
   assert.doesNotMatch(voice, /openai|api_key|NEXT_PUBLIC/i);
   for (const source of [box, voice]) assert.doesNotMatch(source, /\bfetch\s*\(/, "network only through lib/assistant/client-api");
   const clientApi = read("lib/assistant/client-api.ts");
-  assert.deepEqual([...clientApi.matchAll(/fetch\("([^"]+)"/g)].map((match) => match[1]), ["/api/assistant", "/api/assistant/transcribe"]);
+  assert.deepEqual([...clientApi.matchAll(/fetch\("([^"]+)"/g)].map((match) => match[1]), ["/api/assistant", "/api/assistant/transcribe", "/api/assistant/speech"]);
   assert.doesNotMatch(clientApi, /https?:\/\/|process\.env/);
-  for (const route of ["app/api/assistant/route.ts", "app/api/assistant/transcribe/route.ts"]) {
+  for (const route of ["app/api/assistant/route.ts", "app/api/assistant/transcribe/route.ts", "app/api/assistant/speech/route.ts"]) {
     const source = read(route);
     assert.match(source, /await requireAdmin\(\);/, route);
     assert.match(source, /checkSameOrigin\(/, route);

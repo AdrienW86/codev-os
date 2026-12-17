@@ -29,7 +29,8 @@ const requestSchema = z.union([
     context: z.unknown().optional(),
     via: z.enum(["text", "voice"]).optional(),
   }).strict(),
-  z.object({ confirm: z.object({ tool: z.string().max(60), input: z.record(z.string(), z.unknown()) }).strict() }).strict(),
+  // via « voice » : confirmation dictée (« je confirme »), refusée pour une action cruciale.
+  z.object({ confirm: z.object({ tool: z.string().max(60), input: z.record(z.string(), z.unknown()) }).strict(), via: z.enum(["text", "voice"]).optional() }).strict(),
   // Proposition depuis un bouton de vue : validée et décrite, jamais exécutée.
   z.object({ propose: z.object({ tool: z.string().max(60), input: z.record(z.string(), z.unknown()) }).strict() }).strict(),
 ]);
@@ -49,7 +50,7 @@ export async function POST(request: Request) {
   const context = "messages" in parsed.data ? parseContext(parsed.data.context) : {};
   const deps: OrchestratorDeps = {
     provider: simulation ? null : selectAIProvider(), today: todayInParis(), simulation, context,
-    via: "messages" in parsed.data ? parsed.data.via ?? "text" : "text",
+    via: "messages" in parsed.data || "confirm" in parsed.data ? parsed.data.via ?? "text" : "text",
     // Le contexte suit les outils successifs d'un même tour (transmis par l'orchestrateur).
     execute: (name, input, current) => executeTool(actor, name, input, current ?? {}),
     prepare: (name, input) => prepareProposal(name, input),
@@ -57,7 +58,7 @@ export async function POST(request: Request) {
   try {
     if ("confirm" in parsed.data) {
       const reply = await confirmProposal(parsed.data.confirm.tool, parsed.data.confirm.input, deps);
-      if (!simulation) await writeAudit(actor, { action: "assistant.confirmed", resource_type: "assistant_tool", resource_id: null, metadata: { tool: parsed.data.confirm.tool } });
+      if (!simulation) await writeAudit(actor, { action: "assistant.confirmed", resource_type: "assistant_tool", resource_id: null, metadata: { tool: parsed.data.confirm.tool, via: parsed.data.via ?? "text" } });
       return NextResponse.json(reply, { headers });
     }
     if ("propose" in parsed.data) return NextResponse.json(await proposeFromView(parsed.data.propose.tool, parsed.data.propose.input, deps), { headers });

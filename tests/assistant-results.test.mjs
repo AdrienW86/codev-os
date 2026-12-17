@@ -98,6 +98,9 @@ test("a dictated write is only proposed, with the transcription shown for verifi
   assert.equal(reply.proposal.tool, "generate_report");
   assert.equal(reply.proposal.heard, "Génère le rapport hebdomadaire pour Jrenov");
   assert.match(reply.reply, /J’ai compris : « Génère le rapport hebdomadaire pour Jrenov »/);
+  // Action non cruciale : confirmable en disant « je confirme ».
+  assert.equal(reply.proposal.voice, true);
+  assert.match(reply.reply, /Dites « je confirme »/);
   // Une dictée ambiguë obtient une question, jamais une proposition.
   const vague = plain(await orchestrator.respond(user("crée une tâche relancer le devis la semaine prochaine pour Jrenov"), d));
   assert.equal(vague.proposal, undefined);
@@ -298,4 +301,19 @@ test("the assistant route keeps admin, same-origin and strict schemas for messag
   // L'action serveur utilisée par la vue Ads vérifie elle-même la session admin.
   const actions = read("app/(cockpit)/clients/[id]/google-ads-actions.ts");
   assert.match(actions, /export async function loadGoogleAdsDashboardAction\(clientId: unknown, query: unknown\): Promise<DashboardResult> \{\r?\n  await requireAdmin\(\);/);
+});
+
+test("a dictated confirmation is refused server-side for a crucial tool, and accepted otherwise", async () => {
+  const voiceConfirm = loadTs("lib/assistant/voice-confirm.ts");
+  voiceConfirm.VOICE_CONFIRM_BLOCKED_TOOLS.add("generate_report");
+  const blocked = loadTs("lib/assistant/orchestrator.ts", { "@/lib/assistant/tools": tools, "@/lib/assistant/intents": intents, "@/lib/assistant/ads-intents": adsIntents, "@/lib/assistant/voice-confirm": voiceConfirm, ...publications.mocks });
+  const { calls, deps: d } = deps({ via: "voice" });
+  const proposed = plain(await blocked.respond(user("Génère le rapport hebdomadaire pour Jrenov"), d));
+  assert.equal(proposed.proposal.voice, undefined);
+  assert.match(proposed.reply, /Action cruciale/);
+  const refused = plain(await blocked.confirmProposal("generate_report", { client: "Jrenov", kind: "weekly" }, d));
+  const accepted = plain(await orchestrator.confirmProposal("generate_report", { client: "Jrenov", kind: "weekly" }, d));
+  assert.equal(accepted.reply, "résultat generate_report");
+  assert.match(refused.reply, /Action cruciale/);
+  assert.deepEqual(calls.map(([name]) => name), ["generate_report"]);
 });

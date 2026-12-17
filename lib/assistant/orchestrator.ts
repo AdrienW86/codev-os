@@ -5,6 +5,7 @@
 import type { AIProvider, ChatMessage, ToolCall, ToolResultMessage } from "@/lib/ai/types";
 import { describeProposal, parseToolInput, toolDefinitions, toolSpecs, type ToolName } from "@/lib/assistant/tools";
 import { assistantHelp, parseIntent } from "@/lib/assistant/intents";
+import { CRUCIAL_BUTTON_HINT, VOICE_CONFIRM_HINT, voiceConfirmable } from "@/lib/assistant/voice-confirm";
 import { ADS_READ_ONLY_REPLY, CONFIRM_WITH_BUTTON_REPLY, isAdsMutationRequest, isBareConfirmation } from "@/lib/assistant/ads-intents";
 import type { AssistantContext, AssistantView } from "@/lib/assistant/views";
 import { isPublishRequest, PUBLISH_REFUSED_REPLY } from "@/lib/assistant/publications-intents";
@@ -16,7 +17,7 @@ export type ToolOutcome = { ok: boolean; text: string; links?: ToolLink[]; view?
 /** Écran à mettre au premier plan : adresse construite par le serveur depuis le catalogue fermé (lib/assistant/screens.ts). */
 export type ScreenNavigation = { destination: string; href: string };
 /** heard : transcription d'une dictée à l'origine de la proposition, affichée pour vérification. */
-export type Proposal = { tool: ToolName; input: Record<string, unknown>; summary: string; heard?: string };
+export type Proposal = { tool: ToolName; input: Record<string, unknown>; summary: string; heard?: string; /** Confirmable en disant « je confirme » (jamais une action cruciale). */ voice?: boolean };
 export type AssistantReply = {
   reply: string; links: ToolLink[]; proposal?: Proposal; source: "ai" | "rules"; degraded?: boolean;
   /** Vue structurée produite par le SERVEUR (jamais par le modèle) et contexte de conversation mis à jour. */
@@ -99,8 +100,11 @@ async function propose(name: ToolName, input: Record<string, unknown>, deps: Orc
   if (!prepared.ok) return { reply: prepared.question, links: prepared.links ?? [], source, ...questionOutcome(prepared), ...flags };
   const summary = describeProposal(name, prepared.input);
   const heard = deps.via === "voice" ? lastUserMessage(deps.messages ?? []) : undefined;
-  const reply = heard ? `J’ai compris : « ${heard.slice(0, 200)} ». Je propose : ${summary} Vérifiez, puis confirmez avec le bouton.` : text?.trim() || `Je propose : ${summary} Confirmez pour lancer.`;
-  return { reply, links: [], proposal: { tool: name, input: prepared.input, summary, ...(heard ? { heard: heard.slice(0, 500) } : {}) }, source, ...flags };
+  const voice = Boolean(heard) && voiceConfirmable(name);
+  const reply = heard
+    ? `J’ai compris : « ${heard.slice(0, 200)} ». Je propose : ${summary} ${voice ? VOICE_CONFIRM_HINT : `Vérifiez, puis confirmez avec le bouton. ${CRUCIAL_BUTTON_HINT}`}`
+    : text?.trim() || `Je propose : ${summary} Confirmez pour lancer.`;
+  return { reply, links: [], proposal: { tool: name, input: prepared.input, summary, ...(heard ? { heard: heard.slice(0, 500) } : {}), ...(voice ? { voice } : {}) }, source, ...flags };
 }
 
 const toolFailure = (name: ToolName, source: AssistantReply["source"]): AssistantReply =>
@@ -217,6 +221,8 @@ export async function confirmProposal(tool: unknown, input: unknown, deps: Orche
   if (deps.simulation) return { reply: "Simulation active : aucune écriture réelle n’est effectuée.", links: [], source: "rules" };
   const parsed = parseToolInput(String(tool), input);
   if (!parsed.ok || toolDefinitions[parsed.name].kind !== "write") return { reply: "Proposition invalide ou expirée. Reformulez votre demande.", links: [], source: "rules" };
+  // Confirmation dictée : refusée pour une action cruciale, même si le navigateur l'a envoyée.
+  if (deps.via === "voice" && !voiceConfirmable(parsed.name)) return { reply: `${CRUCIAL_BUTTON_HINT} Rien n’a été modifié.`, links: [], source: "rules" };
   const prepared = deps.prepare ? await deps.prepare(parsed.name, parsed.input) : { ok: true as const, input: parsed.input };
   if (!prepared.ok) return { reply: prepared.question, links: prepared.links ?? [], source: "rules", ...questionOutcome(prepared) };
   const outcome = await deps.execute(parsed.name, prepared.input);

@@ -84,6 +84,7 @@ export function ProposalCard({ proposal, pending, onConfirm, onCancel }: { propo
       <p className="text-xs font-medium tracking-[0.14em] text-muted uppercase">À confirmer</p>
       {proposal.heard && <p className="mt-1 text-xs text-muted">Compris à l’oral : « {proposal.heard} » — vérifiez avant de confirmer.</p>}
       <p className="mt-1 text-sm">{proposal.summary}</p>
+      {proposal.heard && <p className="mt-1 text-xs text-muted">{proposal.voice ? "Ou dites « je confirme » / « annule »." : "Action cruciale : seul le bouton la confirme."}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" onClick={onConfirm} disabled={pending} className="min-h-11 rounded-lg bg-accent-strong px-4 text-sm font-semibold text-accent-foreground disabled:opacity-60">Confirmer</button>
         <button type="button" onClick={onCancel} disabled={pending} className="min-h-11 rounded-lg border border-border px-4 text-sm">Annuler</button>

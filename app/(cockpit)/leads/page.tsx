@@ -67,7 +67,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           <h2 id="reglages" className="font-semibold">Réglages du client</h2>
           <form action={saveLeadSettingsAction} className="mt-3 space-y-2 text-sm"><input type="hidden" name="client_id" value={selected.id} />
             <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked={view.settings?.enabled ?? false} />Agent actif pour ce client</label>
-            <label className="flex items-start gap-2"><input type="checkbox" name="auto_reply" className="mt-1" defaultChecked={view.settings?.auto_reply ?? true} /><span>Réponse automatique<br /><span className="text-xs text-muted">La première réponse et les relances partent sans validation (contrôle anti-invention toujours appliqué).</span></span></label>
+            <label className="flex items-start gap-2"><input type="checkbox" name="auto_reply" className="mt-1" defaultChecked={view.settings?.auto_reply ?? false} /><span>Réponse automatique<br /><span className="text-xs text-muted">La première réponse et les relances partent sans validation (contrôle anti-invention toujours appliqué).</span></span></label>
             <label className="block">Relances si le prospect ne répond pas
               <select name="followups" defaultValue={String(view.settings?.followups ?? 2)} className={`${input} mt-1`}><option value="0">Aucune</option><option value="1">Une (2 jours ouvrés après)</option><option value="2">Deux (2 puis 3 jours ouvrés)</option></select></label>
             <label className="block">E-mail de l’artisan prévenu à chaque demande<input name="notify_email" type="email" defaultValue={view.settings?.notify_email ?? ""} className={`${input} mt-1`} /></label>

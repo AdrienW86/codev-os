@@ -24,6 +24,7 @@ export function loadTs(path, mocks = {}, globals = {}) {
       // Texte lu à voix haute : module pur.
       if (name === "@/lib/voice/spoken") return loadTs("lib/voice/spoken.ts");
       if (name === "@/lib/assistant/voice-confirm") return loadTs("lib/assistant/voice-confirm.ts");
+      if (name === "@/lib/assistant/todo-voice") return loadTs("lib/assistant/todo-voice.ts");
       if (name === "@/lib/assistant/screens") return loadTs("lib/assistant/screens.ts");
       if (name === "@/lib/launch/catalog") return loadTs("lib/launch/catalog.ts");
       // Lectures de l'Agent Rapport (audience, Lighthouse, contenus) : module pur sans import.

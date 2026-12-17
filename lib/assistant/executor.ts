@@ -29,6 +29,7 @@ import { agentBriefingTool } from "@/lib/assistant/agents-briefing-tool";
 import { screenHref, screens, type ScreenId } from "@/lib/assistant/screens";
 import { launch } from "@/lib/launch/service";
 import { launchTask } from "@/lib/launch/catalog";
+import { markAlertsRead, prepareTodoWrite, runTodoFix, todoOpenTool, todoOverviewTool } from "@/lib/assistant/todo-tool";
 
 export { resolveClient };
 
@@ -96,6 +97,21 @@ export async function executeTool(actor: Actor, name: ToolName, input: Record<st
         ok: true, text: `J’affiche ${screen.label}${clientName ? ` de ${clientName}` : ""}.`, links: [{ label: clientName ? `${clientName} : ${screen.label}` : screen.label, href }],
         navigation: { destination: id, href }, ...(clientId && clientName ? { context: { ...context, clientId, clientName } } : {}),
       };
+    }
+    case "todo_overview": return todoOverviewTool(context);
+    case "todo_open": return todoOpenTool(Number(input.number));
+    case "alerts_mark_read": {
+      if (actor.kind === "system") return { ok: false, text: "Réservé à l’administrateur." };
+      return markAlertsRead();
+    }
+    case "todo_fix": {
+      if (actor.kind === "system") return { ok: false, text: "Lancement réservé à l’administrateur." };
+      const target = await runTodoFix(input);
+      if ("error" in target) return { ok: false, text: target.error, links: [{ label: "À faire", href: "/dashboard" }] };
+      const client = await resolveClient(target.client);
+      if (!client.ok) return { ok: false, text: client.message };
+      const result = await launch(actor, target.task, client.id);
+      return { ok: result.ok, text: [result.message, ...(result.details ?? [])].join("\n"), links: result.href ? [{ label: "Voir le résultat", href: result.href }] : [{ label: "À faire", href: "/dashboard" }] };
     }
     case "launch_task": {
       if (actor.kind === "system") return { ok: false, text: "Lancement réservé à l’administrateur." };
@@ -258,6 +274,7 @@ export async function executeTool(actor: Actor, name: ToolName, input: Record<st
 export async function prepareProposal(name: ToolName, input: Record<string, unknown>): Promise<PrepareResult> {
   if (name === "ads_prepare_report" || name === "ads_run_analysis") return prepareAdsWrite(input);
   if (name === "publications_prepare" || name === "publications_reschedule") return publicationsTools.prepare(name, input);
+  if (name === "todo_fix" || name === "alerts_mark_read") return prepareTodoWrite(name, input);
   const next = { ...input };
   if (typeof input.client === "string") {
     const client = await resolveClient(input.client);

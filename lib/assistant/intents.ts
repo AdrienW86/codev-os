@@ -5,6 +5,7 @@ import { normalize } from "@/lib/assistant/text";
 import { hasAdsChange, parseAdsRequest } from "@/lib/assistant/ads-intents";
 import type { AssistantContext } from "@/lib/assistant/views";
 import { parsePublicationsIntent } from "@/lib/assistant/publications-intents";
+import { spokenNumber } from "@/lib/assistant/todo-voice";
 
 /** Appel d'outil, ou question de précision quand une information indispensable manque ou est ambiguë. */
 export type Intent = { tool: ToolName; input: Record<string, unknown> } | { clarify: string };
@@ -179,7 +180,18 @@ export function parseIntent(text: string, today: string, context: AssistantConte
 
   if (/\bactions?\b.*\b(a valider|en attente)|\b(a valider|en attente)\b.*\bactions?\b/.test(value)) return { tool: "list_pending_actions", input: {} };
   if (/\bclients?\b.*\b(attention|surveiller|probleme|a risque)/.test(value)) return { tool: "clients_attention", input: {} };
-  if (/\b(urgence|urgent|priorit|a valider|a traiter|quoi faire|qu est ce que je fais)/.test(value)) return { tool: "get_priorities", input: {} };
+  // « À faire » à la voix : liste numérotée, puis « ouvre le 2 », « relance le 3 », « marque les alertes comme lues ».
+  if (/\b(marque|mets?|passe)\b.*\balertes?\b.*\blues?\b/.test(value)) return { tool: "alerts_mark_read", input: {} };
+  if (context.view === "todo" && /^(et )?(ouvre|affiche|montre|voir)\b/.test(value)) {
+    const number = spokenNumber(value);
+    if (number) return { tool: "todo_open", input: { number } };
+  }
+  if (context.view === "todo" && /^(et )?(relance|lance|regle|corrige)\b/.test(value)) {
+    const number = spokenNumber(value);
+    if (number) return { tool: "todo_fix", input: { number } };
+  }
+  if (/\b(a faire\b|quoi faire|qu est ce que je fais|urgen|a traiter)/.test(value)) return { tool: "todo_overview", input: {} };
+  if (/\b(priorit|a valider)/.test(value)) return { tool: "get_priorities", input: {} };
   if (/\b(actualit|veille|news|nouveaute)/.test(value) && !/\blance|relance|rafraich/.test(value)) return { tool: "list_news", input: {} };
   const schedulingAnalysis = /\b(planifie|programme|prevois)\b.*\b(sites?|seo|audit|ads|campagnes?|veille|monitoring)\b/.test(value);
   if (!schedulingAnalysis && /\b(agenda|planning|programme|aujourd hui|ma journee)\b/.test(value) && !/\btache\b.*\bcree|cree.*tache/.test(value)) return { tool: "agenda_today", input: {} };

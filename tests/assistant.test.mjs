@@ -38,14 +38,15 @@ test("tool registry: strict inputs, unknown tools refused, JSON schemas closed",
     assert.equal(spec.parameters.$schema, undefined);
   }
   const writes = Object.entries(tools.toolDefinitions).filter(([, item]) => item.kind === "write").map(([name]) => name).sort();
-  assert.deepEqual(writes, ["ads_prepare_report", "create_task", "generate_report", "launch_task", "publications_prepare", "publications_reschedule", "run_check", "schedule_check"]);
+  assert.deepEqual(writes, ["ads_prepare_report", "alerts_mark_read", "create_task", "generate_report", "launch_task", "publications_prepare", "publications_reschedule", "run_check", "schedule_check", "todo_fix"]);
   assert.equal(tools.parseToolInput("schedule_check", { check: "seo.analyze", date: "2026-10-13", time: "25:00" }).ok, false);
   assert.match(tools.describeProposal("create_task", { client: "Jrenov", title: "Relancer", priority: "Haute" }), /Créer la tâche « Relancer » pour Jrenov, priorité haute/);
 });
 
 test("deterministic intents (French)", () => {
   const cases = [
-    ["Quelles sont mes urgences ?", "get_priorities", {}],
+    ["Quelles sont mes urgences ?", "todo_overview", {}],
+    ["Quelles sont mes priorités ?", "get_priorities", {}],
     ["Génère le rapport mensuel pour Boulangerie Martin", "generate_report", { client: "Boulangerie Martin", kind: "monthly" }],
     ["Prépare le rapport hebdo de Jrenov.", "generate_report", { client: "Jrenov", kind: "weekly" }],
     ["Montre les rapports", "list_reports", {}],
@@ -68,12 +69,12 @@ test("deterministic intents (French)", () => {
 test("rules mode: reads execute, writes are only PROPOSED, unknown requests get help", async () => {
   const { calls, deps: d } = deps();
   const read = await orchestrator.respond(user("mes urgences"), d);
-  assert.equal(read.reply, "résultat get_priorities");
+  assert.equal(read.reply, "résultat todo_overview");
   assert.equal(read.source, "rules");
   const write = await orchestrator.respond(user("Génère le rapport hebdomadaire pour Jrenov"), d);
   assert.equal(write.proposal.tool, "generate_report");
   assert.match(write.reply, /Confirmez/);
-  assert.deepEqual(calls.map(([name]) => name), ["get_priorities"], "write not executed without confirmation");
+  assert.deepEqual(calls.map(([name]) => name), ["todo_overview"], "write not executed without confirmation");
   const help = await orchestrator.respond(user("fais-moi un café"), d);
   assert.match(help.reply, /Je peux/);
 });
@@ -129,7 +130,7 @@ test("provider failure (quota, timeout, bad key) falls back to rules, flagged as
   const { deps: d } = deps({ provider });
   const reply = await orchestrator.respond(user("mes urgences"), d);
   assert.equal(reply.degraded, true);
-  assert.equal(reply.reply, "résultat get_priorities");
+  assert.equal(reply.reply, "résultat todo_overview");
 });
 
 test("confirmation re-validates everything: read tools, unknown tools and invalid inputs refused", async () => {
@@ -323,7 +324,7 @@ test("a failing TOOL is not reported as an AI outage; a failing PROVIDER is, wit
     const reply = await orchestrator.respond(user("mes urgences"), deps({ provider: failing, log }).deps);
     assert.equal(reply.degraded, true);
     assert.match(reply.degradedReason, reason);
-    assert.equal(reply.reply, "résultat get_priorities", "deterministic fallback still answers");
+    assert.equal(reply.reply, "résultat todo_overview", "deterministic fallback still answers");
     const [message, details] = logs.at(-1);
     assert.equal(message, "[assistant] Fournisseur IA en échec");
     assert.deepEqual(Object.keys(details).sort(), ["code", "kind", "model", "provider", "scopes", "status", "type"]);

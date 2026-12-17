@@ -23,7 +23,7 @@ export const isSafeHref = (href: unknown): href is string => typeof href === "st
 export const contextSchema = z.object({
   clientId: z.string().uuid().optional(),
   clientName: z.string().trim().min(1).max(120).optional(),
-  view: z.enum(["ads_campaigns", "publications_list", "publication_photos"]).optional(),
+  view: z.enum(["ads_campaigns", "publications_list", "publication_photos", "todo"]).optional(),
   /** Filtres du tableau de bord sérialisés (même format que l'URL de l'onglet Campagnes). */
   adsQuery: z.string().max(2000).optional(),
   // Publications (phase 6) : publication ouverte, photo affichée et éléments numérotés de la dernière liste

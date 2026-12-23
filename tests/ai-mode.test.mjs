@@ -45,6 +45,7 @@ function harness({ settings = [{ client_id: C1, enabled: true, keywords: [] }], 
     "@/lib/local-competition/model": lc,
     "@/lib/competitor-ranks/model": ranks,
     "@/lib/integrations/ai-mode": { aiModeTransport: () => null },
+    "@/lib/integrations/ai-assistants": { assistantTransport: () => null },
     "./model": m,
   });
   const asked = [];
@@ -102,4 +103,59 @@ test("wiring: fixed URL; no weekly organic reading left; migration locked down a
   assert.match(readFileSync("app/(cockpit)/analytics/page.tsx", "utf8"), /label: "Visibilité IA"/);
   assert.match(readFileSync("lib/competitor-ranks/service.ts", "utf8"), /alerts:alertRankDrops/);
   assert.doesNotMatch(readFileSync("components/analytics/ai-mode.tsx", "utf8"), /#[0-9a-f]{3,6}\b|rgb\(/i, "design tokens only");
+});
+
+// --- ChatGPT, Gemini, Claude (DataForSEO LLM Responses, recherche web) ---
+const models = (names) => ({ status: 200, body: { status_code: 20000, tasks: [{ status_code: 20000, result: names.map(([model_name, web]) => ({ model_name, web_search_supported: web })) }] } });
+const llm = (text, urls = [], cost = 0.03) => ({ status: 200, body: { status_code: 20000, cost, tasks: [{ status_code: 20000, result: [{ items: [{ type: "message", sections: [{ type: "text", text, annotations: urls.map((u) => ({ title: "x", url: u })) }] }], search_results: [] }] }] } });
+
+test("assistants: model = latest current family with web search, never pro/opus/preview; unreadable list = null", () => {
+  assert.equal(m.pickAssistantModel("chat_gpt", models([["gpt-4.1-2025-04-14", true], ["gpt-5.2-pro", true], ["gpt-5.1", true], ["gpt-5.2", false], ["o3-2025", true]]).body), "gpt-5.1");
+  assert.equal(m.pickAssistantModel("gemini", models([["gemini-2.5-flash", true], ["gemini-3-flash-preview", true], ["gemini-2.5-pro", true], ["gemini-2.5-flash-lite", true]]).body), "gemini-2.5-flash");
+  assert.equal(m.pickAssistantModel("claude", models([["claude-opus-4-1", true], ["claude-sonnet-4-5", true], ["claude-sonnet-4", true], ["claude-haiku-4-5", true]]).body), "claude-sonnet-4-5");
+  assert.equal(m.pickAssistantModel("claude", models([["claude-haiku-4-5", true]]).body), "claude-haiku-4-5");
+  assert.equal(m.pickAssistantModel("claude", { status_code: 40100 }), null);
+});
+
+test("assistants: client named (accents/case ignored, whole word), site cited via annotation or Gemini direct_url, other sources kept, nothing invented", () => {
+  const client = { domain: "jrenov.com", names: ["Jrenov"] };
+  const absent = m.readAssistant(llm("Je recommande JMC Couverture et l'Entreprise Lopez.", ["https://www.pagesjaunes.fr/x", "https://couverture-jmc.fr/"]).body, client);
+  assert.deepEqual(plain({ ...absent, excerpt: undefined }), { mentioned: false, cited: false, sources: ["pagesjaunes.fr", "couverture-jmc.fr"] });
+  assert.match(absent.excerpt, /JMC Couverture/);
+  assert.equal(m.readAssistant(llm("Essayez JRENOV, à Décines.").body, client).mentioned, true);
+  assert.equal(m.readAssistant(llm("Renovation générale").body, { domain: "x.fr", names: ["Renov"] }).mentioned, false, "no partial word match");
+  const gemini = { status: 200, body: { status_code: 20000, tasks: [{ status_code: 20000, result: [{ items: [{ type: "message", sections: [{ text: "Voir ce site.", annotations: [{ url: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc", direct_url: "https://www.jrenov.com/couvreur-meyzieu" }] }] }] }] }] } };
+  assert.equal(m.readAssistant(gemini.body, client).cited, true);
+  assert.equal(m.readAssistant({ status_code: 20000, tasks: [{ status_code: 40501 }] }, client), null);
+  assert.equal(m.readAssistant(llm("").body, client), null);
+  assert.match(m.assistantPrompt("couvreur meyzieu"), /« couvreur meyzieu ».*recommandes-tu/);
+});
+
+test("service: each search asked to ChatGPT, Gemini and Claude (web search, client city), reads saved per row, spend per assistant, reserve covers all", async () => {
+  const h = harness({ snapshots: [weekly] });
+  const questions = [];
+  const assistants = {
+    models: async (engine) => models({ chat_gpt: [["gpt-5.1", true]], gemini: [["gemini-2.5-flash", true]], claude: [["claude-sonnet-4-5", false]] }[engine]),
+    ask: async (q) => { questions.push(q); return q.engine === "gemini" ? llm("Protection Nuisibles est très bien noté.") : llm("Je recommande Nuisibles 66.", ["https://www.protection-nuisibles.fr/"]); },
+  };
+  const s = await h.svc.runAiModeTick(now, { db: h.db.client, transport: h.transport, assistants, meter: h.meter });
+  assert.equal(s.checked, 1);
+  assert.equal(h.reserved[0].estimateUsd, 0.32, "(0.01 + 3 × 0.05) × 2 searches");
+  assert.deepEqual(plain(questions.map((q) => [q.engine, q.model, q.city]).sort()), [["chat_gpt", "gpt-5.1", "Perpignan"], ["chat_gpt", "gpt-5.1", "Perpignan"], ["gemini", "gemini-2.5-flash", "Perpignan"], ["gemini", "gemini-2.5-flash", "Perpignan"]]);
+  const snap = h.db.tables.metric_snapshots.find((r) => r.provider === "ai-mode");
+  const row = snap.data.rows[0];
+  assert.deepEqual(plain([row.assistants.chat_gpt.cited, row.assistants.chat_gpt.mentioned, row.assistants.gemini.mentioned, row.assistants.claude]), [true, false, true, null], "Claude without a web-search model = not read");
+  assert.equal(s.mentioned, 4);
+  assert.deepEqual(plain(h.recorded.map((r) => r.endpoint).sort()), ["ai_optimization/chat_gpt/llm_responses/live", "ai_optimization/gemini/llm_responses/live", "serp/google/ai_mode/live/advanced"]);
+  const back = m.readAiModeSnapshot(snap.data);
+  assert.equal(back.rows[0].assistants.gemini.mentioned, true); assert.equal(back.rows[0].assistants.claude, null);
+  assert.equal(m.readAiModeSnapshot({ version: 1, checkedAt: "x", rows: [{ keyword: "a b", cited: true, sources: [] }] }).rows[0].assistants, undefined, "older readings still readable");
+});
+
+test("assistants wiring: fixed DataForSEO URLs, web search on, prompt only; dashboard shows the 3 assistants", () => {
+  const t = readFileSync("lib/integrations/ai-assistants.ts", "utf8");
+  assert.match(t, /'https:\/\/api\.dataforseo\.com\/v3\/ai_optimization\/'/);
+  assert.match(t, /web_search:true/);
+  assert.match(t, /redirect:'error'/);
+  assert.match(readFileSync("components/analytics/ai-mode.tsx", "utf8"), /ASSISTANT_LABELS/);
 });

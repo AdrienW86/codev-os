@@ -1,7 +1,8 @@
 import 'server-only';
-// Visibilité dans Google AI Mode (Agent SEO, étape « ai_mode ») pour les clients dont le suivi est activé
-// (client_ai_mode). Un client dû par passage, une fois par mois : ses 3 premières recherches sont posées à Google AI Mode,
-// dans le plafond DataForSEO du mois. Stockage : metric_snapshots (provider ai-mode). Rien n'est modifié chez le client.
+// Visibilité dans Google AI Mode, ChatGPT, Gemini et Claude (Agent SEO, étape « ai_mode ») pour les clients dont le
+// suivi est activé (client_ai_mode). Un client dû par passage, une fois par mois : ses 3 premières recherches sont posées
+// à Google AI Mode et, sous forme de question, aux 3 assistants (DataForSEO LLM Responses, recherche web), dans le
+// plafond DataForSEO du mois. Stockage : metric_snapshots (provider ai-mode). Rien n'est modifié chez le client.
 // Les positions Google, AI Overview et les alertes de recul viennent du relevé hebdomadaire de la Veille concurrence.
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {getSupabaseServerClient} from '@/lib/supabase/server';
@@ -11,9 +12,10 @@ import {getAgentByType} from '@/lib/agents/outputs';
 import {competitionKeyword,competitionTarget,hostOf} from '@/lib/local-competition/model';
 import {RANKS_PROVIDER,RANKS_WEEKLY,readRanksReport} from '@/lib/competitor-ranks/model';
 import {aiModeTransport,type AiModeTransport} from '@/lib/integrations/ai-mode';
+import {assistantTransport,type AssistantTransport} from '@/lib/integrations/ai-assistants';
 import {dataForSeoMeter,type DataForSeoMeter} from '@/lib/dataforseo/ledger';
 import {responseCostUsd} from '@/lib/dataforseo/budget';
-import {AI_MODE_INTERVAL_DAYS,AI_MODE_METRIC,AI_MODE_PROVIDER,aiModeKeywords,due,readAiMode,readAiModeSettings,type AiModeSettings,type AiModeSnapshot} from './model';
+import {AI_MODE_INTERVAL_DAYS,AI_MODE_METRIC,AI_MODE_PROVIDER,ASSISTANTS,aiModeKeywords,assistantPrompt,due,pickAssistantModel,readAiMode,readAiModeSettings,readAssistant,type AiModeSettings,type AiModeSnapshot,type Assistant,type AssistantRead} from './model';
 
 const ACTOR:Actor={kind:'system',worker:'ai-mode-monthly'};
 export const AI_MODE_FAILURE_ACTION='ai_mode.failed';
@@ -21,24 +23,28 @@ export const AI_MODE_SETTINGS_TABLE='client_ai_mode';
 export const AI_MODE_MIGRATION='20261231100000_ai_mode';
 /** Prix AI Mode non publié dans nos sources : réservation prudente ; le coût réel renvoyé est journalisé. */
 const AI_MODE_TASK_USD=0.01;
+/** Assistant avec recherche web : frais DataForSEO + jetons et recherche web du fournisseur, réservation prudente. */
+const ASSISTANT_TASK_USD=0.05;
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 
-export type AiModeSummary={disabled?:'agent'|'provider'|'not_installed'|'budget';checked:number;failed:number;pending:number;cited:number};
-export type AiModeDeps={db:SupabaseClient;transport:AiModeTransport|null;meter?:DataForSeoMeter};
+export type AiModeSummary={disabled?:'agent'|'provider'|'not_installed'|'budget';checked:number;failed:number;pending:number;cited:number;mentioned?:number};
+export type AiModeDeps={db:SupabaseClient;transport:AiModeTransport|null;assistants?:AssistantTransport|null;meter?:DataForSeoMeter};
 export function productionAiModeDeps():AiModeDeps{
  const db=getSupabaseServerClient() as unknown as SupabaseClient;
- return {db,transport:aiModeTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),meter:dataForSeoMeter(db)};
+ const keys={login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD};
+ return {db,transport:aiModeTransport(keys),assistants:assistantTransport(keys),meter:dataForSeoMeter(db)};
 }
 
 type ClientRow={id:string;name:string|null;company_name:string|null;activity:string|null;geographic_area:string|null;website:string|null};
-type Target={clientId:string;domain:string;main:string};
+type Target={clientId:string;domain:string;main:string;city:string|null;names:string[]};
 /** Client local : recherche principale « métier ville ». Client national (zone « France ») : le métier seul. Site requis. */
 function aiModeTarget(client:ClientRow):Target|null{
  const local=competitionTarget(client);
- if(local)return local.domain?{clientId:client.id,domain:local.domain,main:competitionKeyword(local)}:null;
+ const names=[...new Set([client.company_name,client.name].map(v=>(v??'').trim()).filter(v=>v.length>=4))];
+ if(local)return local.domain?{clientId:client.id,domain:local.domain,main:competitionKeyword(local),city:local.city,names}:null;
  const domain=hostOf(client.website),activity=(client.activity??'').trim();
  if(!domain||activity.length<3)return null;
- return {clientId:client.id,domain,main:activity.slice(0,60).toLowerCase()};
+ return {clientId:client.id,domain,main:activity.slice(0,60).toLowerCase(),city:null,names};
 }
 
 // options.clientId : lancement manuel pour ce client (suivi activé requis), sans attendre l'échéance du mois.
@@ -73,9 +79,12 @@ export async function runAiModeTick(now=new Date(),deps:AiModeDeps=productionAiM
  const report=ranks.error?null:readRanksReport((ranks.data?.[0] as {data?:unknown}|undefined)?.data);
  const keywords=aiModeKeywords({settings:enabled.get(target.clientId) as AiModeSettings,tracked:report?.keywords.map(row=>row.keyword)??[],main:target.main});
  if(!keywords.length)return summary;
- if(deps.meter&&!(await deps.meter.reserve({agent:'seo',step:'ai_mode',clientId:target.clientId,estimateUsd:AI_MODE_TASK_USD*keywords.length})))return {...summary,disabled:'budget'};
+ const engines=deps.assistants?ASSISTANTS.length:0;
+ if(deps.meter&&!(await deps.meter.reserve({agent:'seo',step:'ai_mode',clientId:target.clientId,estimateUsd:Math.round((AI_MODE_TASK_USD+ASSISTANT_TASK_USD*engines)*keywords.length*100)/100})))return {...summary,disabled:'budget'};
  const spend={tasks:0,usd:0,estimated:false};
  const rows:AiModeSnapshot['rows']=[];
+ // Assistants interrogés en parallèle du relevé AI Mode (réponses avec recherche web : plusieurs dizaines de secondes).
+ const assistantsDone=deps.assistants?askAssistants(deps.assistants,deps.meter,target,keywords):Promise.resolve(new Map<string,Partial<Record<Assistant,AssistantRead|null>>>());
  for(const keyword of keywords){
   const response=await deps.transport.ask(keyword).catch(()=>null);
   if(response?.status===200){const cost=responseCostUsd(response.body);spend.tasks++;spend.usd+=cost??AI_MODE_TASK_USD;if(cost===null)spend.estimated=true;}
@@ -83,7 +92,10 @@ export async function runAiModeTick(now=new Date(),deps:AiModeDeps=productionAiM
   rows.push({keyword,cited:read?.cited??null,sources:read?.sources??[]});
  }
  if(deps.meter&&spend.tasks)await deps.meter.record({agent:'seo',step:'ai_mode',clientId:target.clientId,endpoint:'serp/google/ai_mode/live/advanced',mode:'live',tasks:spend.tasks,costUsd:spend.usd,estimated:spend.estimated}).catch(()=>undefined);
- if(rows.every(row=>row.cited===null)){
+ const answers=await assistantsDone;
+ if(deps.assistants)for(const row of rows)row.assistants=answers.get(row.keyword)??{};
+ const assistantReads=rows.flatMap(row=>Object.values(row.assistants??{}));
+ if(rows.every(row=>row.cited===null)&&assistantReads.every(read=>!read)){
   summary.failed++;
   await writeAudit(ACTOR,{action:AI_MODE_FAILURE_ACTION,resource_type:'client',resource_id:target.clientId,metadata:{keywords:keywords.length}}).catch(()=>undefined);
   return summary;
@@ -93,7 +105,31 @@ export async function runAiModeTick(now=new Date(),deps:AiModeDeps=productionAiM
  const saved=await deps.db.from('metric_snapshots').upsert({client_id:target.clientId,provider:AI_MODE_PROVIDER,metric_key:AI_MODE_METRIC,period_start:today,period_end:today,data:snapshot,fetched_at:now.toISOString()},{onConflict:'client_id,provider,metric_key,period_start,period_end'});
  if(saved.error)throw Error('ai mode write');
  summary.checked++;summary.cited=rows.filter(row=>row.cited).length;
+ summary.mentioned=assistantReads.filter(read=>read?.mentioned||read?.cited).length;
  return summary;
+}
+
+/**
+ * Chaque recherche posée en question à ChatGPT, Gemini et Claude (recherche web). Modèle choisi une fois par assistant
+ * dans la liste DataForSEO (gamme courante, jamais les modèles chers). Assistant indisponible = null pour ses lignes.
+ * Dépense réelle journalisée par assistant.
+ */
+async function askAssistants(transport:AssistantTransport,meter:DataForSeoMeter|undefined,target:Target,keywords:string[]):Promise<Map<string,Partial<Record<Assistant,AssistantRead|null>>>>{
+ const out=new Map<string,Partial<Record<Assistant,AssistantRead|null>>>(keywords.map(keyword=>[keyword,{}]));
+ await Promise.all(ASSISTANTS.map(async engine=>{
+  const model=await transport.models(engine).then(r=>r.status===200?pickAssistantModel(engine,r.body):null).catch(()=>null);
+  const spend={tasks:0,usd:0,estimated:false};
+  await Promise.all(keywords.map(async keyword=>{
+   let read:AssistantRead|null=null;
+   if(model){
+    const response=await transport.ask({engine,model,prompt:assistantPrompt(keyword),city:target.city}).catch(()=>null);
+    if(response?.status===200){const cost=responseCostUsd(response.body);spend.tasks++;spend.usd+=cost??ASSISTANT_TASK_USD;if(cost===null)spend.estimated=true;read=readAssistant(response.body,{domain:target.domain,names:target.names});}
+   }
+   out.get(keyword)![engine]=read;
+  }));
+  if(meter&&spend.tasks)await meter.record({agent:'seo',step:'ai_mode',clientId:target.clientId,endpoint:`ai_optimization/${engine}/llm_responses/live`,mode:'live',tasks:spend.tasks,costUsd:spend.usd,estimated:spend.estimated}).catch(()=>undefined);
+ }));
+ return out;
 }
 
 /** Réglage du suivi AI Mode pour un client (onglet Visibilité IA). keywords null = inchangées. */

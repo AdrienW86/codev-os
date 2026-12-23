@@ -3,7 +3,8 @@ export const TIKTOK_PRIVACY_LEVELS=['PUBLIC_TO_EVERYONE','MUTUAL_FOLLOW_FRIENDS'
 export type TikTokPrivacyLevel=typeof TIKTOK_PRIVACY_LEVELS[number];
 export const TIKTOK_PRIVACY_LABELS:Record<TikTokPrivacyLevel,string>={PUBLIC_TO_EVERYONE:'Tout le monde',MUTUAL_FOLLOW_FRIENDS:'Amis',FOLLOWER_OF_CREATOR:'Abonnés',SELF_ONLY:'Moi uniquement'};
 export type TikTokSettings={privacyLevel:TikTokPrivacyLevel;allowComment:boolean;brandOrganic:boolean;brandContent:boolean};
-export type TikTokCreatorInfo={nickname:string;username:string|null;avatarUrl:string|null;privacyOptions:TikTokPrivacyLevel[];commentDisabled:boolean};
+/** via 'buffer' : compte publié par le compte Buffer du client (visibilité publique, commentaires non transmis). */
+export type TikTokCreatorInfo={nickname:string;username:string|null;avatarUrl:string|null;privacyOptions:TikTokPrivacyLevel[];commentDisabled:boolean;via?:'buffer'};
 export const TIKTOK_FIELD={privacy:'tiktok_privacy',comment:'tiktok_allow_comment',commercial:'tiktok_commercial',organic:'tiktok_brand_organic',branded:'tiktok_brand_content',consent:'tiktok_consent'} as const;
 export function isTikTokPrivacy(v:unknown):v is TikTokPrivacyLevel{return typeof v==='string'&&(TIKTOK_PRIVACY_LEVELS as readonly string[]).includes(v);}
 /** Lecture stricte des champs du formulaire de validation (suffixe pour une validation groupée). */

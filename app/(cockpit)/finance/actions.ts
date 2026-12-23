@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { requireAdminWriter, SimulationWriteBlocked } from "@/lib/core/guards";
 import { syncQontoInvoices, qontoErrorLabel } from "@/lib/finance/qonto";
+import { QontoBillingError, createQontoDraft, deleteDraft, retryDraft, validateAndSend } from "@/lib/finance/qonto-billing";
 import { cents, enumValue, field, financeFrequencies, financeStatuses, financeUnits, financeUUID, isoDay, quantity, textRequired, FinanceInputError } from "@/lib/finance/validation";
 
 const done = (notice: string, client = ""): never => {
@@ -163,3 +164,66 @@ export async function linkQontoClient(form: FormData): Promise<void> {
   } catch(error){console.error("[finance] rapprochement Qonto refusé");notice=errNotice(error);}
   done(notice);
 }
+
+// Devis et factures Qonto (étape 3) : brouillons créés par CODE-V OS, validés et envoyés d'un clic par l'administrateur.
+const billingNotice = (error: unknown) => error instanceof QontoBillingError || error instanceof FinanceInputError ? error.message : "Opération impossible. Vérifiez la migration finance_qonto_documents.";
+
+export async function saveBillingSettings(form: FormData): Promise<void> {
+  const actor=await readActor();
+  let notice="facturation-reglages-ok";
+  try {
+    const vatPercent=field(form,"vat_percent",6).replace(",",".");
+    if (!/^(0|[1-9]\d?)(\.\d{1,2})?$/.test(vatPercent) || Number(vatPercent)>100) throw new FinanceInputError("Taux de TVA invalide (0 à 100).");
+    const vat_rate=String(Math.round(Number(vatPercent)*100)/10000);
+    const payment_days=Number(field(form,"payment_days",3)), quote_validity_days=Number(field(form,"quote_validity_days",3));
+    if (!Number.isInteger(payment_days)||payment_days<0||payment_days>120) throw new FinanceInputError("Délai de paiement invalide (0 à 120 jours).");
+    if (!Number.isInteger(quote_validity_days)||quote_validity_days<1||quote_validity_days>365) throw new FinanceInputError("Validité du devis invalide (1 à 365 jours).");
+    const values={ id:1, writes_enabled:field(form,"writes_enabled",5)==="on", monthly_drafts:field(form,"monthly_drafts",5)==="on", vat_rate,
+      vat_exemption_reason:field(form,"vat_exemption_reason",300)||null, terms_and_conditions:textRequired(field(form,"terms_and_conditions",3000),"Conditions de paiement",3),
+      payment_days, quote_validity_days, updated_by:actor.userId, updated_at:new Date().toISOString() };
+    const r=await getSupabaseServerClient().from("finance_qonto_settings").upsert(values);
+    if (r.error) throw new Error("settings");
+    revalidatePath("/finance");
+  } catch(error){console.error("[finance] réglages facturation refusés");notice=billingNotice(error);}
+  done(notice);
+}
+
+export async function createBillingDraft(form: FormData): Promise<void> {
+  const actor=await readActor();
+  let notice="facturation-brouillon-ok",clientId="";
+  try {
+    clientId=uuidOrEmpty(field(form,"client_id",40));
+    if (!clientId) throw new FinanceInputError("Client obligatoire.");
+    const kind=enumValue(field(form,"kind",10),["quote","invoice"] as const,"Type de document");
+    const ids=form.getAll("contract_id").map(String).filter((x)=>financeUUID.test(x)).slice(0,50);
+    const lines:{title:string;description:string;quantity:number;unit_price_cents:number}[]=[];
+    if (ids.length) {
+      const {data,error}=await getSupabaseServerClient().from("finance_client_contracts").select("*").eq("client_id",clientId).in("id",ids);
+      if (error) throw new Error("contracts");
+      for (const c of data??[]) lines.push({title:c.name,description:c.description,quantity:Number(c.quantity),unit_price_cents:c.unit_price_cents});
+    }
+    const customTitle=field(form,"line_title",120);
+    if (customTitle) lines.push({title:textRequired(customTitle,"Intitulé de ligne"),description:field(form,"line_description",2000),quantity:quantity(field(form,"line_quantity",30)||"1"),unit_price_cents:cents(field(form,"line_price",30),true)!});
+    if (!lines.length) throw new FinanceInputError("Cochez au moins une prestation ou saisissez une ligne.");
+    const title=field(form,"title",200)||(kind==="quote"?"Devis":"Facture");
+    await createQontoDraft({kind,clientId,lines,title,actor:actor.userId});
+    revalidatePath("/finance");revalidatePath("/audit");
+  } catch(error){console.error("[finance] brouillon Qonto refusé");notice=billingNotice(error);}
+  done(notice,clientId);
+}
+
+async function billingDocAction(form: FormData, work: (id: string, actor: string) => Promise<unknown>, okNotice: string): Promise<void> {
+  const actor=await readActor();
+  let notice=okNotice,clientId="";
+  try {
+    const id=uuidOrEmpty(field(form,"id",40));
+    clientId=uuidOrEmpty(field(form,"client_id",40));
+    if (!id) throw new FinanceInputError("Document non identifié.");
+    await work(id,actor.userId);
+    revalidatePath("/finance");revalidatePath("/audit");
+  } catch(error){console.error("[finance] action Qonto refusée");notice=billingNotice(error);}
+  done(notice,clientId);
+}
+export async function validateBillingDoc(form: FormData): Promise<void> { await billingDocAction(form,(id)=>validateAndSend(id),"facturation-envoye-ok"); }
+export async function deleteBillingDoc(form: FormData): Promise<void> { await billingDocAction(form,(id)=>deleteDraft(id),"facturation-supprime-ok"); }
+export async function retryBillingDoc(form: FormData): Promise<void> { await billingDocAction(form,(id,actor)=>retryDraft(id,actor),"facturation-brouillon-ok"); }

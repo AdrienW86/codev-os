@@ -4,7 +4,7 @@ import { ProviderError, errorDetailsFromBody, kindFromStatus } from "@/lib/provi
 
 const ALLOWED_HOSTS = new Set([
   "oauth2.googleapis.com", "searchconsole.googleapis.com", "analyticsdata.googleapis.com", "analyticsadmin.googleapis.com", "www.googleapis.com", "pagespeedonline.googleapis.com",
-  "googleads.googleapis.com", "api.vercel.com", "api.github.com", "api.openai.com", "api.anthropic.com", "api.resend.com",
+  "googleads.googleapis.com", "datamanager.googleapis.com", "api.vercel.com", "api.github.com", "api.openai.com", "api.anthropic.com", "api.resend.com",
 ]);
 
 export type FetchLike = typeof fetch;

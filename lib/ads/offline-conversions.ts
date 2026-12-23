@@ -68,7 +68,9 @@ export type ConversionLead = {
   contact_email: string | null; contact_phone: string | null; gclid: string | null; gbraid: string | null; wbraid: string | null; ad_consent: string | null;
 };
 
-export type BuiltConversion = { ok: true; conversion: Record<string, unknown>; matchedBy: "click_id" | "user_data" } | { ok: false; reason: string };
+export type BuiltConversion =
+  | { ok: true; conversion: Record<string, unknown>; event: Record<string, unknown>; matchedBy: "click_id" | "user_data" }
+  | { ok: false; reason: string };
 
 /** Conversion prête à envoyer, ou la raison pour laquelle cette demande ne part pas (jamais d'envoi « au cas où »). */
 export function buildClickConversion(input: { lead: ConversionLead; kind: ConversionKind; action: string; now: Date }): BuiltConversion {
@@ -90,8 +92,20 @@ export function buildClickConversion(input: { lead: ConversionLead; kind: Conver
     ...(phone ? [{ hashedPhoneNumber: sha256(phone), userIdentifierSource: "FIRST_PARTY" }] : []),
   ];
   if (!clickId && !userIdentifiers.length) return { ok: false, reason: "no_identifier" };
+  const hashedEmail = email ? sha256(email) : null, hashedPhone = phone ? sha256(phone) : null;
   return {
     ok: true, matchedBy: clickId ? "click_id" : "user_data",
+    // Événement Data Manager API (events:ingest) : même contenu que la conversion Google Ads ci-dessous.
+    event: {
+      transactionId: `${lead.id}:${kind}`, eventTimestamp: when.toISOString(), eventSource: "WEB",
+      ...(value ? { conversionValue: value, currency: "EUR" } : {}),
+      ...(clickId ? { adIdentifiers: clickId } : {}),
+      ...(hashedEmail || hashedPhone ? { userData: { userIdentifiers: [
+        ...(hashedEmail ? [{ emailAddress: hashedEmail }] : []),
+        ...(hashedPhone ? [{ phoneNumber: hashedPhone }] : []),
+      ] } } : {}),
+      consent: { adUserData: "CONSENT_GRANTED" },
+    },
     conversion: {
       conversionAction: action, conversionDateTime: adsDateTime(when), orderId: `${lead.id}:${kind}`,
       ...(value ? { conversionValue: value, currencyCode: "EUR" } : {}),
@@ -100,6 +114,29 @@ export function buildClickConversion(input: { lead: ConversionLead; kind: Conver
     },
   };
 }
+
+/**
+ * Requête Data Manager API pour une conversion : Google impose cette API aux nouvelles intégrations d'import de clics
+ * (ConversionUploadService refusé depuis le 15 juin 2026). Le compte « operating » est le propriétaire de l'action ;
+ * le compte administrateur, s'il y en a un, sert de compte de connexion.
+ */
+export function dataManagerRequest(input: { event: Record<string, unknown>; action: string; manager: string | null }) {
+  const match = input.action.match(ACTION_RESOURCE);
+  if (!match) return null;
+  const [, owner, actionId] = match;
+  return {
+    destinations: [{
+      operatingAccount: { accountType: "GOOGLE_ADS", accountId: owner },
+      ...(input.manager && input.manager !== owner ? { loginAccount: { accountType: "GOOGLE_ADS", accountId: input.manager } } : {}),
+      productDestinationId: actionId,
+    }],
+    encoding: "HEX", events: [input.event], validateOnly: false,
+  };
+}
+
+/** Accès Data Manager absent (API non activée, jeton sans le scope datamanager) : on attend sans consommer d'essai. */
+export const DATA_MANAGER_ACCESS_CODES = new Set(["PERMISSION_DENIED", "UNAUTHENTICATED", "SERVICE_DISABLED", "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "missing_scope", "unauthorized"]);
+export const DATA_MANAGER_ACCESS_MISSING = "datamanager_access_missing";
 
 /** Erreur de la réponse (partialFailureError, un seul envoi par appel) → code court, sans aucune donnée du prospect. */
 export function uploadErrorCode(response: unknown): string | null {
@@ -133,4 +170,5 @@ export const UPLOAD_REASON_LABELS: Record<string, string> = {
   CLICK_NOT_FOUND: "Clic inconnu de Google Ads (visiteur venu d'ailleurs)",
   EXPIRED_EVENT: "Clic de plus de 90 jours",
   CUSTOMER_NOT_ACCEPTED_CUSTOMER_DATA_TERMS: "Conditions des données client à accepter dans Google Ads",
+  datamanager_access_missing: "Accès Data Manager API à donner (API à activer et jeton avec le scope datamanager)",
 };

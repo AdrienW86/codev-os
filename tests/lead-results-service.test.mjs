@@ -83,12 +83,14 @@ test("résultat : devis puis signature avec montant obligatoire ; bilan par cana
   assert.deepEqual(plain(results.rows), [{ channel: "google_ads", leads: 1, quotes: 1, won: 1, revenue: 3000.5, spend: 550, costPerLead: 550, costPerWon: 550 }]);
 });
 
+const errors = loadTs("lib/providers/errors.ts");
 function offline(fake, { providerJson, env } = {}) {
   const audits = [], calls = [];
   const service = loadTs("lib/ads/offline-conversions-service.ts", {
     "@/lib/supabase/server": { getSupabaseServerClient: () => fake.client },
     "@/lib/providers/api": { googleAccessToken: async () => "token", providerJson: async (_p, url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return providerJson ? providerJson(url, JSON.parse(init.body)) : { results: [{}] }; } },
     "@/lib/core/audit": { writeAudit: async (_a, e) => { audits.push(e.action); } },
+    "@/lib/providers/errors": errors,
     "./offline-conversions": loadTs("lib/ads/offline-conversions.ts"),
   });
   return { service, audits, calls, env: { CODEV_GOOGLE_ADS_WRITES_ENABLED: "true", CODEV_GOOGLE_ADS_OFFLINE_CONVERSIONS: "true", GOOGLE_ADS_CLIENT_ID: "id", GOOGLE_ADS_CLIENT_SECRET: "s", GOOGLE_ADS_REFRESH_TOKEN: "r", GOOGLE_ADS_DEVELOPER_TOKEN: "d", ...env } };
@@ -115,19 +117,38 @@ test("envoi Google Ads : verrou serveur fermé → mis en file sans rien envoyer
   assert.equal(fake.tables.lead_ads_conversions.length, 3, "idempotent"); assert.equal(again.queued, 0);
 });
 
-test("envoi Google Ads : une conversion par appel, au compte propriétaire de l'action ; refus du visiteur respecté ; erreur définitive", async () => {
+test("envoi Google Ads : une conversion par appel via la Data Manager API, au compte propriétaire de l'action ; refus du visiteur respecté ; erreur", async () => {
   const fake = createFakeSupabase(tables(), { unique: { lead_ads_conversions: [["lead_id", "kind"]] } });
   let n = 0;
-  const { service, calls, audits, env } = offline(fake, { providerJson: () => (++n === 2 ? { partialFailureError: { details: [{ errors: [{ errorCode: { conversionUploadError: "CLICK_NOT_FOUND" } }] }] } } : { results: [{}] }) });
+  const { service, calls, audits, env } = offline(fake, { providerJson: () => { if (++n === 2) throw new errors.ProviderError("google-ads", "rejected", 400, "INVALID_ARGUMENT"); return { requestId: "req-1" }; } });
   const tick = await service.runOfflineConversionsTick(new Date("2026-12-06T12:00:00Z"), env);
   assert.deepEqual(plain({ uploaded: tick.uploaded, skipped: tick.skipped, failed: tick.failed }), { uploaded: 1, skipped: 1, failed: 1 });
   assert.equal(calls.length, 2);
-  assert.match(calls[0].url, /customers\/1234567890:uploadClickConversions$/);
-  assert.equal(calls[0].body.conversions.length, 1); assert.equal(calls[0].body.partialFailure, true);
+  assert.equal(calls[0].url, "https://datamanager.googleapis.com/v1/events:ingest");
+  const body = calls[0].body;
+  assert.equal(body.events.length, 1); assert.equal(body.encoding, "HEX"); assert.equal(body.validateOnly, false);
+  assert.deepEqual(plain(body.destinations), [{ operatingAccount: { accountType: "GOOGLE_ADS", accountId: "1234567890" }, loginAccount: { accountType: "GOOGLE_ADS", accountId: "9998887777" }, productDestinationId: String(calls[0].body.destinations[0].productDestinationId) }]);
+  assert.ok(["111", "222"].includes(body.destinations[0].productDestinationId));
+  const event = body.events[0];
+  assert.equal(event.adIdentifiers.gclid, "Cj0KCQiA_abc-123");
+  assert.equal(event.consent.adUserData, "CONSENT_GRANTED");
+  assert.match(event.userData.userIdentifiers[0].emailAddress, /^[0-9a-f]{64}$/, "e-mail haché, jamais en clair");
+  assert.match(event.transactionId, new RegExp(`^${LEAD}:(lead|won)$`));
   const byKind = Object.fromEntries(fake.tables.lead_ads_conversions.map((r) => [`${r.lead_id === LEAD ? "won-lead" : "other"}:${r.kind}`, r]));
   assert.equal(byKind["other:lead"].status, "skipped"); assert.equal(byKind["other:lead"].last_error, "no_ad_consent");
-  assert.equal(fake.tables.lead_ads_conversions.filter((r) => r.status === "failed")[0].last_error, "CLICK_NOT_FOUND");
+  const errored = fake.tables.lead_ads_conversions.find((r) => r.last_error === "400:INVALID_ARGUMENT");
+  assert.ok(errored, "code d'erreur court conservé"); assert.equal(errored.status, "pending", "réessayée plus tard (5 essais au plus)");
   assert.deepEqual(audits, ["ads.offline_conversion.uploaded"]);
+});
+
+test("envoi Google Ads : accès Data Manager absent → la conversion attend sans consommer d'essai", async () => {
+  const fake = createFakeSupabase(tables(), { unique: { lead_ads_conversions: [["lead_id", "kind"]] } });
+  const { service, env } = offline(fake, { providerJson: () => { throw new errors.ProviderError("google-ads", "unauthorized", 403, "PERMISSION_DENIED"); } });
+  const tick = await service.runOfflineConversionsTick(new Date("2026-12-06T12:00:00Z"), env);
+  assert.equal(tick.uploaded, 0); assert.equal(tick.failed, 0); assert.equal(tick.waiting, 2);
+  const waiting = fake.tables.lead_ads_conversions.filter((r) => r.last_error === "datamanager_access_missing");
+  assert.equal(waiting.length, 2);
+  assert.ok(waiting.every((r) => r.status === "pending" && (r.attempts ?? 0) === 0));
 });
 
 test("réglage : activation refusée sans actions d'import ; migration absente signalée", async () => {

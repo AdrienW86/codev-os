@@ -6,11 +6,12 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { googleAccessToken, providerJson, type FetchLike } from "@/lib/providers/api";
+import { ProviderError } from "@/lib/providers/errors";
 import { writeAudit } from "@/lib/core/audit";
 import type { Actor } from "@/lib/core/actor";
 import {
-  ACTION_RESOURCE, ALREADY_UPLOADED, IMPORT_ACTION_TEMPLATES, MAX_ATTEMPTS, MAX_CLICK_AGE_DAYS, PERMANENT_UPLOAD_ERRORS, RETRY_HOURS, RETRY_LATER,
-  buildClickConversion, importActionCreate, uploadErrorCode, type ConversionKind, type ConversionLead,
+  ACTION_RESOURCE, DATA_MANAGER_ACCESS_CODES, DATA_MANAGER_ACCESS_MISSING, IMPORT_ACTION_TEMPLATES, MAX_ATTEMPTS, MAX_CLICK_AGE_DAYS, RETRY_HOURS,
+  buildClickConversion, dataManagerRequest, importActionCreate, type ConversionKind, type ConversionLead,
 } from "./offline-conversions";
 
 type Env = Record<string, string | undefined>;
@@ -131,6 +132,28 @@ export async function enqueueConversions(now = new Date()): Promise<{ queued: nu
   return { queued };
 }
 
+export const DATA_MANAGER_INGEST_URL = "https://datamanager.googleapis.com/v1/events:ingest";
+
+/**
+ * Jeton pour la Data Manager API (scope https://www.googleapis.com/auth/datamanager, sans jeton développeur).
+ * GOOGLE_DATA_MANAGER_REFRESH_TOKEN si présent, sinon le jeton Google Ads (valable s'il a été émis avec les deux scopes).
+ */
+export async function dataManagerAuthHeaders(env: Env, fetchImpl?: FetchLike) {
+  const refreshToken = env.GOOGLE_DATA_MANAGER_REFRESH_TOKEN || env.GOOGLE_ADS_REFRESH_TOKEN;
+  if (!env.GOOGLE_ADS_CLIENT_ID || !env.GOOGLE_ADS_CLIENT_SECRET || !refreshToken) throw new Error("Connexion Google Ads incomplète.");
+  const token = await googleAccessToken("google-ads", { clientId: env.GOOGLE_ADS_CLIENT_ID, clientSecret: env.GOOGLE_ADS_CLIENT_SECRET, refreshToken }, fetchImpl);
+  return { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+}
+
+/** Code court d'un échec Data Manager (jamais de donnée du prospect). */
+export function dataManagerErrorCode(error: unknown): string {
+  if (error instanceof ProviderError) {
+    if (error.status === 401 || error.status === 403 || (error.code && DATA_MANAGER_ACCESS_CODES.has(error.code))) return DATA_MANAGER_ACCESS_MISSING;
+    return [error.status, error.code ?? error.kind].filter(Boolean).join(":").slice(0, 80) || "upload_failed";
+  }
+  return (error instanceof Error ? error.message : "network").replace(/[^\w .:-]/g, "").slice(0, 120) || "network";
+}
+
 export type UploadTick = { disabled?: "server"; queued: number; uploaded: number; skipped: number; failed: number; waiting: number };
 
 /** Passage du planificateur : mise en file puis envoi d'au plus 10 conversions, une par appel (erreurs isolées). */
@@ -141,7 +164,7 @@ export async function runOfflineConversionsTick(now = new Date(), env: Env = pro
   const due = await db().from("lead_ads_conversions").select("id,lead_id,client_id,kind,attempts,conversion_action").eq("status", "pending").lte("next_attempt_at", now.toISOString()).order("created_at").limit(MAX_UPLOADS_PER_TICK);
   if (due.error || !due.data?.length) return summary;
   const accounts = new Map<string, Account | null>();
-  const headersByManager = new Map<string, Record<string, string>>();
+  let dataManagerHeaders: Record<string, string> | null = null;
   const at = now.toISOString();
   const update = (id: string, patch: Record<string, unknown>) => db().from("lead_ads_conversions").update({ ...patch, updated_at: at }).eq("id", id).eq("status", "pending");
   for (const row of due.data as QueueRow[]) {
@@ -156,30 +179,27 @@ export async function runOfflineConversionsTick(now = new Date(), env: Env = pro
     const owner = action.match(ACTION_RESOURCE)?.[1];
     // L'action doit appartenir au compte du client ou à son compte administrateur (suivi multicompte).
     if (!account || !owner || (owner !== account.account && owner !== account.manager)) { await update(row.id, { status: "skipped", last_error: "account_mismatch" }); summary.skipped++; continue; }
-    const key = account.manager ?? "";
+    const request = dataManagerRequest({ event: built.event, action, manager: account.manager });
+    if (!request) { await update(row.id, { status: "skipped", last_error: "action_missing" }); summary.skipped++; continue; }
     try {
-      if (!headersByManager.has(key)) headersByManager.set(key, await adsHeaders(account.manager, env, fetchImpl));
-      const response = await providerJson<unknown>("google-ads", `https://googleads.googleapis.com/v25/customers/${owner}:uploadClickConversions`, {
-        method: "POST", fetchImpl, headers: headersByManager.get(key)!,
-        body: JSON.stringify({ conversions: [built.conversion], partialFailure: true, validateOnly: false }),
+      if (!dataManagerHeaders) dataManagerHeaders = await dataManagerAuthHeaders(env, fetchImpl);
+      const response = await providerJson<{ requestId?: unknown }>("google-ads", DATA_MANAGER_INGEST_URL, {
+        method: "POST", fetchImpl, headers: dataManagerHeaders, body: JSON.stringify(request),
       });
-      const code = uploadErrorCode(response);
-      if (!code || ALREADY_UPLOADED.has(code)) {
-        await update(row.id, { status: "uploaded", uploaded_at: at, last_error: code, attempts: row.attempts + 1, matched_by: built.matchedBy });
-        await writeAudit(SYSTEM, { action: "ads.offline_conversion.uploaded", resource_type: "lead", resource_id: row.lead_id, metadata: { client_id: row.client_id, kind: row.kind, matched_by: built.matchedBy } });
-        summary.uploaded++;
-      } else if (RETRY_LATER.has(code)) {
-        await update(row.id, { last_error: code, next_attempt_at: new Date(now.getTime() + RETRY_HOURS * 3_600_000).toISOString() });
+      await update(row.id, { status: "uploaded", uploaded_at: at, last_error: null, attempts: row.attempts + 1, matched_by: built.matchedBy });
+      await writeAudit(SYSTEM, { action: "ads.offline_conversion.uploaded", resource_type: "lead", resource_id: row.lead_id, metadata: { client_id: row.client_id, kind: row.kind, matched_by: built.matchedBy, transport: "data_manager", request_id: typeof response?.requestId === "string" ? response.requestId.slice(0, 80) : null } });
+      summary.uploaded++;
+    } catch (error) {
+      const code = dataManagerErrorCode(error);
+      const retryAt = new Date(now.getTime() + RETRY_HOURS * 3_600_000).toISOString();
+      if (code === DATA_MANAGER_ACCESS_MISSING) {
+        // Configuration côté Google à faire : la conversion attend, sans consommer d'essai.
+        await update(row.id, { last_error: code, next_attempt_at: retryAt });
         summary.waiting++;
       } else {
-        const final = PERMANENT_UPLOAD_ERRORS.has(code) || row.attempts + 1 >= MAX_ATTEMPTS;
-        await update(row.id, { status: final ? "failed" : "pending", last_error: code, attempts: row.attempts + 1, next_attempt_at: new Date(now.getTime() + RETRY_HOURS * 3_600_000).toISOString() });
+        await update(row.id, { status: row.attempts + 1 >= MAX_ATTEMPTS ? "failed" : "pending", last_error: code, attempts: row.attempts + 1, next_attempt_at: retryAt });
         summary.failed++;
       }
-    } catch (error) {
-      const code = (error instanceof Error ? error.message : "network").replace(/[^\w .:-]/g, "").slice(0, 120) || "network";
-      await update(row.id, { status: row.attempts + 1 >= MAX_ATTEMPTS ? "failed" : "pending", last_error: code, attempts: row.attempts + 1, next_attempt_at: new Date(now.getTime() + RETRY_HOURS * 3_600_000).toISOString() });
-      summary.failed++;
     }
   }
   return summary;

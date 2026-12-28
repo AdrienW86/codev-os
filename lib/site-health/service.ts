@@ -15,8 +15,9 @@ import { clientProperty } from "@/lib/integrations/search-console/sync";
 import { searchConsoleAccess } from "@/lib/integrations/search-console/connection";
 import { inspectUrl } from "@/lib/providers/search-console";
 import { fetchSitePage, readCertificate, readDns, readRdap } from "@/lib/integrations/site-health";
+import { saveSitePages } from "@/lib/site-seo/service";
 import {
-  CRAWL_SAMPLE, HEALTH_CODES, INSPECT_SAMPLE, crawlSample, evaluateHealth, healthDue, healthFingerprint, opensIncident, rdapExpiration, readInspection,
+  CRAWL_SAMPLE, HEALTH_CODES, MAX_SITEMAP_URLS, INSPECT_SAMPLE, crawlSample, evaluateHealth, healthDue, healthFingerprint, opensIncident, rdapExpiration, readInspection,
   readRobots, readSitemap, registrableDomain, type CrawlResult, type FieldVitals, type HealthInput, type InspectionResult,
 } from "./model";
 
@@ -58,6 +59,8 @@ export async function runSiteHealthTick(now = new Date(), options: { clientId?: 
   const saved = await db.from(TABLE).insert({ client_id: site.id, url: site.url.slice(0, 2048), score: result.score, checks: result.checks, findings: result.findings, checked_at: now.toISOString() });
   if (saved.error) throw new Error("site health write");
   summary.checked++;
+  // Pages du site mémorisées pour le maillage interne des articles et les pages locales (sans effet sur le contrôle).
+  await saveSitePages(db, site.id, site.url, input.sitemap?.urls ?? [], now).catch(() => undefined);
   const canRecommend = (await clientContextDenied(agent, site.id)) === null;
   const host = new URL(site.url).hostname;
   const open = new Set<string>();
@@ -73,7 +76,7 @@ export async function runSiteHealthTick(now = new Date(), options: { clientId?: 
   }
   // Un contrôle « non vérifié » ne résout rien : seul un contrôle réellement passé ferme l'incident correspondant.
   const verified = new Set(result.checks.filter((check) => check.state !== "unverified").map((check) => check.key));
-  const checkOf: Record<string, string> = { ssl_expired: "tls", ssl_expiring: "tls", ssl_hostname: "tls", domain_expired: "domain", domain_expiring: "domain", dns_unresolved: "dns", dns_www_missing: "dns", robots_block_all: "robots", sitemap_missing: "sitemap", broken_pages: "crawl", sitemap_redirects: "crawl", vitals_poor: "vitals", vitals_weak: "vitals", home_not_indexed: "index", pages_not_indexed: "index" };
+  const checkOf: Record<string, string> = { ssl_expired: "tls", ssl_expiring: "tls", ssl_hostname: "tls", domain_expired: "domain", domain_expiring: "domain", dns_unresolved: "dns", dns_www_missing: "dns", robots_block_all: "robots", sitemap_missing: "sitemap", broken_pages: "crawl", sitemap_redirects: "crawl", vitals_poor: "vitals", vitals_weak: "vitals", home_not_indexed: "index", pages_not_indexed: "index", ai_bots_blocked: "ai_robots", blog_not_in_sitemap: "blog_sitemap" };
   for (const code of HEALTH_CODES) {
     const fingerprint = healthFingerprint(site.id, code);
     if (!open.has(fingerprint) && verified.has(checkOf[code])) summary.resolved += await resolveIncident(ACTOR, fingerprint);
@@ -92,14 +95,17 @@ async function gather(db: SupabaseClient, site: { id: string; url: string }, now
     fetchSitePage(new URL("/robots.txt", home).toString(), 200_000),
     db.from("performance_audits").select("field").eq("client_id", site.id).eq("strategy", "mobile").order("analyzed_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
-  const parsedRobots = robots.status === 200 ? readRobots(robots.body) : { blocksAll: false, sitemaps: [] };
-  // Sitemap : déclaré dans robots.txt, sinon /sitemap.xml ; un index est suivi sur son premier sitemap.
+  const parsedRobots = robots.status === 200 ? readRobots(robots.body) : { blocksAll: false, sitemaps: [], blockedAiBots: [] };
+  // Sitemap : déclaré dans robots.txt, sinon /sitemap.xml ; un index est suivi sur ses 5 premiers sitemaps.
   let sitemapUrl: string | null = null, urls: string[] = [];
   for (const candidate of [...parsedRobots.sitemaps, new URL("/sitemap.xml", home).toString()].slice(0, 3)) {
     const page = await fetchSitePage(candidate);
     if (page.status !== 200 || !page.body) continue;
     let parsed = readSitemap(page.body);
-    if (parsed.index && parsed.urls[0]) { const child = await fetchSitePage(parsed.urls[0]); parsed = child.status === 200 ? readSitemap(child.body) : { index: false, urls: [] }; }
+    if (parsed.index && parsed.urls.length) {
+      const children = await Promise.all(parsed.urls.slice(0, 5).map((url) => fetchSitePage(url).catch(() => null)));
+      parsed = { index: false, urls: [...new Set(children.flatMap((child) => child?.status === 200 && child.body ? readSitemap(child.body).urls : []))].slice(0, MAX_SITEMAP_URLS) };
+    }
     if (parsed.urls.length) { sitemapUrl = candidate; urls = parsed.urls; break; }
   }
   const pages = urls.filter((url) => { try { return new URL(url).hostname.replace(/^www\./, "") === host.replace(/^www\./, "") && new URL(url).pathname !== "/"; } catch { return false; } });
@@ -110,12 +116,14 @@ async function gather(db: SupabaseClient, site: { id: string; url: string }, now
     crawl.push(...batch);
   }
   const field = (audit.data as { field?: unknown } | null)?.field;
+  const published = await db.from("blog_articles").select("slug").eq("client_id", site.id).eq("status", "published").limit(200);
   const vitals: FieldVitals = field && typeof field === "object" ? field as FieldVitals : null;
   return {
     host, homeUrl: site.url, now, certificate, domainExpiry: rdap === undefined ? undefined : rdapExpiration(rdap), dns: dnsResult,
     robots: { status: robots.status, text: robots.status === 200 ? robots.body : null },
     sitemap: { url: sitemapUrl, urls }, crawl, vitals,
     inspections: await inspections(db, site, pages.slice(0, INSPECT_SAMPLE - 1)),
+    blogSlugs: published.error ? null : ((published.data ?? []) as { slug: string }[]).map((row) => row.slug),
   };
 }
 

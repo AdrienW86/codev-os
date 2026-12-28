@@ -9,7 +9,7 @@ export type HealthCheck = { key: string; label: string; state: "ok" | "issue" | 
 
 export const HEALTH_INTERVAL_DAYS = 7;
 export const HEALTH_RETRY_HOURS = 24;
-export const MAX_SITEMAP_URLS = 200;
+export const MAX_SITEMAP_URLS = 1000;
 export const CRAWL_SAMPLE = 20;
 export const INSPECT_SAMPLE = 5;
 const DAY = 86_400_000;
@@ -44,8 +44,14 @@ export function rdapExpiration(body: unknown): string | null {
   return typeof event?.eventDate === "string" && Number.isFinite(Date.parse(event.eventDate)) ? event.eventDate : null;
 }
 
-/** robots.txt : blocage total pour tous les robots, et sitemaps déclarés. */
-export function readRobots(text: string): { blocksAll: boolean; sitemaps: string[] } {
+/**
+ * Robots des moteurs de réponse par IA : ceux qui lisent les pages pour citer le site dans ChatGPT, Claude, Perplexity
+ * et Gemini. Un site qui les bloque ne peut pas y être recommandé.
+ */
+export const AI_BOTS = ["OAI-SearchBot", "ChatGPT-User", "GPTBot", "Claude-SearchBot", "ClaudeBot", "PerplexityBot", "Google-Extended"] as const;
+
+/** robots.txt : blocage total pour tous les robots (Google), robots IA bloqués et sitemaps déclarés. */
+export function readRobots(text: string): { blocksAll: boolean; sitemaps: string[]; blockedAiBots: string[] } {
   const lines = text.split(/\r?\n/).map((line) => line.replace(/#.*/, "").trim()).filter(Boolean);
   const sitemaps: string[] = [];
   let agents: string[] = [], inRules = false, blocksAll = false;
@@ -69,14 +75,18 @@ export function readRobots(text: string): { blocksAll: boolean; sitemaps: string
   const google = groups.filter((group) => group.agents.some((agent) => agent === "googlebot"));
   const applicable = google.length ? google : star;
   blocksAll = applicable.some((group) => group.disallowAll && !group.allowRoot);
-  return { blocksAll, sitemaps: [...new Set(sitemaps)].slice(0, 5) };
+  const blockedAiBots = AI_BOTS.filter((bot) => {
+    const own = groups.filter((group) => group.agents.includes(bot.toLowerCase()));
+    return (own.length ? own : star).some((group) => group.disallowAll && !group.allowRoot);
+  });
+  return { blocksAll, sitemaps: [...new Set(sitemaps)].slice(0, 5), blockedAiBots };
 }
 
 /** Adresses d'un sitemap (ou d'un index de sitemaps). */
-export function readSitemap(xml: string): { index: boolean; urls: string[] } {
+export function readSitemap(xml: string, limit = MAX_SITEMAP_URLS): { index: boolean; urls: string[] } {
   const index = /<sitemapindex[\s>]/i.test(xml);
   const urls = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((match) => match[1].replace(/&amp;/g, "&")).filter((url) => /^https?:\/\//i.test(url));
-  return { index, urls: [...new Set(urls)].slice(0, MAX_SITEMAP_URLS) };
+  return { index, urls: [...new Set(urls)].slice(0, limit) };
 }
 
 /** Échantillon régulier des pages du sitemap (la page d'accueil n'en fait pas partie : elle est contrôlée à part). */
@@ -102,6 +112,8 @@ export type HealthInput = {
   crawl: CrawlResult[];
   vitals: FieldVitals;
   inspections: InspectionResult[] | null; // null = Search Console non reliée
+  /** Articles publiés par l'Agent Blog (identifiant d'adresse) ; absent = contrôle non applicable. */
+  blogSlugs?: string[] | null;
 };
 
 const num = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -173,6 +185,25 @@ export function evaluateHealth(input: HealthInput): { findings: HealthFinding[];
     add("crawl", "Pages du sitemap", broken.length ? "issue" : "ok", `${crawled.length} explorée(s) sur ${input.crawl.length}, ${broken.length} en erreur${redirected.length ? `, ${redirected.length} redirigée(s)` : ""}.`);
   }
 
+  // Robots des IA (ChatGPT, Claude, Perplexity, Gemini) : seulement si Google lui-même n'est pas déjà bloqué.
+  if (parsedRobots && !parsedRobots.blocksAll) {
+    const blocked = parsedRobots.blockedAiBots;
+    if (blocked.length) findings.push({ code: "ai_bots_blocked", severity: "medium", title: "robots.txt bloque les robots des IA", detail: `Bloqués : ${blocked.join(", ")}. Le site ne peut pas être lu, donc ni cité ni recommandé, par les IA concernées (ChatGPT, Claude, Perplexity, Gemini).`, fix: `Retirer « Disallow: / » pour ${blocked.join(", ")} dans le robots.txt (ou ajouter « Allow: / » pour ces robots).` });
+    add("ai_robots", "Robots des IA", blocked.length ? "issue" : "ok", blocked.length ? `${blocked.length} bloqué(s) : ${blocked.join(", ")}.` : "ChatGPT, Claude, Perplexity et Gemini peuvent lire le site.");
+  } else if (!parsedRobots && robots?.status === 404) add("ai_robots", "Robots des IA", "ok", "Aucun robots.txt : tout est autorisé.");
+  else add("ai_robots", "Robots des IA", "unverified", parsedRobots?.blocksAll ? "Tout le site est déjà bloqué (voir robots.txt)." : "robots.txt non lu.");
+
+  // Articles du blog dans le sitemap (sinon Google les découvre tard, ou jamais s'ils ne sont reliés à rien).
+  const slugs = input.blogSlugs ?? null;
+  if (!slugs || !slugs.length) { /* pas d'article publié : contrôle sans objet */ }
+  else if (!sitemap?.urls.length) add("blog_sitemap", "Articles du blog dans le sitemap", "unverified", "Sitemap non lu.");
+  else {
+    const listed = new Set(sitemap.urls.map((url) => pathOf(url).split("?")[0].replace(/\/+$/, "").split("/").pop() ?? ""));
+    const missing = slugs.filter((slug) => !listed.has(slug));
+    if (missing.length) findings.push({ code: "blog_not_in_sitemap", severity: "medium", title: "Articles du blog absents du sitemap", detail: `${plural(missing.length, "article publié absent", "articles publiés absents")} du sitemap sur ${slugs.length} : ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? "…" : ""}.`, fix: "Ajouter les articles du flux CODE-V OS au sitemap du site (lecture du flux public dans sitemap.ts)." });
+    add("blog_sitemap", "Articles du blog dans le sitemap", missing.length ? "issue" : "ok", `${slugs.length - missing.length} sur ${slugs.length} listé(s).`);
+  }
+
   // Core Web Vitals réels (Chrome, relevés par l'audit Lighthouse mobile).
   const vitals = input.vitals;
   if (!vitals || vitals.scope === "unavailable" || (!num(vitals.lcpMs) && !num(vitals.inpMs) && !num(vitals.cls))) add("vitals", "Core Web Vitals réels", "unverified", "Pas assez de visites Chrome pour des mesures réelles (ou pas encore d’audit).");
@@ -202,7 +233,7 @@ export function evaluateHealth(input: HealthInput): { findings: HealthFinding[];
 }
 
 /** Codes possibles (pour résoudre les incidents disparus). */
-export const HEALTH_CODES = ["ssl_expired", "ssl_expiring", "ssl_hostname", "domain_expired", "domain_expiring", "dns_unresolved", "dns_www_missing", "robots_block_all", "sitemap_missing", "broken_pages", "sitemap_redirects", "vitals_poor", "vitals_weak", "home_not_indexed", "pages_not_indexed"] as const;
+export const HEALTH_CODES = ["ssl_expired", "ssl_expiring", "ssl_hostname", "domain_expired", "domain_expiring", "dns_unresolved", "dns_www_missing", "robots_block_all", "sitemap_missing", "broken_pages", "sitemap_redirects", "vitals_poor", "vitals_weak", "home_not_indexed", "pages_not_indexed", "ai_bots_blocked", "blog_not_in_sitemap"] as const;
 export const healthFingerprint = (clientId: string, code: string) => `site-health:${clientId}:${code}`;
 /** Un incident n'est ouvert que pour ce qui compte (critique, élevé, moyen) ; le reste reste visible dans le contrôle. */
 export const opensIncident = (finding: HealthFinding) => finding.severity !== "low";

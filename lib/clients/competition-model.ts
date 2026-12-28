@@ -248,7 +248,7 @@ export function lsaOf(ranks: RanksReport | null, client: { name: string; domain:
 // affiché replié. Les recherches Google et les mots-clés Maps sont regroupés en une action chacun (2026-12-16).
 export type CompetitionCta = { kind: "launch"; task: string; label: string; confirm?: string } | { kind: "link"; href: string; label: string };
 export type CompetitionAction = {
-  area: "Appels" | "Google" | "Google Maps" | "Google Ads" | "Local Services"; priority: "haute" | "moyenne";
+  area: "Appels" | "Google" | "Google Maps" | "Google Ads" | "Local Services" | "Site"; priority: "haute" | "moyenne";
   /** Ce qu'il faut faire, en quelques mots. */
   title: string;
   /** Pourquoi : l'écart mesuré, en une ligne. */

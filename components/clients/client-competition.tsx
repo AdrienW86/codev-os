@@ -6,6 +6,7 @@ import { LaunchButton } from "@/components/launch/launch-button";
 import { formatDate } from "@/lib/format-date";
 import type { ClientCompetition } from "@/lib/clients/competition";
 import type { OrganicEntry } from "@/lib/clients/competition-model";
+import { suggestedPath, type LocalPageRow } from "@/lib/site-seo/model";
 
 // Onglet « Concurrence » : le client face à ses concurrents sur chaque vitrine Google, ses contacts reçus et quoi faire.
 // Chaque bloc dit d'où vient le chiffre et de quand il date ; une source non relevée est dite comme telle.
@@ -67,7 +68,7 @@ function Stars({ rating, reviews }: { rating: number | null; reviews: number | n
 }
 
 export function ClientCompetitionView({ clientId, clientName, data }: { clientId: string; clientName: string; data: ClientCompetition }) {
-  const { contacts, organic, maps, ads, lsa, actions } = data;
+  const { contacts, organic, maps, ads, lsa, actions, localPages } = data;
   const mainMap = maps.keywords[0] ?? null;
   return (
     <div className="space-y-10" data-client-competition="true">
@@ -287,7 +288,32 @@ export function ClientCompetitionView({ clientId, clientName, data }: { clientId
           </Panel>
         </div>
       </Section>
+
+      {/* Pages locales du site */}
+      <Section id="pages-locales" title="Pages du site par commune" subtitle={localPages ? `Communes des cartes Google Maps (plan du ${day(localPages.planAt)}) comparées aux pages du sitemap (lu le ${day(localPages.sitemapAt)}).` : undefined}>
+        {localPages && localPages.rows.length ? <LocalPagesList rows={localPages.rows} /> : <Missing>Pas encore de comparaison : il faut une carte Google Maps relevée et un sitemap lu par le contrôle technique de la semaine.</Missing>}
+      </Section>
     </div>
+  );
+}
+
+const statusText: Record<LocalPageRow["status"], string> = { lost: "à conquérir", reachable: "à portée", won: "gagnée" };
+function LocalPagesList({ rows }: { rows: LocalPageRow[] }) {
+  const missing = rows.filter((row) => !row.page && row.status !== "won").length;
+  return (
+    <Panel className="divide-y divide-border" data-local-pages={missing}>
+      {rows.map((row) => (
+        <div key={row.commune} className="flex flex-col gap-1 p-4 text-sm sm:flex-row sm:items-center sm:justify-between" data-local-page={row.page ? "existe" : "manque"}>
+          <div className="min-w-0">
+            <p className="font-medium">{row.commune} <span className="ml-1 text-xs text-muted">{statusText[row.status]} · « {row.keyword} » · {row.bestRank ? `au mieux ${row.bestRank}e` : "absent des 20 premiers"}</span></p>
+            {row.leader && row.status !== "won" && <p className="text-xs text-muted">1er sur la commune : {row.leader}</p>}
+          </div>
+          {row.page
+            ? <a href={row.page} target="_blank" rel="noreferrer" className="shrink-0 text-xs text-accent hover:underline">Page existante</a>
+            : <span className={`shrink-0 text-xs ${row.status === "won" ? "text-muted" : "font-semibold text-warning"}`}>{row.status === "won" ? "Pas de page (déjà dans le top 3)" : `À créer : ${suggestedPath(rows, row.commune, row.keyword)}`}</span>}
+        </div>
+      ))}
+    </Panel>
   );
 }
 

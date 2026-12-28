@@ -11,9 +11,13 @@ import { RANKS_PROVIDER, RANKS_WEEKLY, readRanksReport } from "@/lib/competitor-
 import { ADS_MAP_PROVIDER, ADS_MAP_REPORT, readAdsMap } from "@/lib/ads-map/model";
 import { loadAdsCallSignals } from "@/lib/integrations/google-ads/service";
 import { clientGbpLocations } from "@/lib/publications/gbp-client-locations";
+import { clientLocalPages } from "@/lib/site-seo/service";
+import { localPagesAction, type LocalPageRow } from "@/lib/site-seo/model";
 import { actionsOf, adsOf, contactsOf, lsaOf, mapsOf, organicOf, type AdsWeekInput, type CompetitionAction, type ContactsView, type LsaView, type MapsView, type OrganicView, type AdsView } from "./competition-model";
 
-export type ClientCompetition = { contacts: ContactsView; organic: OrganicView; maps: MapsView; ads: AdsView; lsa: LsaView; actions: CompetitionAction[]; hasAds: boolean; hasLsaCampaign: boolean };
+export type ClientCompetition = { contacts: ContactsView; organic: OrganicView; maps: MapsView; ads: AdsView; lsa: LsaView; actions: CompetitionAction[]; hasAds: boolean; hasLsaCampaign: boolean;
+  /** Pages du site dédiées aux communes des cartes Google Maps (null : sitemap ou plan pas encore relevé). */
+  localPages: { rows: LocalPageRow[]; sitemapAt: string; planAt: string } | null };
 
 const DAY = 86_400_000;
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
@@ -75,5 +79,9 @@ export async function loadClientCompetition(client: { id: string; name: string; 
   const domain = report?.clientDomain ?? map?.clientDomain ?? (client.website ? client.website.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0] : null);
   const adsView = adsOf({ weeks: [...byStart.values()], map, ranks: report, clientName: client.name, clientDomain: domain });
   const lsa = lsaOf(report, { name: client.name, domain });
-  return { contacts, organic, maps, ads: adsView, lsa, hasAds, hasLsaCampaign, actions: actionsOf({ clientId: client.id, clientName: client.name, contacts, organic, maps, ads: adsView, lsa, hasLsaCampaign }) };
+  const actions = actionsOf({ clientId: client.id, clientName: client.name, contacts, organic, maps, ads: adsView, lsa, hasLsaCampaign });
+  const localPages = await clientLocalPages(client.id).catch(() => null);
+  const pagesAction = localPages ? localPagesAction(localPages.rows, client.name) : null;
+  if (pagesAction) actions.push({ area: "Site", ...pagesAction, cta: { kind: "link", href: "#pages-locales", label: "Voir les pages" } });
+  return { contacts, organic, maps, ads: adsView, lsa, hasAds, hasLsaCampaign, actions, localPages };
 }

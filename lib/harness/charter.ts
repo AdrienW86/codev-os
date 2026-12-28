@@ -135,7 +135,7 @@ export const harnessCharters: readonly HarnessCharter[] = [
   {
     id: "blog", name: "Agent Blog", team: "contenu", expertise: "Rédacteur web SEO senior",
     mission: "Rédiger et publier les articles de blog du client au rythme réglé, sur ses prestations réelles.",
-    does: ["Article structuré et optimisé", "Publication à l’échéance et relais"],
+    does: ["Article structuré et optimisé", "Publication à l’échéance et relais", "Liens vers les vraies pages du site (prestation, commune, contact) et données structurées de l’article, ajoutés au flux public"],
     never: ["N’écrit sur aucune prestation que le client ne propose pas", "Ne cite aucune source, chiffre ou étude non fournis"],
     triggers: [{ kind: "step", step: "blog_agent" }], clientSettings: "Fiche client → Agent Blog",
   },
@@ -191,7 +191,7 @@ export const harnessCharters: readonly HarnessCharter[] = [
   {
     id: "monitoring", name: "Agent Monitoring", team: "site", expertise: "Ingénieur fiabilité (SRE)", registryType: "monitoring",
     mission: "Surveiller la disponibilité, le temps de réponse et la santé technique des sites suivis.",
-    does: ["Contrôles HTTP", "Audit technique et SEO de la page d’accueil", "Audit Lighthouse hebdomadaire (performance, accessibilité, bonnes pratiques, SEO)", "Santé technique hebdomadaire : certificat, nom de domaine, DNS, robots.txt, sitemap, pages en erreur, Core Web Vitals réels, indexation Google", "Incidents dédupliqués"],
+    does: ["Contrôles HTTP", "Audit technique et SEO de la page d’accueil", "Audit Lighthouse hebdomadaire (performance, accessibilité, bonnes pratiques, SEO)", "Santé technique hebdomadaire : certificat, nom de domaine, DNS, robots.txt, robots des IA, sitemap et articles du blog listés, pages en erreur, Core Web Vitals réels, indexation Google", "Incidents dédupliqués"],
     never: ["N’applique aucune correction", "N’alerte jamais sans preuve mesurée"],
     triggers: [{ kind: "run", runType: "monitoring.check_sites" }, { kind: "step", step: "lighthouse" }, { kind: "step", step: "site_health" }], clientSettings: "Fiche client → services Maintenance / Site web (audit Lighthouse et santé technique : tout client avec un site)",
   },

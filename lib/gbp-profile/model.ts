@@ -26,7 +26,24 @@ export type Profile = {
   primaryCategory: string | null; additionalCategories: number;
   hoursPeriods: number; description: string;
   services: number; openStatus: string | null; googleUpdated: boolean;
+  /** Horaires réels (pour les données structurées du site) : jour anglais en majuscules, heures « HH:MM ». */
+  hours?: { day: string; opens: string; closes: string }[];
+  /** Noms des prestations saisies librement sur la fiche (les prestations « standard » de Google n'ont pas de nom lisible). */
+  serviceNames?: string[];
+  /** Lien Google Maps de la fiche. */
+  mapsUri?: string | null;
 };
+
+const hhmm = (v: unknown) => { const t = obj(v); const h = typeof t.hours === "number" ? t.hours : 0, m = typeof t.minutes === "number" ? t.minutes : 0; return h >= 0 && h <= 24 && m >= 0 && m < 60 ? `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}` : null; };
+/** Périodes d'ouverture lisibles (même jour d'ouverture et de fermeture, ou fermeture à minuit). */
+export function readHours(periods: unknown): { day: string; opens: string; closes: string }[] {
+  if (!Array.isArray(periods)) return [];
+  const days = new Set(["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]);
+  return periods.flatMap((raw) => {
+    const p = obj(raw), day = str(p.openDay), opens = hhmm(p.openTime), closes = hhmm(p.closeTime);
+    return day && days.has(day) && opens && closes ? [{ day, opens, closes: closes === "24:00" ? "23:59" : closes }] : [];
+  }).slice(0, 21);
+}
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -55,6 +72,9 @@ export function readProfile(body: unknown): Profile | null {
     services: Array.isArray(b.serviceItems) ? b.serviceItems.length : 0,
     openStatus: str(obj(b.openInfo).status),
     googleUpdated: obj(b.metadata).hasGoogleUpdated === true,
+    hours: readHours(hours.periods),
+    serviceNames: [...new Set((Array.isArray(b.serviceItems) ? b.serviceItems : []).map((item) => str(obj(obj(obj(item).freeFormServiceItem).label).displayName)).filter((v): v is string => Boolean(v)).map((v) => v.slice(0, 80)))].slice(0, 20),
+    mapsUri: (() => { const u = str(obj(b.metadata).mapsUri); return u && /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|g\.page|maps\.app\.goo\.gl)\//.test(u) ? u.slice(0, 300) : null; })(),
   };
 }
 

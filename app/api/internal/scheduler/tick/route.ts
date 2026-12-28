@@ -27,6 +27,7 @@ import { runHarnessControl } from "@/lib/harness/control-service";
 import { runAutoDecisions } from "@/lib/review/auto-decisions";
 import { runLighthouseTick } from "@/lib/performance/weekly";
 import { runPhotoAgentTick } from "@/lib/publications/photo-agent/service";
+import { fillDraftsFromLibrary } from "@/lib/publications/library-fill/service";
 import { collectPublicationStats } from "@/lib/publications/stats/service";
 import { runSiteHealthTick } from "@/lib/site-health/service";
 import { runConversionTrackingTick } from "@/lib/conversion-tracking/service";
@@ -164,9 +165,15 @@ async function handle(request: Request) {
   // Préparation IA bornée des clients en préparation automatique : brouillons soumis « À valider », jamais approuvés.
   // Aucune préparation IA ne démarre sans le temps de son pire cas avant l'échéance du passage (#47).
   const publicationPreparation = await step("publication_preparation", () => runScheduledPreparation(new Date(), undefined, { deadline }), "Préparation des publications différée.");
-  // Agent Photo : préparations restées sans photo réelle → au plus 2 images d'illustration générées, chacune soumise à la
-  // validation de l'administrateur (Publications → Images à valider). Jamais attachée ni publiée sans son accord.
-  const publicationPhoto = await step("publication_photo", () => runPhotoAgentTick(new Date()), "Agent Photo différé.");
+  // Agent Photo : d'abord une vraie photo de la photothèque pour les brouillons restés sans photo (soumis « À valider »,
+  // sans IA) ; ensuite seulement, pour ceux qui n'en ont toujours pas, au plus 2 images d'illustration générées, chacune
+  // soumise à la validation de l'administrateur (Publications → Images à valider). Jamais attachée ni publiée sans son accord.
+  const publicationPhoto = await step("publication_photo", async () => {
+    const library = await fillDraftsFromLibrary(new Date()).catch(() => { console.error("[scheduler] Photos de la photothèque différées."); return null; });
+    const photo = await runPhotoAgentTick(new Date());
+    // Agent Photo IA coupé (pas de clé) : l'étape reste « ok » quand la photothèque a travaillé.
+    return { ...photo, ...(library?.attached ? { disabled: undefined } : {}), library };
+  }, "Agent Photo différé.");
   // Agent Contrôle et diffusion : relevé des statistiques des posts diffusés (lecture seule, 15 posts au plus par passage).
   const publicationStats = await step("publication_stats", () => collectPublicationStats(), "Relevé des statistiques des publications différé.");
   // Agent Blog : publie les articles arrivés à échéance (et lance leur relais), puis rédige au plus un article.

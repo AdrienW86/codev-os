@@ -18,7 +18,6 @@ const record=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.
 const text=(v:unknown,max=200):string|null=>typeof v==='string'&&v.trim().length>=1&&v.length<=max?v.trim():null;
 export async function loadTikTokCreatorInfo(publicationId:unknown):Promise<{ok:true;info:TikTokCreatorInfo}|{ok:false;message:string}>{
  await requireAdmin();if(!isPublicationUuid(publicationId))return {ok:false,message:'Publication invalide.'};
- const config=tiktokOAuthConfig();if(!config)return {ok:false,message:'TikTok n’est pas configuré sur le serveur.'};
  const db=getSupabaseServerClient();
  try{
   const pub=await db.from('publications').select('project_id,platform').eq('id',publicationId).maybeSingle();
@@ -27,12 +26,16 @@ export async function loadTikTokCreatorInfo(publicationId:unknown):Promise<{ok:t
   const ch=await db.from('publication_project_channels').select('publication_account_id').eq('project_id',p.project_id).eq('platform','tiktok').maybeSingle();
   const accountId=(ch.data as {publication_account_id:string|null}|null)?.publication_account_id;
   if(ch.error||!accountId)return {ok:false,message:'Aucun compte TikTok affecté au canal : connectez TikTok puis choisissez le compte.'};
-  const acc=await db.from('publication_accounts').select('connection_id,status,enabled').eq('id',accountId).maybeSingle();
-  const a=acc.data as {connection_id:string|null;status:string;enabled:boolean}|null;
+  const acc=await db.from('publication_accounts').select('connection_id,status,enabled,display_name').eq('id',accountId).maybeSingle();
+  const a=acc.data as {connection_id:string|null;status:string;enabled:boolean;display_name:string|null}|null;
   if(acc.error||!a?.connection_id||a.status!=='active'||!a.enabled)return {ok:false,message:unavailable};
-  const conn=await db.from('client_connections').select('credential_reference,status').eq('id',a.connection_id).maybeSingle();
-  const c=conn.data as {credential_reference:string|null;status:string}|null;
+  const conn=await db.from('client_connections').select('credential_reference,status,provider').eq('id',a.connection_id).maybeSingle();
+  const c=conn.data as {credential_reference:string|null;status:string;provider:string}|null;
   if(conn.error||c?.status!=='active'||!isCredentialReference(c.credential_reference))return {ok:false,message:unavailable};
+  // Compte TikTok publié via Buffer : Buffer publie en public avec son propre accès TikTok ; seule la visibilité
+  // « Tout le monde » est proposée, l'humain la choisit et donne son accord comme pour une publication directe.
+  if(c.provider==='buffer')return {ok:true,info:{nickname:text(a.display_name)??'Compte TikTok (Buffer)',username:null,avatarUrl:null,privacyOptions:['PUBLIC_TO_EVERYONE'],commentDisabled:false,via:'buffer'}};
+  const config=tiktokOAuthConfig();if(!config)return {ok:false,message:'TikTok n’est pas configuré sur le serveur.'};
   const vault=productionOAuthDeps().vault;if(!vault)return {ok:false,message:unavailable};
   let credential=await vault.readCredential(c.credential_reference,'tiktok');
   const expires=credential.expiresAt?Date.parse(credential.expiresAt):NaN;

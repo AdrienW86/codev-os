@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import {useActionState} from 'react';
 import {Badge,Panel} from '@/components/ui/primitives';
-import {assignPublicationAccountAction,disconnectPublicationConnectionAction,startOAuthAction,verifyConnectionAction,type ConnectionActionState} from '@/app/(cockpit)/publications/connection-actions';
+import {assignPublicationAccountAction,connectBufferAction,disconnectPublicationConnectionAction,startOAuthAction,verifyConnectionAction,type ConnectionActionState} from '@/app/(cockpit)/publications/connection-actions';
 import {accountOptionLabel,PROVIDER_PLATFORMS,type AccountOption,type ChannelAccountView,type ConnectionSummary} from '@/lib/publications/connections/model';
 import {platformLabels} from '@/lib/publications/editor';
 
@@ -21,7 +21,7 @@ export function ConnectionsPanel({projectId,connections,oauthMessage,oauthReady,
   <p className="mt-2 text-sm text-muted">Comptes du client utilisables par les canaux de ce projet. Aucune publication n’est diffusée depuis cette page.</p>
   {banner&&<p role={banner.ok?'status':'alert'} data-oauth-result={banner.ok?'success':'failure'} className={`mt-3 rounded-lg border p-3 text-sm ${banner.ok?'border-success/60':'border-danger/60 text-danger'}`}>{banner.message}</p>}
   <div className="mt-4 grid gap-4 md:grid-cols-2">{connections.map(c=><ConnectionCard key={c.provider} projectId={projectId} connection={c} oauthMessage={oauthMessage} ready={oauthReady[c.provider]} returnView={returnView}
-  accounts={accounts?.filter(a=>PROVIDER_PLATFORMS[c.provider].includes(a.platform))??null}/>)}</div></Panel>;
+  accounts={accounts?.filter(a=>a.provider?a.provider===c.provider:PROVIDER_PLATFORMS[c.provider].includes(a.platform)&&c.provider!=='buffer')??null}/>)}</div></Panel>;
 }
 function ConnectionCard({projectId,connection:c,oauthMessage,ready,returnView,accounts}:{projectId:string;connection:ConnectionSummary;oauthMessage:string;ready:boolean;returnView:'project'|'client';accounts:AccountOption[]|null}){
  const existing=c.status!=='none'&&c.status!=='disabled',reconnect=c.status==='expired'||c.status==='revoked'||c.status==='error';
@@ -31,10 +31,12 @@ function ConnectionCard({projectId,connection:c,oauthMessage,ready,returnView,ac
   {c.provider==='meta'?<p className="mt-1 text-muted">{c.counts.facebook} page(s) Facebook · {c.counts.instagram} compte(s) Instagram</p>
    :c.provider==='tiktok'?<p className="mt-1 text-muted">{c.counts.tiktok} compte(s) TikTok</p>
    :c.provider==='snapchat'?<p className="mt-1 text-muted">{c.counts.snapchat} profil(s) public(s) Snapchat</p>
+   :c.provider==='buffer'?<p className="mt-1 text-muted">{c.counts.tiktok} compte(s) TikTok publiés via Buffer (en public)</p>
    :<p className="mt-1 text-muted">{c.counts.google_business_profile} fiche(s) Google Business Profile</p>}
   {reconnect&&<p role="status" data-needs-reconnection="true" className="mt-2 rounded-lg border border-warning/60 p-2 text-xs">Reconnexion nécessaire : les publications de ces comptes sont bloquées tant que l’accès n’est pas renouvelé.</p>}
   {accounts&&accounts.length>0&&<ul className="mt-2 space-y-1 text-xs" data-connection-accounts="true">{accounts.map(a=><li key={a.id}>{platformLabels[a.platform]} · <span className="text-foreground">{a.name}</span> · {a.usedByOtherClient?'Déjà utilisé par un autre client':a.statusLabel}</li>)}</ul>}
-  {ready?<div className="mt-3 flex flex-wrap items-start gap-2"><ConnectForm projectId={projectId} provider={c.provider} label={`${existing?'Reconnecter':'Connecter'} ${c.label}`} returnView={returnView}/>
+  {ready&&c.provider==='buffer'?<div className="mt-3 space-y-2"><BufferKeyForm projectId={projectId} existing={existing}/>{existing&&<VerifyForm projectId={projectId} provider={c.provider}/>}</div>
+   :ready?<div className="mt-3 flex flex-wrap items-start gap-2"><ConnectForm projectId={projectId} provider={c.provider} label={`${existing?'Reconnecter':'Connecter'} ${c.label}`} returnView={returnView}/>
     {existing&&<VerifyForm projectId={projectId} provider={c.provider}/>}</div>
    :<div className="mt-3 flex flex-wrap items-center gap-2"><button type="button" disabled className="rounded-lg border border-border px-3 py-2 disabled:opacity-60">Connecter {c.label}</button>
     <span className="text-xs text-muted" data-oauth-pending="true">{oauthMessage} <Link href="/settings?tab=connections" className="text-accent hover:underline">Configurer les connexions</Link></span></div>}
@@ -46,6 +48,16 @@ function ConnectForm({projectId,provider,label,returnView}:{projectId:string;pro
  return <form action={start}><input type="hidden" name="project_id" value={projectId}/><input type="hidden" name="provider" value={provider}/>{returnView==='client'&&<input type="hidden" name="return_view" value="client"/>}
   <button disabled={pending} className="rounded-lg bg-accent-strong px-3 py-2 font-semibold text-accent-foreground disabled:opacity-60">{pending?'Redirection…':label}</button>
   {state.message&&<p role="alert" className="mt-1 text-danger">{state.message}</p>}</form>;
+}
+// Buffer : clé API personnelle du compte Buffer du client (Buffer › Réglages › API). Champ masqué, jamais pré-rempli ni
+// renvoyé : le serveur la vérifie chez Buffer et la range chiffrée ; l'écran n'affiche ensuite que l'état de la connexion.
+function BufferKeyForm({projectId,existing}:{projectId:string;existing:boolean}){
+ const [state,connect,pending]=useActionState(connectBufferAction,initial);
+ return <form action={connect} className="space-y-2" data-buffer-key-form="true"><input type="hidden" name="project_id" value={projectId}/>
+  <label className="block text-xs text-muted">Clé API du compte Buffer du client (publish.buffer.com › Réglages › API)
+   <input type="password" name="api_key" required minLength={16} maxLength={512} autoComplete="off" spellCheck={false} className={`mt-1 block w-full ${input}`}/></label>
+  <button disabled={pending} className="rounded-lg bg-accent-strong px-3 py-2 font-semibold text-accent-foreground disabled:opacity-60">{pending?'Vérification…':existing?'Remplacer la clé Buffer':'Connecter Buffer'}</button>
+  {state.message&&<p role={state.ok?'status':'alert'} className={state.ok?'':'text-danger'}>{state.message}</p>}</form>;
 }
 function VerifyForm({projectId,provider}:{projectId:string;provider:ConnectionSummary['provider']}){
  const [state,verify,pending]=useActionState(verifyConnectionAction,initial);

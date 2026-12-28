@@ -10,6 +10,9 @@ import { saveFinanceCatalog, saveFinanceContract, changeFinanceCatalogArchive } 
 import type { FinanceCatalogRow, FinanceContractRow } from "@/lib/supabase/finance.types";
 import { loadPaymentsOverview } from "@/lib/finance/qonto";
 import { PaymentsPanel } from "@/components/finance/payments-panel";
+import { BillingSettingsPanel, ClientBillingPanel } from "@/components/finance/billing-panel";
+import { listClientDocuments, readBillingSettings } from "@/lib/finance/qonto-billing";
+import { qontoConfigured } from "@/lib/finance/qonto-payments";
 
 export const metadata: Metadata = {title:"Finance — tarifs & contrats"};
 const input="mt-1.5 block min-h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground";
@@ -92,16 +95,18 @@ export default async function FinancePage({searchParams}:PageProps<"/finance">) 
   let unavailable=false;
   try {({categories,items}=await financeCatalog());if(requested)contracts=await financeContracts(requested);}
   catch {unavailable=true;}
-  const [clients,payments]=await Promise.all([listClients(),loadPaymentsOverview()]);
+  const [clients,payments,billingSettings,documents]=await Promise.all([listClients(),loadPaymentsOverview(),readBillingSettings(),requested?listClientDocuments(requested):Promise.resolve([])]);
   const client=clients.find(c=>c.id===requested);
   const visible=items.filter(item=>!q||[item.name,item.description,item.code].join(" ").toLocaleLowerCase("fr-FR").includes(q));
   const activeContracts=contracts.filter(c=>c.status==="active");
   const monthly=activeContracts.filter(c=>c.billing_frequency==="mensuel").reduce((sum,c)=>sum+contractTotalCents(c.unit_price_cents,c.quantity),0);
   const annual=activeContracts.filter(c=>c.billing_frequency==="annuel").reduce((sum,c)=>sum+contractTotalCents(c.unit_price_cents,c.quantity),0);
   return <>
-    <PageHeading eyebrow="Gestion commerciale" title="Prestations & Finance" description="Catalogue global de tarifs indicatifs et contrats commerciaux propres à chaque client. Paiements suivis dans Qonto (lecture seule) ; relances et URSSAF viendront sans changer les prestations existantes."/>
-    {notice&&<p role="status" className="mb-5 rounded-xl border border-border bg-surface-raised p-3 text-sm">{notice==="prestation-ok"?"Prestation enregistrée.":notice==="contrat-ok"?"Contrat client enregistré.":notice==="archivage-ok"?"État du catalogue mis à jour.":notice==="simulation"?"Aucune écriture en mode simulation.":notice==="qonto-ok"?"Factures Qonto synchronisées.":notice==="qonto-lien-ok"?"Rapprochement enregistré.":notice==="qonto-non-configure"?"Qonto n’est pas encore relié (variables Vercel manquantes).":notice}</p>}
+    <PageHeading eyebrow="Gestion commerciale" title="Prestations & Finance" description="Catalogue de tarifs, contrats par client, devis et factures créés dans Qonto (validés par toi avant envoi) et suivi des paiements."/>
+    {notice&&<p role="status" className="mb-5 rounded-xl border border-border bg-surface-raised p-3 text-sm">{notice==="prestation-ok"?"Prestation enregistrée.":notice==="contrat-ok"?"Contrat client enregistré.":notice==="archivage-ok"?"État du catalogue mis à jour.":notice==="simulation"?"Aucune écriture en mode simulation.":notice==="qonto-ok"?"Factures Qonto synchronisées.":notice==="qonto-lien-ok"?"Rapprochement enregistré.":notice==="qonto-non-configure"?"Qonto n’est pas encore relié (variables Vercel manquantes).":notice==="facturation-reglages-ok"?"Réglages de facturation enregistrés.":notice==="facturation-brouillon-ok"?"Brouillon créé dans Qonto : relis-le puis valide-le.":notice==="facturation-envoye-ok"?"Validé et envoyé au client depuis Qonto.":notice==="facturation-supprime-ok"?"Brouillon supprimé.":notice}</p>}
     <PaymentsPanel overview={payments} clients={clients} clientId={client?.id??""}/>
+    <BillingSettingsPanel settings={billingSettings} configured={qontoConfigured(process.env)}/>
+    {client&&<ClientBillingPanel clientId={client.id} clientName={client.name} contracts={contracts} documents={documents} settings={billingSettings}/>}
     {unavailable?<Panel className="p-5"><p role="alert" className="text-sm text-warning">Module indisponible : appliquer d’abord la migration finance_catalog_contracts sur Supabase. Aucune donnée client n’a été modifiée.</p></Panel>:<>
       <Panel className="mb-6 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-semibold">Catalogue global</h2><Badge>{items.length} prestations</Badge></div>

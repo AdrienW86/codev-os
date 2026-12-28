@@ -21,7 +21,7 @@ function routeWith(fake, { env = { CRON_SECRET: SECRET }, slow } = {}) {
     "@/lib/services/domain": { ensureGlobalAgents: async () => {} },
     "@/lib/notifications/push": { flushPushNotifications: mark("push", { accepted: 0, failed: 0, disabled: true }) },
     "@/lib/agency/daily-audit-service": { runDailyAuditNotice: mark("daily_audit", "not_due") },
-    "@/lib/finance/qonto": { syncQontoInvoices: mark("qonto_payments", { disabled: true }) },
+    "@/lib/finance/qonto-billing": { runQontoTick: mark("qonto_payments", { disabled: true }) },
     "@/lib/reports/monthly-send": { runMonthlyClientReports: mark("monthly_client_reports", { due: false, sent: 0, failed: 0, noEmail: 0 }) },
     "@/lib/integrations/search-console/sync": { syncDueSearchConsole: mark("search_console", { synced: 0, failed: 0, pending: 0, disabled: true }) },
     "@/lib/integrations/google-analytics/sync": { syncDueGoogleAnalytics: mark("google_analytics", { synced: 0, failed: 0, pending: 0, disabled: true }) },

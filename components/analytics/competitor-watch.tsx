@@ -8,6 +8,7 @@ import { sourceLabels } from "@/lib/local-competition/model";
 import { CompetitorWatchSettingsForm } from "./competitor-watch-settings";
 import { CompetitorRanksPanel } from "./competitor-ranks";
 import { AdsMapPanel } from "./ads-map";
+import { KeywordRankingPanel } from "./keyword-ranking";
 
 const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris" }).format(new Date(iso));
 const rank = (value: number | null) => (value === null ? "au-delà de la 20e" : `${value}${value === 1 ? "re" : "e"}`);
@@ -53,6 +54,7 @@ export function CompetitorWatchView({ state, clients, current }: { state: Compet
           className={`rounded-full border px-3 py-1 text-sm ${client.id === current ? "border-accent bg-accent/10 text-accent" : "border-border text-muted hover:text-foreground"}`}>{client.name}</Link>)}
       </nav>
       {state.ineligible && <InlineNotice tone="info" title="Client non suivi">{state.ineligible}</InlineNotice>}
+      {state.dataforseo && !state.ineligible && <KeywordRankingPanel state={state} clientId={current} />}
       {!state.dataforseo && <InlineNotice tone="info" title="Positions Google et annonces non relevées">Ajoutez DATAFORSEO_LOGIN et DATAFORSEO_PASSWORD dans Vercel pour mesurer chaque semaine les positions Google et les annonces Google Ads des concurrents. Sans eux, la veille s’appuie sur Google Maps et les sites.</InlineNotice>}
       <section id="rapport" className="scroll-mt-24 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">

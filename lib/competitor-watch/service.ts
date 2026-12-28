@@ -24,6 +24,7 @@ import {productionCompetitorRanksDeps,runCompetitorRanksTick,type CompetitorRank
 import {RANKS_PROVIDER,RANKS_WEEKLY,ranksAsSerp,readRanksReport} from '@/lib/competitor-ranks/model';
 import {runAdsMapTick,type AdsMapDeps,type AdsMapSummary} from '@/lib/ads-map/service';
 import {ranksTransport} from '@/lib/integrations/dataforseo-queue';
+import {productionKeywordRankingDeps,runKeywordRankingTick,type KeywordRankingDeps,type KeywordRankingSummary} from '@/lib/keyword-ranking/service';
 import {
  PLACES_RETENTION_DAYS,WATCH_METRIC,WATCH_PROVIDER,WATCH_SYNTHESIS_INSTRUCTIONS,anonymizeReport,buildWatchReport,pickCompetitionPair,preferredChildSitemaps,
  readOrganicSerp,readSettings,readSitemapEntries,readWatchReport,trackedCompetitors,validateWatchSynthesis,watchDue,watchKeywords,watchSynthesisPayload,watchSynthesisSchema,
@@ -36,7 +37,7 @@ export const WATCH_SETTINGS_TABLE='client_competitor_watch';
 const ORGANIC_TASK_USD=estimateTaskUsd('live',20);
 const missingTable=(error:unknown)=>{const e=error as {code?:string;message?:string}|null;return e?.code==='42P01'||e?.code==='PGRST205'||/could not find the table|does not exist/i.test(e?.message??'');};
 
-export type CompetitorWatchSummary={disabled?:'agent';reports:number;failed:number;pending:number;recommendations:number;anonymized:number;ai:number;ranks?:CompetitorRanksSummary|{error:true};adsMap?:AdsMapSummary|{error:true}};
+export type CompetitorWatchSummary={disabled?:'agent';reports:number;failed:number;pending:number;recommendations:number;anonymized:number;ai:number;ranks?:CompetitorRanksSummary|{error:true};adsMap?:AdsMapSummary|{error:true};keywordRanking?:KeywordRankingSummary|{error:true}};
 type Page={status:number|null;body:string};
 export type CompetitorWatchDeps={
  db:SupabaseClient;serp:OrganicSearch|null;
@@ -48,10 +49,12 @@ export type CompetitorWatchDeps={
  ranks?:CompetitorRanksDeps|null;
  /** Carte des annonces Google (absent = non lancée). */
  adsMap?:AdsMapDeps|null;
+ /** Classement quotidien par mot clé Google Ads (absent = non lancé). */
+ keywordRanking?:KeywordRankingDeps|null;
 };
 export function productionCompetitorWatchDeps():CompetitorWatchDeps{
  const db=getSupabaseServerClient() as unknown as SupabaseClient;
- return {db,serp:organicSerpTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),meter:dataForSeoMeter(db),fetchPage:fetchSitePage,synthesize:synthesizeWatch,ranks:productionCompetitorRanksDeps(db,dataForSeoMeter(db)),adsMap:productionAdsMapDeps(db)};
+ return {db,serp:organicSerpTransport({login:process.env.DATAFORSEO_LOGIN,password:process.env.DATAFORSEO_PASSWORD}),meter:dataForSeoMeter(db),fetchPage:fetchSitePage,synthesize:synthesizeWatch,ranks:productionCompetitorRanksDeps(db,dataForSeoMeter(db)),adsMap:productionAdsMapDeps(db),keywordRanking:productionKeywordRankingDeps(db)};
 }
 export function productionAdsMapDeps(db?:SupabaseClient):AdsMapDeps{
  const client=db??getSupabaseServerClient() as unknown as SupabaseClient;
@@ -100,6 +103,8 @@ export async function runCompetitorWatchTick(now=new Date(),deps:CompetitorWatch
  if(deps.ranks)summary.ranks=await runCompetitorRanksTick(now,deps.ranks,{targets,settingsOf,clientId:options.clientId}).catch(()=>({error:true as const}));
  // Carte des annonces Google : récupération à chaque passage, dépôt mensuel (la veille manuelle ne la relance pas).
  if(deps.adsMap)summary.adsMap=await runAdsMapTick(now,deps.adsMap,{targets,settingsOf}).catch(()=>({error:true as const}));
+ // Classement quotidien par mot clé Google Ads : dépôt une fois par jour (6 h, heure de Paris), récupération à chaque passage.
+ if(deps.keywordRanking)summary.keywordRanking=await runKeywordRankingTick(now,deps.keywordRanking,{targets}).catch(()=>({error:true as const}));
  const due=targets.filter(t=>settingsOf(t.clientId).enabled&&(!options.clientId||t.clientId===options.clientId))
   .filter(t=>Boolean(options.clientId)||watchDue({lastAt:lastAt.get(t.clientId)??null,lastFailureAt:lastFailure.get(t.clientId)??null},now))
   .sort((a,b)=>(lastAt.get(a.clientId)??'').localeCompare(lastAt.get(b.clientId)??''));
